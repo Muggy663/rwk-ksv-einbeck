@@ -181,19 +181,12 @@ export const MannschaftCards: React.FC<MannschaftCardsProps> = ({
                           isSubstitute={teamSubstitutions.has(`${team.id}-${shooter.shooterId}`)}
                           substitutionInfo={teamSubstitutions.get(`${team.id}-${shooter.shooterId}`)}
                         />
-                        {shooter.inheritedRounds && shooter.inheritedRounds.length > 0 && (
-                          <div className="text-[11px] italic text-muted-foreground mt-1">
-                            * {shooter.inheritedRounds.map((r: number) => `DG ${r}`).join(', ')} von {shooter.inheritedFromName || 'ersetztem Schützen'} übernommen
-                          </div>
-                        )}
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-xs">
                           {[...Array(numRounds)].map((_, i) => (
                             <div key={i} className="flex justify-between">
                               <span className="text-muted-foreground">DG {i + 1}</span>
                               <span className="font-mono">
-                                {shooter.results?.[`dg${i + 1}`] !== null
-                                  ? <>{shooter.results?.[`dg${i + 1}`]}{shooter.inheritedRounds?.includes(i + 1) ? <span className="italic">*</span> : null}</>
-                                  : <span className="text-muted-foreground">–</span>}
+                                {shooter.results?.[`dg${i + 1}`] !== null ? shooter.results?.[`dg${i + 1}`] : <span className="text-muted-foreground">–</span>}
                               </span>
                             </div>
                           ))}

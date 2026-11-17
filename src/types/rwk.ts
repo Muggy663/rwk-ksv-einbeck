@@ -365,6 +365,10 @@ export interface IndividualShooterDisplayData {
   isSubstitute?: boolean;
   isReplacedShooter?: boolean;
   substitutionInfo?: { isSubstitute?: boolean; fromRound?: number; originalShooterName?: string } | null;
+  /** Ersatzschütze: Durchgänge, deren Ergebnis vom ersetzten Schützen übernommen wurde (zählt in Gesamt/Schnitt). */
+  inheritedRounds?: number[];
+  /** Name des Schützen, von dem die Ergebnisse übernommen wurden. */
+  inheritedFromName?: string;
 }
 
 export interface LeagueDisplay {

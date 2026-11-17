@@ -79,6 +79,7 @@ export const MobileShooterCards: React.FC<MobileShooterCardsProps> = ({
                   </span>
                 </div>
               ))}
+
               <div className="col-span-2 flex justify-between text-sm font-semibold border-t pt-2 mt-1">
                 <span className="text-primary">Gesamt:</span>
                 <span className="text-primary">{shooter.totalScore}</span>

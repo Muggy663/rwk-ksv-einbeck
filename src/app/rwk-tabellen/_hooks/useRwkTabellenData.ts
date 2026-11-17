@@ -18,6 +18,7 @@ import type {
   IndividualShooterDisplayData, ShooterDisplayResults, TeamDisplay, LeagueDisplay,
 } from '@/types/rwk';
 import { EXCLUDED_TEAM_NAME_PART, determineLeagueCompleteRound, buildDisplayName, sortTeamsAndAssignRanks, sortShootersAndAssignRanks } from '../_lib/rwk-zones';
+import { applySubstitutionInheritance } from '../_lib/substitution-inheritance';
 
 export function useRwkTabellenData() {
   const router = useRouter();
@@ -605,6 +606,9 @@ export function useRwkTabellenData() {
           const data = doc.data();
           const key = `${data.teamId}|${data.originalShooterId}`;
           substitutionsMap.set(key, {
+            teamId: data.teamId,
+            originalShooterId: data.originalShooterId,
+            replacementShooterId: data.replacementShooterId,
             originalShooterName: data.originalShooterName,
             replacementShooterName: data.replacementShooterName,
             fromRound: data.fromRound,
@@ -745,6 +749,10 @@ export function useRwkTabellenData() {
           currentShooterData.individualResults[`dg${score.durchgang}`] = shouldCountForIndividual ? score.totalRinge : null;
         }
       }
+      // Ersatzschütze übernimmt die bisherigen Ergebnisse des ersetzten Schützen
+      // (RWK-Ordnung §12); Details und Tests: _lib/substitution-inheritance.ts
+      applySubstitutionInheritance(shootersMap, substitutionsMap.values(), allScores, numRoundsForCompetition);
+
       shootersMap.forEach((shooterData, shooterId) => {
         let currentTotal = 0; let roundsShotCount = 0;
         
@@ -1065,9 +1073,9 @@ export function useRwkTabellenData() {
     
     setLoadingTeamShooters(prev => new Set([...prev, teamId]));
 
-    // Ersetzte Schützen stehen nach der Einwechslung nicht mehr in team.shooterIds,
-    // ihre Ergebnisse vor dem Wechsel zählen aber weiter in der Mannschaftssumme.
-    // Damit die Anzeige zur Summe passt, werden sie hier zusätzlich aufgelistet.
+    // Ersetzte Schützen stehen nach der Einwechslung nicht mehr in team.shooterIds.
+    // Ihre Ergebnisse werden hier nur mitgeladen, damit der Ersatzschütze sie
+    // (RWK-Ordnung §12) übernehmen kann. Sie bekommen KEINE eigene Zeile.
     const replacedIdsForTeam: string[] = [];
     teamSubstitutions.forEach(sub => {
       if (
@@ -1200,7 +1208,10 @@ export function useRwkTabellenData() {
 
       // Erstelle Schützen-Ergebnisse
       const shootersResults: ShooterDisplayResults[] = [];
-      for (const shooterId of allShooterIdsForTeam) {
+      // Zeilen gibt es nur für die aktuellen Schützen der Mannschaft. Ersetzte
+      // Schützen werden nicht aufgelistet; ihre Vor-Ergebnisse erscheinen beim
+      // Ersatzschützen (siehe unten).
+      for (const shooterId of validShooterIds) {
         const shooterInfo = shooterInfos.get(shooterId);
         // Verwende den bereits zusammengesetzten Namen oder Fallback
         let shooterDisplayName = shooterInfo?.displayName || shooterInfo?.name || (scoresByShooter.get(shooterId)?.[0]?.shooterName) || `Schütze ${shooterId.substring(0,5)}`;
@@ -1230,11 +1241,7 @@ export function useRwkTabellenData() {
         for (let r = 1; r <= numRounds; r++) sResults.results[`dg${r}`] = null;
         
         const scoresForThisShooter = scoresByShooter.get(shooterId) || [];
-        // Ersetzte Schützen: nur Durchgänge VOR dem Wechsel anzeigen (genau das,
-        // was auch in die Mannschaftssumme einfließt).
-        const replacedUntil = substitutionInfo?.type === 'replaced_shooter' ? substitutionInfo.fromRound : null;
         scoresForThisShooter.forEach(score => {
-          if (replacedUntil !== null && score.durchgang >= replacedUntil) return;
           if (score.durchgang >= 1 && score.durchgang <= numRounds && typeof score.totalRinge === 'number') {
             sResults.results[`dg${score.durchgang}`] = score.totalRinge;
           }
@@ -1271,11 +1278,7 @@ export function useRwkTabellenData() {
         shootersResults.push(sResults);
       }
       
-      // Aktive Schützen zuerst (nach Schnitt), ersetzte Schützen am Ende.
-      const istErsetzt = (id: string) => replacedIdsForTeam.includes(id);
-      shootersResults.sort((a, b) =>
-        (Number(istErsetzt(a.shooterId)) - Number(istErsetzt(b.shooterId))) ||
-        (b.average ?? 0) - (a.average ?? 0) || (b.total ?? 0) - (a.total ?? 0) || a.shooterName.localeCompare(b.shooterName));
+      shootersResults.sort((a, b) => (b.average ?? 0) - (a.average ?? 0) || (b.total ?? 0) - (a.total ?? 0) || a.shooterName.localeCompare(b.shooterName));
 
       // Update teamData
       setTeamData(prev => {

@@ -122,19 +122,15 @@ export const TeamShootersTable: React.FC<TeamShootersTableProps> = ({
                         substitutionInfo={teamSubstitutions.get(`${parentTeam.id}-${shooterRes.shooterId}`)}
                       />
                     </div>
-                    {shooterRes.inheritedRounds && shooterRes.inheritedRounds.length > 0 && (
-                      <div className="text-[11px] italic text-muted-foreground whitespace-normal">
-                        * {shooterRes.inheritedRounds.map(r => `DG ${r}`).join(', ')} von {shooterRes.inheritedFromName || 'ersetztem Schützen'} übernommen
-                      </div>
-                    )}
+
                   </div>
                 </TableCell>
                 {[...Array(numRounds)].map((_, i) => (
                   <TableCell key={`shooter-dg${i + 1}-${shooterRes.shooterId}`} className="px-1 py-1.5 text-center" data-label={`DG ${i + 1}`}>
                     {shooterRes.results?.[`dg${i + 1}`] !== null ? (
                       shooterRes.inheritedRounds?.includes(i + 1) ? (
-                        <span className="italic" title={`Übernommen von ${shooterRes.inheritedFromName || 'ersetztem Schützen'} (RWK-Ordnung §12)`}>
-                          {shooterRes.results?.[`dg${i + 1}`]}*
+                        <span title={`Übernommen von ${shooterRes.inheritedFromName || 'ersetztem Schützen'} (RWK-Ordnung §12)`}>
+                          {shooterRes.results?.[`dg${i + 1}`]}
                         </span>
                       ) : (
                         shooterRes.results?.[`dg${i + 1}`]

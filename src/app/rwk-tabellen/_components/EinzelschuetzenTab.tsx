@@ -234,7 +234,7 @@ export function EinzelschuetzenTab({ data }: { data: RwkData }) {
                                 </span>
                               )}
                             </TableCell>
-                            {[...Array(currentNumRoundsState)].map((_, i) => (<TableCell key={`ind-dg-val-${i + 1}-${shooter.shooterId}`} className="text-center px-1 py-2" data-label={`DG ${i + 1}`}>{shooter.results?.[`dg${i + 1}`] ?? '-'}</TableCell>))}
+                            {[...Array(currentNumRoundsState)].map((_, i) => (<TableCell key={`ind-dg-val-${i + 1}-${shooter.shooterId}`} className="text-center px-1 py-2" data-label={`DG ${i + 1}`}>{shooter.inheritedRounds?.includes(i + 1) ? (<span title={`Übernommen von ${shooter.inheritedFromName || 'ersetztem Schützen'} (RWK-Ordnung §12)`}>{shooter.results?.[`dg${i + 1}`]}</span>) : (shooter.results?.[`dg${i + 1}`] ?? '-')}</TableCell>))}
                             <TableCell className="text-center font-semibold text-primary" data-label="Gesamt">{shooter.totalScore}</TableCell>
                             <TableCell className="text-center font-medium text-muted-foreground" data-label="Schnitt">
                               {(() => {

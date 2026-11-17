@@ -5,7 +5,7 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 ---
 
 ## Version 3.3.5 (17.11.2026)
-- **🔁 Ersatzschützen in den RWK-Tabellen**: Wird ein Schütze ab einem Durchgang ersetzt, bleibt er mit seinen bisherigen Ergebnissen sichtbar und ist als „Ersetzt ab DG x" gekennzeichnet. Der Ersatzschütze übernimmt die bisherigen Ergebnisse (RWK-Ordnung §12), sie werden in seiner Zeile mit einem Stern * und dem Hinweis „von … übernommen" angezeigt. Vorher fehlte der ersetzte Schütze in der Mannschaft, und beim Ersatzschützen stand für die früheren Durchgänge nur ein Strich, sodass es aussah, als würde ein Durchgang fehlen. Die Mannschaftssumme war und bleibt korrekt
+- **🔁 Ersatzschützen übernehmen die bisherigen Ergebnisse (RWK-Ordnung §12)**: Wird ein Schütze ab einem Durchgang ersetzt, übernimmt der Ersatzschütze dessen bisherige Ergebnisse. Sie stehen in seiner Zeile in den RWK-Tabellen und zählen auch in der Einzelrangliste (Gesamt und Schnitt), sodass er dort nicht nur wegen seines späteren Einstiegs hinten liegt. Vorher stand für die früheren Durchgänge nur ein Strich, es sah aus, als würde ein Durchgang fehlen. Die Mannschaftssumme war und bleibt korrekt
 - **📲 Hinweis „Neue Version verfügbar" kommt nicht mehr ständig wieder**: Ein alter Zwischenspeicher im Browser bzw. in der App (vor allem am Handy) lieferte nach Updates immer wieder die alte Seite aus, sodass der Hinweis erneut erschien und das Aktualisieren nichts half. Dieser alte Zwischenspeicher wird jetzt einmalig automatisch entfernt. Gespeicherte Daten und Anmeldung bleiben erhalten
 
 ---
