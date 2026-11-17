@@ -18,6 +18,24 @@ interface TeamShootersTableProps {
   teamSubstitutions: Map<string, any>;
 }
 
+/** Ist der Durchgang VOR der Einwechslung dieses Ersatzschützen? (Dann ist ein leeres Feld normal.) */
+const isBeforeSubstitution = (info: { type?: string; fromRound?: number } | undefined, round: number): boolean =>
+  !!info && info.type === 'new_shooter' && typeof info.fromRound === 'number' && round < info.fromRound;
+
+/** Für die „Lücken"-Prüfung: Durchgänge vor der Einwechslung gelten bei Ersatzschützen als erledigt. */
+const resultsForGapCheck = (
+  results: Record<string, number | null> | undefined,
+  info: { type?: string; fromRound?: number } | undefined
+): Record<string, number | null> | undefined => {
+  if (!results || !info || info.type !== 'new_shooter' || typeof info.fromRound !== 'number') return results;
+  const copy: Record<string, number | null> = { ...results };
+  for (const key of Object.keys(copy)) {
+    const round = parseInt(key.replace('dg', ''), 10);
+    if (copy[key] === null && round < info.fromRound) copy[key] = 0;
+  }
+  return copy;
+};
+
 export const TeamShootersTable: React.FC<TeamShootersTableProps> = ({
   shootersResults,
   numRounds,
@@ -92,7 +110,7 @@ export const TeamShootersTable: React.FC<TeamShootersTableProps> = ({
                         {shooterRes.shooterName}
                       </Button>
                       <span title="Klicken Sie auf den Namen für Statistik-Diagramm"><LineChartIcon className="h-3 w-3 text-muted-foreground" /></span>
-                      {hasLaterRoundsButMissingEarlier(shooterRes.results, numRounds) && (
+                      {hasLaterRoundsButMissingEarlier(resultsForGapCheck(shooterRes.results, teamSubstitutions.get(`${parentTeam.id}-${shooterRes.shooterId}`)), numRounds) && (
                         <span className="bg-amber-100 text-amber-700 text-xs px-1.5 py-0.5 rounded-sm" title="Spätere Durchgänge geschossen, aber frühere fehlen">
                           Lücken
                         </span>
@@ -110,6 +128,8 @@ export const TeamShootersTable: React.FC<TeamShootersTableProps> = ({
                   <TableCell key={`shooter-dg${i + 1}-${shooterRes.shooterId}`} className="px-1 py-1.5 text-center" data-label={`DG ${i + 1}`}>
                     {shooterRes.results?.[`dg${i + 1}`] !== null ? (
                       shooterRes.results?.[`dg${i + 1}`]
+                    ) : isBeforeSubstitution(teamSubstitutions.get(`${parentTeam.id}-${shooterRes.shooterId}`), i + 1) ? (
+                      <span className="text-muted-foreground" title="Vor der Einwechslung – dieser Durchgang zählte für den ersetzten Schützen">-</span>
                     ) : (
                       // Prüfe, ob ein späterer Durchgang Ergebnisse hat
                       Object.entries(shooterRes.results || {}).some(([key, value]) => 

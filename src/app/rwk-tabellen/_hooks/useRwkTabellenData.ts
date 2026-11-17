@@ -1064,6 +1064,23 @@ export function useRwkTabellenData() {
     }
     
     setLoadingTeamShooters(prev => new Set([...prev, teamId]));
+
+    // Ersetzte Schützen stehen nach der Einwechslung nicht mehr in team.shooterIds,
+    // ihre Ergebnisse vor dem Wechsel zählen aber weiter in der Mannschaftssumme.
+    // Damit die Anzeige zur Summe passt, werden sie hier zusätzlich aufgelistet.
+    const replacedIdsForTeam: string[] = [];
+    teamSubstitutions.forEach(sub => {
+      if (
+        sub.teamId === teamId &&
+        sub.type === 'replaced_shooter' &&
+        sub.originalShooterId &&
+        !validShooterIds.includes(sub.originalShooterId) &&
+        !replacedIdsForTeam.includes(sub.originalShooterId)
+      ) {
+        replacedIdsForTeam.push(sub.originalShooterId);
+      }
+    });
+    const allShooterIdsForTeam = [...validShooterIds, ...replacedIdsForTeam];
     
     try {
 
@@ -1079,7 +1096,7 @@ export function useRwkTabellenData() {
           collection(db, seasonSpecificCollection), 
           where("teamId", "==", teamId), 
           where("competitionYear", "==", teamData.competitionYear),
-          where("shooterId", "in", validShooterIds)
+          where("shooterId", "in", allShooterIdsForTeam)
         );
         teamScoresSnapshot = await getDocs(seasonSpecificQuery);
         
@@ -1091,7 +1108,7 @@ export function useRwkTabellenData() {
           collection(db, "rwk_scores"), 
           where("teamId", "==", teamId), 
           where("competitionYear", "==", teamData.competitionYear),
-          where("shooterId", "in", validShooterIds)
+          where("shooterId", "in", allShooterIdsForTeam)
         );
         teamScoresSnapshot = await getDocs(scoresQuery);
       }
@@ -1109,8 +1126,8 @@ export function useRwkTabellenData() {
       const foundShooterIds = new Set<string>();
       try {
         const batchSize = 30;
-        for (let i = 0; i < validShooterIds.length; i += batchSize) {
-          const batch = validShooterIds.slice(i, i + batchSize);
+        for (let i = 0; i < allShooterIdsForTeam.length; i += batchSize) {
+          const batch = allShooterIdsForTeam.slice(i, i + batchSize);
           const shootersSnap = await getDocs(query(collection(db, "shooters"), where(documentId(), "in", batch)));
           shootersSnap.docs.forEach(docSnap => {
             const shooterData = docSnap.data();
@@ -1123,7 +1140,7 @@ export function useRwkTabellenData() {
       }
 
       // Fallback nur fuer NICHT gefundene Schuetzen: Namen aus Scores holen, ggf. Schuetzen-Doc anlegen
-      const missingShooterIds = validShooterIds.filter(id => !foundShooterIds.has(id));
+      const missingShooterIds = allShooterIdsForTeam.filter(id => !foundShooterIds.has(id));
       for (const shooterId of missingShooterIds) {
         logWarn(`❌ Schütze ${shooterId} nicht in shooters gefunden - suche in Scores...`);
         try {
@@ -1183,7 +1200,7 @@ export function useRwkTabellenData() {
 
       // Erstelle Schützen-Ergebnisse
       const shootersResults: ShooterDisplayResults[] = [];
-      for (const shooterId of validShooterIds) {
+      for (const shooterId of allShooterIdsForTeam) {
         const shooterInfo = shooterInfos.get(shooterId);
         // Verwende den bereits zusammengesetzten Namen oder Fallback
         let shooterDisplayName = shooterInfo?.displayName || shooterInfo?.name || (scoresByShooter.get(shooterId)?.[0]?.shooterName) || `Schütze ${shooterId.substring(0,5)}`;
@@ -1213,7 +1230,11 @@ export function useRwkTabellenData() {
         for (let r = 1; r <= numRounds; r++) sResults.results[`dg${r}`] = null;
         
         const scoresForThisShooter = scoresByShooter.get(shooterId) || [];
+        // Ersetzte Schützen: nur Durchgänge VOR dem Wechsel anzeigen (genau das,
+        // was auch in die Mannschaftssumme einfließt).
+        const replacedUntil = substitutionInfo?.type === 'replaced_shooter' ? substitutionInfo.fromRound : null;
         scoresForThisShooter.forEach(score => {
+          if (replacedUntil !== null && score.durchgang >= replacedUntil) return;
           if (score.durchgang >= 1 && score.durchgang <= numRounds && typeof score.totalRinge === 'number') {
             sResults.results[`dg${score.durchgang}`] = score.totalRinge;
           }
@@ -1226,7 +1247,11 @@ export function useRwkTabellenData() {
         shootersResults.push(sResults);
       }
       
-      shootersResults.sort((a, b) => (b.average ?? 0) - (a.average ?? 0) || (b.total ?? 0) - (a.total ?? 0) || a.shooterName.localeCompare(b.shooterName));
+      // Aktive Schützen zuerst (nach Schnitt), ersetzte Schützen am Ende.
+      const istErsetzt = (id: string) => replacedIdsForTeam.includes(id);
+      shootersResults.sort((a, b) =>
+        (Number(istErsetzt(a.shooterId)) - Number(istErsetzt(b.shooterId))) ||
+        (b.average ?? 0) - (a.average ?? 0) || (b.total ?? 0) - (a.total ?? 0) || a.shooterName.localeCompare(b.shooterName));
 
       // Update teamData
       setTeamData(prev => {
