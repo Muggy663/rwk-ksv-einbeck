@@ -63,7 +63,7 @@ export function VersionCheck() {
   // IndexedDB ab; wird die weggeräumt, während die neue Seite hochfährt,
   // laden keine Daten mehr, bis die App komplett beendet und neu gestartet
   // wird. Ein Service Worker existiert in diesem Projekt ohnehin nicht
-  // (kein next-pwa/sw.js), also gibt es hier auch nichts abzumelden.
+  // (kein next-pwa). ACHTUNG: Bis 3.3.4 gab es einen eigenen Service Worker (Cache zuerst), der nach Updates die alte Seite auslieferte und den Hinweis immer wieder auslöste. Er ist ab 3.3.5 abgeschaltet (siehe ServiceWorkerRegistration.tsx).
   //
   // Für einen frischen Stand reicht eine vollständige Neu-Navigation mit
   // Cache-Buster: Sie baut Dokument und alle Kontexte (Firebase, Auth,
