@@ -1240,6 +1240,30 @@ export function useRwkTabellenData() {
           }
         });
         
+        // Ersatzschütze (RWK-Ordnung §12): übernimmt die bisherigen Ergebnisse des
+        // ersetzten Schützen. Nur zur Anzeige – in die Mannschaftssumme fließt das
+        // Ergebnis weiterhin einmal ein (über den ersetzten Schützen).
+        if (substitutionInfo?.type === 'new_shooter' && substitutionInfo.originalShooterId) {
+          const originalScores = scoresByShooter.get(substitutionInfo.originalShooterId) || [];
+          const inherited: number[] = [];
+          originalScores.forEach(score => {
+            if (
+              score.durchgang >= 1 && score.durchgang < substitutionInfo.fromRound && score.durchgang <= numRounds &&
+              typeof score.totalRinge === 'number' &&
+              sResults.results[`dg${score.durchgang}`] === null
+            ) {
+              sResults.results[`dg${score.durchgang}`] = score.totalRinge;
+              inherited.push(score.durchgang);
+            }
+          });
+          if (inherited.length > 0) {
+            sResults.inheritedRounds = inherited.sort((a, b) => a - b);
+            sResults.inheritedFromName =
+              shooterInfos.get(substitutionInfo.originalShooterId)?.displayName ||
+              substitutionInfo.originalShooterName;
+          }
+        }
+
         let currentTotal = 0; let roundsShotCount = 0;
         Object.values(sResults.results).forEach(res => { if (res !== null && typeof res === 'number') { currentTotal += res; roundsShotCount++; } });
         sResults.total = currentTotal; sResults.roundsShot = roundsShotCount;

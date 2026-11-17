@@ -312,6 +312,10 @@ export interface ShooterDisplayResults {
     replacementShooterName: string;
     reason: string;
   };
+  /** Ersatzschütze: Durchgänge vor der Einwechslung, deren Ergebnis vom ersetzten Schützen übernommen wurde (nur Anzeige). */
+  inheritedRounds?: number[];
+  /** Name des Schützen, von dem die Ergebnisse übernommen wurden. */
+  inheritedFromName?: string;
 }
 
 export interface TeamDisplay {
