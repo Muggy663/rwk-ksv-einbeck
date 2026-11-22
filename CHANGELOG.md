@@ -6,6 +6,7 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ## Version 3.3.6 (22.11.2026)
 - **🏆 KM-Meldungen für Sportleiter wieder möglich**: Auf der Meldeseite der Kreismeisterschaften erschien für Sportleiter keine Saison-Auswahl, stattdessen kam ein Fehler beim Laden der Daten. Ursache war der Zugriff auf die Altersklassen, für den die Datenbank im Browser keine Freigabe hatte. Die Altersklassen werden jetzt über den Server geladen. Fällt dieser Teil einmal aus, bleibt die Seite trotzdem benutzbar
+- **🛠️ Zwei weitere KM-Seiten wieder ladefähig**: Die KM-Mannschaftsregeln und das KM-Orga-Wettkampf-Dashboard liefen auf denselben Datenbank-Zugriff ohne Freigabe und meldeten beim Öffnen einen Fehler. Beide laden ihre Daten jetzt über den Server. Das Wettkampf-Dashboard zählt ein Ergebnis als erfasst, sobald an der Meldung ein KM-Ergebnis gespeichert ist, und nutzt das Jahr der aktiven Saison statt eines fest eingestellten Jahres
 
 ---
 

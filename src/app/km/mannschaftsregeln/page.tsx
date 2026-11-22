@@ -42,22 +42,23 @@ export default function KMMannschaftsregelnAdmin() {
         setDisziplinen(data.data || []);
       }
 
-      // Lade echte Altersklassen aus km_wettkampfklassen
-      const { collection, getDocs } = await import('firebase/firestore');
-      const { db } = await import('@/lib/firebase/config');
-      
-      const wettkampfklassenSnapshot = await getDocs(collection(db, 'km_wettkampfklassen'));
-      const altersklassenListe: string[] = [];
-      
-      wettkampfklassenSnapshot.docs.forEach(doc => {
-        const data = doc.data();
-        // Alle Wettkampfklassen laden (jahresunabhängig)
-        if (data.name) {
-          altersklassenListe.push(data.name);
+      // Wettkampfklassen (Namen) über die Server-API laden. Für km_wettkampfklassen
+      // gibt es keine Client-Freigabe in den Firestore-Regeln (permission-denied).
+      // Fällt das Laden aus, bleibt die Seite benutzbar, nur die Auswahl ist leer.
+      try {
+        const wkRes = await fetch('/api/km/wettkampfklassen', { cache: 'no-store' });
+        if (wkRes.ok) {
+          const wkJson = await wkRes.json();
+          const namen: string[] = (wkJson.data || [])
+            .map((w: { name?: string }) => w.name)
+            .filter((n: string | undefined): n is string => !!n);
+          setAltersklassen(namen.sort());
+        } else {
+          logError('Wettkampfklassen konnten nicht geladen werden, HTTP-Status:', wkRes.status);
         }
-      });
-      
-      setAltersklassen(altersklassenListe.sort());
+      } catch (wkError) {
+        logError('Wettkampfklassen konnten nicht geladen werden:', wkError);
+      }
 
       const regelnRes = await fetch('/api/km/mannschaftsregeln');
       if (regelnRes.ok) {

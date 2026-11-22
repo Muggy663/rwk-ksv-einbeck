@@ -10,10 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { db } from '@/lib/firebase/config';
 import { authFetch } from '@/lib/auth/authFetch';
-import { collection, getDocs } from 'firebase/firestore';
-
 interface WettkampfStatus {
   disziplin: string;
   gesamtStarter: number;
@@ -35,21 +32,30 @@ export default function WettkampfDashboardPage() {
     const loadWettkampfStatus = async () => {
       try {
         // Lade Daten über API und Firebase
-        const [meldungenRes] = await Promise.all([
-          authFetch('/api/km/meldungen?jahr=2026')
-        ]);
+        // Jahr der aktiven KM-Saison ermitteln (Fallback: laufendes Jahr),
+        // statt eines fest eingebauten Jahres.
+        let jahr = new Date().getFullYear();
+        try {
+          const saisonRes = await fetch('/api/km/saisons', { cache: 'no-store' });
+          if (saisonRes.ok) {
+            const saisonJson = await saisonRes.json();
+            const aktiveJahre: number[] = (saisonJson.data || [])
+              .filter((s: { status?: string; jahr?: number }) => s.status === 'aktiv' && typeof s.jahr === 'number')
+              .map((s: { jahr: number }) => s.jahr);
+            if (aktiveJahre.length > 0) jahr = Math.max(...aktiveJahre);
+          }
+        } catch {
+          // Fallback: laufendes Jahr
+        }
+        const meldungenRes = await authFetch(`/api/km/meldungen?jahr=${jahr}`);
         
         const meldungenData = meldungenRes.ok ? (await meldungenRes.json()).data || [] : [];
         
-        // Lade VM-Ergebnisse direkt aus Firebase
-        const kmErgebnisseSnapshot = await getDocs(collection(db, 'km_vm_ergebnisse'));
-        
-        // Ergebnisse-Map erstellen
-        const ergebnisseMap = new Map();
-        kmErgebnisseSnapshot.docs.forEach(doc => {
-          const data = doc.data();
-          ergebnisseMap.set(data.meldung_id, true);
-        });
+        // Ein Ergebnis gilt als erfasst, wenn an der Meldung ein KM-Ergebnis (kmRinge)
+        // gespeichert ist. Das ist der Weg, über den heute tatsächlich gespeichert wird.
+        // (Die frühere Collection km_vm_ergebnisse ist veraltet und für den Browser gesperrt.)
+        const hatErgebnis = (m: { kmRinge?: unknown }) =>
+          m.kmRinge !== undefined && m.kmRinge !== null && m.kmRinge !== '';
         
         // Lade Disziplinen und Schützen über API
         const [disziplinenRes, schuetzenRes] = await Promise.all([
@@ -95,7 +101,7 @@ export default function WettkampfDashboardPage() {
           const status = statusMap.get(disziplinName)!;
           status.gesamtStarter++;
           
-          if (ergebnisseMap.has(meldung.id)) {
+          if (hatErgebnis(meldung)) {
             status.erfassteErgebnisse++;
           } else {
             status.fehlendStarter.push(schuetzeName);
