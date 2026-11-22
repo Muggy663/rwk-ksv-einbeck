@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.6 (22.11.2026)
+- **🏆 KM-Meldungen für Sportleiter wieder möglich**: Auf der Meldeseite der Kreismeisterschaften erschien für Sportleiter keine Saison-Auswahl, stattdessen kam ein Fehler beim Laden der Daten. Ursache war der Zugriff auf die Altersklassen, für den die Datenbank im Browser keine Freigabe hatte. Die Altersklassen werden jetzt über den Server geladen. Fällt dieser Teil einmal aus, bleibt die Seite trotzdem benutzbar
+
+---
+
 ## Version 3.3.5 (17.11.2026)
 - **🔁 Ersatzschützen übernehmen die bisherigen Ergebnisse (RWK-Ordnung §12)**: Wird ein Schütze ab einem Durchgang ersetzt, übernimmt der Ersatzschütze dessen bisherige Ergebnisse. Sie stehen in seiner Zeile in den RWK-Tabellen und zählen auch in der Einzelrangliste (Gesamt und Schnitt), sodass er dort nicht nur wegen seines späteren Einstiegs hinten liegt. Vorher stand für die früheren Durchgänge nur ein Strich, es sah aus, als würde ein Durchgang fehlen. Die Mannschaftssumme war und bleibt korrekt
 - **📲 Hinweis „Neue Version verfügbar" kommt nicht mehr ständig wieder**: Ein alter Zwischenspeicher im Browser bzw. in der App (vor allem am Handy) lieferte nach Updates immer wieder die alte Seite aus, sodass der Hinweis erneut erschien und das Aktualisieren nichts half. Dieser alte Zwischenspeicher wird jetzt einmalig automatisch entfernt. Gespeicherte Daten und Anmeldung bleiben erhalten
