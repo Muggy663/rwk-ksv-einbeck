@@ -107,19 +107,36 @@ function KMMeldungenContent() {
       const { db } = await import('@/lib/firebase/config');
       
       // Lade alle Daten parallel
-      const [shootersSnapshot, disziplinenSnapshot, saisonSnapshot, clubsSnapshot, altersklassenSnapshot] = await Promise.all([
+      const [shootersSnapshot, disziplinenSnapshot, saisonSnapshot, clubsSnapshot] = await Promise.all([
         getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
         getDocs(collection(db, 'km_disziplinen')),
         getDocs(collection(db, 'km_saisons')),
-        getDocs(collection(db, 'clubs')),
-        getDocs(collection(db, 'km_altersklassen'))
+        getDocs(collection(db, 'clubs'))
       ]);
       
       const allSchuetzen = shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Shooter[];
       const allDisziplinen = disziplinenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as KMDisziplin[];
       const allSaisons = saisonSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Array<{ id: string; jahr: number; status: string; meldeschluss?: string; disziplinTyp?: string; [key: string]: any }>;
       const allClubs = clubsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Array<{ id: string; name: string; [key: string]: any }>;
-      const allAltersklassen = altersklassenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as KmAltersklasse[];
+      // Altersklassen über die Server-API laden. Für km_altersklassen gibt es keine
+      // Client-Freigabe in den Firestore-Regeln: der direkte Zugriff scheiterte mit
+      // "permission-denied" und legte die ganze Meldeseite lahm (keine Saison-Auswahl).
+      // Fällt das Laden aus, bleibt die Seite benutzbar; die endgültige Altersklasse
+      // berechnet ohnehin der Server beim Speichern der Meldung.
+      let allAltersklassen: KmAltersklasse[] = [];
+      try {
+        const akRes = await fetch('/api/km/altersklassen', { cache: 'no-store' });
+        if (akRes.ok) {
+          const akJson = await akRes.json();
+          if (akJson?.success && Array.isArray(akJson.data)) {
+            allAltersklassen = akJson.data as KmAltersklasse[];
+          }
+        } else {
+          logWarn(`Altersklassen konnten nicht geladen werden (HTTP ${akRes.status})`);
+        }
+      } catch (akError) {
+        logWarn('Altersklassen konnten nicht geladen werden:', akError instanceof Error ? akError.message : String(akError));
+      }
       setAltersklassenListe(allAltersklassen);
       
       logDebug(`DEBUG: Disziplinen aus Firebase: ${allDisziplinen.length}`);
