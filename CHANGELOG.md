@@ -4,10 +4,14 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.7 (22.11.2026)
+- **🎯 KM-Meldung: Disziplinen passen jetzt zur gewählten Saison**: Bei „Kleinkaliber Pistole" gab es gar keine Disziplinen zur Auswahl, bei „Luftdruck" erschienen dagegen alle, auch Kleinkaliber-Gewehr und 25-m-Pistole, und Blasrohr fehlte komplett. Die Zuordnung folgt jetzt den drei Schießständen: Luftdruck (Luftgewehr, Luftpistole, Zimmerstutzen, Armbrust, Licht und Blasrohr), Kleinkaliber Gewehr (50 m und 100 m) und Kleinkaliber Pistole (25 m und 50 m)
+
+---
+
 ## Version 3.3.6 (22.11.2026)
 - **🏆 KM-Meldungen für Sportleiter wieder möglich**: Auf der Meldeseite der Kreismeisterschaften erschien für Sportleiter keine Saison-Auswahl, stattdessen kam ein Fehler beim Laden der Daten. Ursache war der Zugriff auf die Altersklassen, für den die Datenbank im Browser keine Freigabe hatte. Die Altersklassen werden jetzt über den Server geladen. Fällt dieser Teil einmal aus, bleibt die Seite trotzdem benutzbar
 - **🛠️ Zwei weitere KM-Seiten wieder ladefähig**: Die KM-Mannschaftsregeln und das KM-Orga-Wettkampf-Dashboard liefen auf denselben Datenbank-Zugriff ohne Freigabe und meldeten beim Öffnen einen Fehler. Beide laden ihre Daten jetzt über den Server. Das Wettkampf-Dashboard zählt ein Ergebnis als erfasst, sobald an der Meldung ein KM-Ergebnis gespeichert ist, und nutzt das Jahr der aktiven Saison statt eines fest eingestellten Jahres
-- **🎯 KM-Meldung: Disziplinen passen jetzt zur gewählten Saison**: Bei „Kleinkaliber Pistole" gab es gar keine Disziplinen zur Auswahl, bei „Luftdruck" erschienen dagegen alle, auch Kleinkaliber-Gewehr und 25-m-Pistole, und Blasrohr fehlte komplett. Die Zuordnung folgt jetzt den drei Schießständen: Luftdruck (Luftgewehr, Luftpistole, Zimmerstutzen, Armbrust, Licht und Blasrohr), Kleinkaliber Gewehr (50 m und 100 m) und Kleinkaliber Pistole (25 m und 50 m)
 
 ---
 
