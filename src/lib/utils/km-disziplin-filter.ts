@@ -10,14 +10,16 @@
  * Zuordnung (aus den tatsächlich vorhandenen Disziplinen):
  *   LD  (Luftdruck)          1.10 – 1.34   Luftgewehr, Auflage, Mix, 3-Stellung, Zimmerstutzen
  *                            2.10 – 2.19   Luftpistole (auch Auflage, Mix, Mehrkampf, Standard)
+ *                            5.x           Armbrust
+ *                            11.x          Lichtgewehr / Lichtpistole
  *                            12.x          Blasrohr
  *   KK  (Kleinkaliber)       1.35 – 1.99   KK-Gewehr (100 m, 50 m, 3x20, 3x40, Liegend ...)
  *                            3.x           (Altbestand, aktuell keine Disziplin)
  *   KKP (Kleinkaliber Pist.) 2.20 – 2.99   50 m Pistole, 25 m Pistole, Schnellfeuer, ZF, Standard
  *                            4.x           (Altbestand, aktuell keine Disziplin)
  *
- * Nicht zugeordnet (erscheinen in keiner dieser drei Saisons): Armbrust (5.x),
- * Lichtgewehr/-pistole (11.x) und alle anderen Nummern.
+ * Alle übrigen Nummern sind keiner dieser drei Saisons zugeordnet. Die Trennung folgt
+ * den drei Schießständen: Luftdruck, Kleinkaliber-Gewehr und Kleinkaliber-Pistole.
  */
 
 export type KMSaisonTyp = 'KK' | 'LD' | 'KKP';
@@ -38,7 +40,7 @@ export function istDisziplinFuerTyp(spoNummer: string | null | undefined, typ: K
 
   switch (typ) {
     case 'LD':
-      return (major === 1 && minor <= 34) || (major === 2 && minor <= 19) || major === 12;
+      return (major === 1 && minor <= 34) || (major === 2 && minor <= 19) || major === 5 || major === 11 || major === 12;
     case 'KK':
       return (major === 1 && minor >= 35) || major === 3;
     case 'KKP':
