@@ -15,6 +15,7 @@ import { KMProvider, useKMContext } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
+import { istDisziplinFuerTyp } from '@/lib/utils/km-disziplin-filter';
 import { authFetch } from '@/lib/auth/authFetch';
 
 function KMMeldungenContent() {
@@ -58,12 +59,11 @@ function KMMeldungenContent() {
     // Alle Disziplinen anzeigen die zum Typ passen
     return disziplinen.filter(d => {
       if (!disziplinTyp) return true; // Kein Typ → alle zeigen
-      // KK = Gewehr Disziplinen (spoNummer 1.xx und 3.xx)
-      if (disziplinTyp === 'KK') return d.spoNummer?.startsWith('1.') || d.spoNummer?.startsWith('3.');
-      // LD = Luftdruck (spoNummer 1.xx und 2.xx)
-      if (disziplinTyp === 'LD') return d.spoNummer?.startsWith('1.') || d.spoNummer?.startsWith('2.');
-      // KKP = Pistole (spoNummer 4.xx)
-      if (disziplinTyp === 'KKP') return d.spoNummer?.startsWith('4.');
+      // Zuordnung nach SpO-Nummer, siehe lib/utils/km-disziplin-filter.ts
+      // (Luftdruck inkl. Blasrohr, Kleinkaliber-Gewehr, Kleinkaliber-Pistole).
+      if (disziplinTyp === 'KK' || disziplinTyp === 'LD' || disziplinTyp === 'KKP') {
+        return istDisziplinFuerTyp(d.spoNummer, disziplinTyp);
+      }
       return true;
     }).sort((a, b) => {
       const numA = parseFloat(a.spoNummer || '0') || 0;
