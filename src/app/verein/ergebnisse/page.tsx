@@ -1,4 +1,4 @@
-﻿// /app/verein/ergebnisse/page.tsx
+// /app/verein/ergebnisse/page.tsx
 "use client";
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader, AlertCircle } from 'lucide-react';
@@ -22,11 +22,17 @@ export default function VereinErgebnissePage() {
                   'mannschaftsfuehrer';
 
   return (
-    <SharedResultsPage
-      userRole={userRole}
-      backHref="/verein/dashboard"
-      dashboardHref="/verein/dashboard"
-      clubId={effectiveClubId ?? undefined}
-    />
+    <>
+      <p className="px-4 pt-3 text-xs text-muted-foreground">
+        Ein Ergebnis falsch eingetragen? Gespeicherte Ergebnisse kann der RWK-Leiter korrigieren. Bitte kurz per E-Mail melden:{' '}
+        <a href="mailto:rwk-leiter-ksve@gmx.de" className="underline break-all">rwk-leiter-ksve@gmx.de</a>
+      </p>
+      <SharedResultsPage
+        userRole={userRole}
+        backHref="/verein/dashboard"
+        dashboardHref="/verein/dashboard"
+        clubId={effectiveClubId ?? undefined}
+      />
+    </>
   );
 }

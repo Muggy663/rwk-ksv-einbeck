@@ -28,7 +28,7 @@ import { useRouter } from 'next/navigation';
 
 export default function TermineVerwaltungPage() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const [events, setEvents] = useState<Event[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -64,10 +64,12 @@ export default function TermineVerwaltungPage() {
 
   // Prüfe, ob der Benutzer angemeldet ist
   useEffect(() => {
+    // Erst nach abgeschlossener Anmeldeprüfung weiterleiten (Neuladen der Seite).
+    if (authLoading) return;
     if (!user) {
       router.push('/login');
     }
-  }, [user, router]);
+  }, [user, authLoading, router]);
 
   // Funktion zum Bestimmen der Badge-Farbe basierend auf dem Termintyp
   const getBadgeVariant = (type: string, isKreisverband?: boolean) => {

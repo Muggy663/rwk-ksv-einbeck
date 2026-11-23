@@ -45,13 +45,70 @@ export function parseMeldeschluss(meldeschluss?: string | null): Date | null {
 }
 
 /**
+ * Kalendertag (YYYY-MM-DD) in Deutschland (Europe/Berlin) für einen Zeitpunkt.
+ * Unabhängig von der Zeitzone des Geräts bzw. Servers (Vercel läuft in UTC).
+ */
+export function kalendertagBerlin(jetzt: Date = new Date()): string {
+  try {
+    // 'en-CA' liefert das Format YYYY-MM-DD
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Berlin',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(jetzt);
+  } catch {
+    // Fallback (sehr alte Umgebungen ohne Zeitzonen-Unterstützung): lokales Datum
+    const m = String(jetzt.getMonth() + 1).padStart(2, '0');
+    const d = String(jetzt.getDate()).padStart(2, '0');
+    return `${jetzt.getFullYear()}-${m}-${d}`;
+  }
+}
+
+/**
+ * Letzter Tag der Meldefrist als Kalendertag (YYYY-MM-DD), oder null.
+ * Unterstützt "YYYY-MM-DD", "DD.MM.YYYY" und "DD.MM." (dann Jahr von `jetzt`).
+ * Ungültige Werte (Monat/Tag außerhalb des Bereichs, unplausibles Jahr) ergeben null.
+ */
+export function meldeschlussKalendertag(meldeschluss?: string | null, jetzt: Date = new Date()): string | null {
+  if (!meldeschluss || typeof meldeschluss !== 'string') return null;
+
+  let jahr: number;
+  let monat: number;
+  let tag: number;
+
+  const iso = meldeschluss.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    jahr = parseInt(iso[1], 10);
+    monat = parseInt(iso[2], 10);
+    tag = parseInt(iso[3], 10);
+  } else {
+    const teile = meldeschluss.split('.').map((t) => t.trim()).filter((t) => t !== '');
+    if (teile.length < 2) return null;
+    tag = parseInt(teile[0], 10);
+    monat = parseInt(teile[1], 10);
+    jahr = teile.length >= 3 && teile[2] ? parseInt(teile[2], 10) : parseInt(kalendertagBerlin(jetzt).slice(0, 4), 10);
+  }
+
+  if (isNaN(tag) || isNaN(monat) || isNaN(jahr)) return null;
+  if (monat < 1 || monat > 12 || tag < 1 || tag > 31) return null;
+  if (jahr < 2000 || jahr > 2100) return null;
+
+  return `${String(jahr).padStart(4, '0')}-${String(monat).padStart(2, '0')}-${String(tag).padStart(2, '0')}`;
+}
+
+/**
  * Prüft, ob der Meldeschluss einer Saison abgelaufen ist.
+ *
+ * Die Frist gilt bis einschließlich 23:59 Uhr (deutsche Zeit) am letzten Tag.
+ * Verglichen werden Kalendertage in Europe/Berlin, daher gilt dieselbe Antwort
+ * im Browser (jede Zeitzone) und auf dem Server (UTC), auch bei Sommer-/Winterzeit.
  * Ohne (gültigen) Meldeschluss gilt: nicht abgelaufen.
  */
 export function istMeldeschlussAbgelaufen(saison: SaisonLike | null | undefined, jetzt: Date = new Date()): boolean {
-  const deadline = parseMeldeschluss(saison?.meldeschluss);
-  if (!deadline) return false;
-  return jetzt.getTime() > deadline.getTime();
+  const letzterTag = meldeschlussKalendertag(saison?.meldeschluss, jetzt);
+  if (!letzterTag) return false;
+  return kalendertagBerlin(jetzt) > letzterTag;
 }
 
 /**

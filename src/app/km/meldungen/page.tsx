@@ -150,29 +150,7 @@ function KMMeldungenContent() {
       setClubs(allClubs);
       
       // Sortiere Saisons — nur aktive anzeigen
-      const sortedSaisons = allSaisons
-        .filter(s => s.status === 'aktiv' || s.status === 'Aktiv')
-        .sort((a, b) => {
-        const today = new Date();
-        const getDeadline = (s: { meldeschluss?: string }) => {
-          if (!s.meldeschluss) return new Date(0);
-          if (s.meldeschluss.includes('.') && s.meldeschluss.length > 6) {
-            const [day, month, year] = s.meldeschluss.split('.');
-            return new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-          } else {
-            const [day, month] = s.meldeschluss.split('.');
-            return new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-          }
-        };
-        
-        const aExpired = today > getDeadline(a);
-        const bExpired = today > getDeadline(b);
-        
-        if (aExpired !== bExpired) {
-          return aExpired ? 1 : -1;
-        }
-        return b.jahr - a.jahr;
-      });
+      const sortedSaisons = sortiereSaisons(allSaisons.filter(s => s.status === 'aktiv' || s.status === 'Aktiv'));
       
       setSaisons(sortedSaisons);
       
@@ -851,24 +829,10 @@ function KMMeldungenContent() {
 
               {/* Meldeschluss-Warnung */}
               {(() => {
-                const today = new Date();
                 const selectedSaisonData = saisons.find(s => s.id === selectedSaison);
                 let isExpired = false;
                 
-                if (selectedSaisonData?.meldeschluss) {
-                  const meldeschluss = selectedSaisonData.meldeschluss;
-                  let deadline;
-                  
-                  if (meldeschluss.includes('.') && meldeschluss.length > 6) {
-                    const [day, month, year] = meldeschluss.split('.');
-                    deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                  } else {
-                    const [day, month] = meldeschluss.split('.');
-                    deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                  }
-                  
-                  isExpired = today > deadline;
-                }
+                isExpired = istMeldeschlussAbgelaufen(selectedSaisonData);
                 
                 const canStillEdit = !isExpired || userRole === 'admin' || userRole === 'km_organisator';
                 
@@ -913,23 +877,9 @@ function KMMeldungenContent() {
                   <div className="max-h-48 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded p-2 bg-white dark:bg-gray-800">
                     {filteredDisziplinenForSaison.map(disziplin => {
                       // Prüfe Meldeschluss
-                      const today = new Date();
                       let isExpired = false;
                       
-                      if ((disziplin as any).saison?.meldeschluss) {
-                        const meldeschluss = (disziplin as any).saison.meldeschluss;
-                        let deadline;
-                        
-                        if (meldeschluss.includes('.') && meldeschluss.length > 6) {
-                          const [day, month, year] = meldeschluss.split('.');
-                          deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                        } else {
-                          const [day, month] = meldeschluss.split('.');
-                          deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                        }
-                        
-                        isExpired = today > deadline;
-                      }
+                      isExpired = istMeldeschlussAbgelaufen((disziplin as any).saison);
                       
                       return (
                         <label key={disziplin.id} className={`flex items-center space-x-2 p-2 rounded cursor-pointer ${
@@ -1456,24 +1406,10 @@ function KMMeldungenContent() {
 
               {/* Buttons */}
               {selectedSaison && (() => {
-                const today = new Date();
                 const selectedSaisonData = saisons.find(s => s.id === selectedSaison);
                 let isExpired = false;
                 
-                if (selectedSaisonData?.meldeschluss) {
-                  const meldeschluss = selectedSaisonData.meldeschluss;
-                  let deadline;
-                  
-                  if (meldeschluss.includes('.') && meldeschluss.length > 6) {
-                    const [day, month, year] = meldeschluss.split('.');
-                    deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                  } else {
-                    const [day, month] = meldeschluss.split('.');
-                    deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                  }
-                  
-                  isExpired = today > deadline;
-                }
+                isExpired = istMeldeschlussAbgelaufen(selectedSaisonData);
                 
                 const canEdit = !isExpired || userRole === 'admin' || userRole === 'km_organisator';
                 

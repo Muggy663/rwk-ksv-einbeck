@@ -3,6 +3,8 @@ import {
   parseMeldeschluss,
   istMeldeschlussAbgelaufen,
   sortiereSaisons,
+  kalendertagBerlin,
+  meldeschlussKalendertag,
   saisonAnzeigeText,
   type SaisonLike,
 } from './km-meldeschluss';
@@ -141,5 +143,62 @@ describe('saisonAnzeigeText', () => {
       jetzt
     );
     expect(text).toContain('Meldeschluss vorbei');
+  });
+});
+
+describe('Meldeschluss gilt bis 23:59 Uhr deutscher Zeit', () => {
+  const saison: SaisonLike = { meldeschluss: '25.12.2026' };
+
+  it('Winterzeit: 23:59:59 am Fristtag ist noch offen, 00:00 am Folgetag abgelaufen', () => {
+    // Berlin = UTC+1 im Dezember
+    expect(istMeldeschlussAbgelaufen(saison, new Date(Date.UTC(2026, 11, 25, 22, 59, 59)))).toBe(false);
+    expect(istMeldeschlussAbgelaufen(saison, new Date(Date.UTC(2026, 11, 25, 23, 0, 0)))).toBe(true);
+  });
+
+  it('Winterzeit: 00:30 Uhr am Folgetag ist abgelaufen (früher fälschlich noch offen)', () => {
+    // 26.12. 00:30 Berlin = 25.12. 23:30 UTC
+    expect(istMeldeschlussAbgelaufen(saison, new Date(Date.UTC(2026, 11, 25, 23, 30, 0)))).toBe(true);
+  });
+
+  it('Sommerzeit: 23:59:59 am Fristtag ist noch offen, 00:00 am Folgetag abgelaufen', () => {
+    // Berlin = UTC+2 im Juli
+    const sommer: SaisonLike = { meldeschluss: '15.07.2026' };
+    expect(istMeldeschlussAbgelaufen(sommer, new Date(Date.UTC(2026, 6, 15, 21, 59, 59)))).toBe(false);
+    expect(istMeldeschlussAbgelaufen(sommer, new Date(Date.UTC(2026, 6, 15, 22, 0, 0)))).toBe(true);
+  });
+
+  it('am Morgen des Fristtags und am Tag davor ist offen', () => {
+    expect(istMeldeschlussAbgelaufen(saison, new Date(Date.UTC(2026, 11, 25, 0, 5, 0)))).toBe(false);
+    expect(istMeldeschlussAbgelaufen(saison, new Date(Date.UTC(2026, 11, 24, 12, 0, 0)))).toBe(false);
+  });
+
+  it('gleiche Antwort für ISO- und deutsches Datumsformat', () => {
+    const jetzt = new Date(Date.UTC(2026, 11, 25, 23, 30, 0));
+    expect(istMeldeschlussAbgelaufen({ meldeschluss: '2026-12-25' }, jetzt)).toBe(
+      istMeldeschlussAbgelaufen({ meldeschluss: '25.12.2026' }, jetzt)
+    );
+  });
+
+  it('unbrauchbare Fristen blockieren nie (kein Meldeschluss = offen)', () => {
+    const jetzt = new Date(Date.UTC(2030, 0, 1));
+    expect(istMeldeschlussAbgelaufen({ meldeschluss: '15.12.20252025' }, jetzt)).toBe(false);
+    expect(istMeldeschlussAbgelaufen({ meldeschluss: '31.13.2026' }, jetzt)).toBe(false);
+    expect(istMeldeschlussAbgelaufen({ meldeschluss: 'bald' }, jetzt)).toBe(false);
+  });
+});
+
+describe('kalendertagBerlin / meldeschlussKalendertag', () => {
+  it('liefert den Berliner Kalendertag unabhängig von UTC', () => {
+    expect(kalendertagBerlin(new Date(Date.UTC(2026, 11, 25, 23, 30, 0)))).toBe('2026-12-26');
+    expect(kalendertagBerlin(new Date(Date.UTC(2026, 6, 15, 21, 59, 0)))).toBe('2026-07-15');
+  });
+
+  it('wandelt Fristen in Kalendertage um', () => {
+    expect(meldeschlussKalendertag('25.12.2026')).toBe('2026-12-25');
+    expect(meldeschlussKalendertag('2026-02-03')).toBe('2026-02-03');
+    expect(meldeschlussKalendertag('5.3.2027')).toBe('2027-03-05');
+    expect(meldeschlussKalendertag('15.12.', new Date(Date.UTC(2026, 5, 1)))).toBe('2026-12-15');
+    expect(meldeschlussKalendertag('')).toBeNull();
+    expect(meldeschlussKalendertag('99.99.2026')).toBeNull();
   });
 });

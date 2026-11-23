@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from 'react';
+import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -233,47 +234,12 @@ function KMDashboardContent() {
           <CardContent>
             <div className="space-y-3">
               {aktiveSaisons.length > 0 ? (
-                aktiveSaisons
-                  .sort((a, b) => {
-                    // Aktive Meldeschlüsse zuerst, dann nach Jahr sortiert
-                    const today = new Date();
-                    const getDeadline = (s: { meldeschluss?: string }) => {
-                      if (!s.meldeschluss) return new Date(0);
-                      if (s.meldeschluss.includes('.') && s.meldeschluss.length > 6) {
-                        const [day, month, year] = s.meldeschluss.split('.');
-                        return new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                      } else {
-                        const [day, month] = s.meldeschluss.split('.');
-                        return new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                      }
-                    };
-                    
-                    const aExpired = today > getDeadline(a);
-                    const bExpired = today > getDeadline(b);
-                    
-                    if (aExpired !== bExpired) {
-                      return aExpired ? 1 : -1; // Aktive zuerst
-                    }
-                    return (b.jahr || 0) - (a.jahr || 0); // Dann nach Jahr
-                  })
+                sortiereSaisons(aktiveSaisons)
                   .map((saison) => {
                   // Prüfe ob Meldeschluss abgelaufen ist
-                  const today = new Date();
                   let isExpired = false;
                   
-                  if (saison.meldeschluss) {
-                    let deadline;
-                    if (saison.meldeschluss.includes('.') && saison.meldeschluss.length > 6) {
-                      // Vollständiges Datum: "01.11.2025"
-                      const [day, month, year] = saison.meldeschluss.split('.');
-                      deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                    } else {
-                      // Kurzes Format: "15.12." - nehme aktuelles Jahr
-                      const [day, month] = saison.meldeschluss.split('.');
-                      deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                    }
-                    isExpired = today > deadline;
-                  }
+                  isExpired = istMeldeschlussAbgelaufen(saison);
                   
                   return (
                     <div key={saison.id} className={`p-3 rounded border ${

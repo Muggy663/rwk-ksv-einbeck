@@ -39,7 +39,7 @@ function parseDateParam(value: string | null): Date {
 function AddTerminForm() {
   const { toast } = useToast();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
 
   // Vorauswahl aus dem Kalender (?date=YYYY-MM-DD); sonst heute.
@@ -59,6 +59,9 @@ function AddTerminForm() {
   
   // Prüfen, ob der Benutzer eingeloggt ist
   useEffect(() => {
+    // Erst entscheiden, wenn die Anmeldung geprüft ist. Sonst wird ein angemeldeter
+    // Nutzer beim Neuladen der Seite kurz als 'nicht angemeldet' behandelt.
+    if (authLoading) return;
     if (!user) {
       toast({
         title: 'Zugriff verweigert',
@@ -67,7 +70,7 @@ function AddTerminForm() {
       });
       router.push('/termine');
     }
-  }, [user, router, toast]);
+  }, [user, authLoading, router, toast]);
   
   // Entfernt - keine automatische Vorauswahl mehr
   
@@ -173,6 +176,7 @@ function AddTerminForm() {
         description: 'Bitte geben Sie einen Ort an.',
         variant: 'destructive'
       });
+      setIsSubmitting(false); // sonst bleibt der Button auf 'Wird gespeichert...' hängen
       return;
     }
     

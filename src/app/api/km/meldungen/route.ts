@@ -5,6 +5,7 @@ import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { sendKMMeldungNotificationEmail } from '@/lib/services/email-notification-service';
 import { requireKMAuth } from '@/lib/auth/api-auth';
+import { pruefeMeldungsZugriff } from '@/lib/km/meldung-rechte';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 
 const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
@@ -51,6 +52,24 @@ export async function POST(request: NextRequest) {
     // Verwende Disziplin-Typ aus Saison
     const disziplinKuerzel = disziplinTyp.toLowerCase();
 
+    // Berechtigung serverseitig durchsetzen (bisher nur im Browser): Schütze gehört zum
+    // eigenen Verein, Saison aktiv mit offenem Meldeschluss, Disziplin passt zur Saison.
+    // Admin und KM-Orga sind ausgenommen.
+    if (!auth.isOrga) {
+      const [schuetzeCheck, disziplinCheck] = await Promise.all([
+        adminDb.collection('shooters').doc(schuetzeId).get(),
+        adminDb.collection('km_disziplinen').doc(disziplinId).get(),
+      ]);
+      const zugriff = pruefeMeldungsZugriff({
+        nutzer: { isOrga: auth.isOrga, clubIds: auth.clubIds },
+        schuetze: schuetzeCheck.exists ? schuetzeCheck.data() : null,
+        saison: saisonData,
+        disziplin: disziplinCheck.exists ? (disziplinCheck.data() as { spoNummer?: string }) : null,
+      });
+      if (!zugriff.ok) {
+        return NextResponse.json({ success: false, error: zugriff.error }, { status: zugriff.status });
+      }
+    }
     // DUPLIKATSPRÜFUNG: Prüfe ob Schütze bereits für diese Disziplin gemeldet ist
     const collectionName = getKMMeldungenCollection(aktivesJahr, disziplinKuerzel);
     const existingMeldungen = await adminDb.collection(collectionName)

@@ -1120,6 +1120,12 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
             <span className="text-xs bg-green-100 text-green-800 px-2 py-0.5 rounded">✅ Anmeldung möglich = bearbeitbar</span>
             <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded">🟦 Laufend = nur Anzeige (Kontakt: RWK-Leiter)</span>
           </div>
+          {selectedSeasonStatus === 'Laufend' && (
+            <p className="text-xs text-muted-foreground mt-1">
+              Schützen ersetzen oder eine Mannschaft ändern? In der laufenden Saison macht das der RWK-Leiter. Bitte kurz per E-Mail melden:{' '}
+              <a href="mailto:rwk-leiter-ksve@gmx.de" className="underline break-all">rwk-leiter-ksve@gmx.de</a>
+            </p>
+          )}
         </div>
         <div className="flex-grow space-y-1.5 w-full sm:w-auto">
           <div className="flex items-center">

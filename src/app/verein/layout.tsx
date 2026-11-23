@@ -65,7 +65,7 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
   // State for the array of club IDs the user is assigned to
   const [assignedClubIdArray, setAssignedClubIdArray] = useState<string[]>([]);
   // Aktiver Verein kommt aus dem gemeinsamen ClubContext (Single Source of Truth).
-  const { activeClubId: currentClubId, setActiveClubId: setCurrentClubId } = useClubContext();
+  const { activeClubId: currentClubId, setActiveClubId: setCurrentClubId, isLoading: clubLoading } = useClubContext();
   // Combined loading state
   const [combinedLoading, setCombinedLoading] = useState(true);
 
@@ -204,7 +204,10 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
           // Ist noch kein gültiger aktiver Verein gesetzt, zur Club-Auswahl leiten.
           if (clubIds.length > 1) {
             const hasValidActive = currentClubId && clubIds.includes(currentClubId);
-            if (!hasValidActive) {
+            // Erst entscheiden, wenn der ClubContext fertig geladen hat. Sonst ist der
+            // aktive Verein nach einem Neuladen kurz 'leer' und der Nutzer würde
+            // fälschlich zur Vereinsauswahl geschickt (und von dort wieder zurück).
+            if (!hasValidActive && !clubLoading) {
               const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
               if (currentPath !== '/verein/club-selection') {
                 if (typeof window !== 'undefined') {
@@ -234,7 +237,7 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
       }
     }
 
-  }, [user, authLoading, userAppPermissions, loadingAppPermissions, authProviderPermissionError, router, derivedPermissionError, currentClubId, setCurrentClubId]);
+  }, [user, authLoading, userAppPermissions, loadingAppPermissions, authProviderPermissionError, router, derivedPermissionError, currentClubId, setCurrentClubId, clubLoading]);
 
   const contextValue: VereinContextType = useMemo(() => ({
     userPermission: userPermissionForContext === false ? null : userPermissionForContext,

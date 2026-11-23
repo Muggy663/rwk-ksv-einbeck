@@ -49,7 +49,7 @@ interface ClubProviderProps {
 }
 
 export function ClubProvider({ children }: ClubProviderProps) {
-  const { user, userAppPermissions } = useAuth();
+  const { user, userAppPermissions, loading: authLoading } = useAuth();
   const [representedClubs, setRepresentedClubs] = useState<Club[]>([]);
   const [clubIds, setClubIds] = useState<string[]>([]);
   const [activeClubId, setActiveClubIdState] = useState<string | null>(null);
@@ -70,6 +70,11 @@ export function ClubProvider({ children }: ClubProviderProps) {
     let cancelled = false;
 
     const loadUserClubs = async () => {
+      // Solange die Anmeldung noch geprüft wird, ist unbekannt, ob ein Nutzer da ist.
+      // Ladezustand dann beibehalten, sonst gilt die Vereinsliste fälschlich als
+      // 'fertig und leer' (führte bei mehreren Vereinen zu falschen Weiterleitungen).
+      if (authLoading) return;
+
       if (!user?.uid) {
         setRepresentedClubs([]);
         setClubIds([]);
@@ -77,6 +82,9 @@ export function ClubProvider({ children }: ClubProviderProps) {
         setIsLoading(false);
         return;
       }
+
+      // Vereine werden (neu) geladen: bis dahin ist die Liste nicht verlässlich.
+      setIsLoading(true);
 
       try {
         // Vereins-IDs zentral ableiten – bevorzugt aus dem bereits geladenen
@@ -124,7 +132,7 @@ export function ClubProvider({ children }: ClubProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid, userAppPermissions, setActiveClubId]);
+  }, [user?.uid, userAppPermissions, authLoading, setActiveClubId]);
 
   return (
     <ClubContext.Provider

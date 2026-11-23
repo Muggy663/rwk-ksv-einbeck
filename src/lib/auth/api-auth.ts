@@ -1,5 +1,7 @@
 import { admin } from '@/lib/firebase/admin';
 import { secureLogger } from '@/lib/utils/secure-logger';
+import { deriveUserClubIds } from '@/lib/clubs/userClubs';
+import { istKMOrga } from '@/lib/km/meldung-rechte';
 
 export async function verifyApiAuth(request: Request) {
   const authHeader = request.headers.get('authorization');
@@ -57,7 +59,7 @@ export async function requireRole(request: Request, allowedRoles: string[]) {
  * Bei ok=false enthält response die passende NextResponse (401/403).
  */
 export type KMAuthResult =
-  | { ok: true; uid: string; email: string | null }
+  | { ok: true; uid: string; email: string | null; isOrga: boolean; clubIds: string[] }
   | { ok: false; status: number; error: string };
 
 /**
@@ -74,12 +76,18 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
   const email = (user.email || '').toLowerCase();
   // Admin und KM-Orga sind immer erlaubt.
   if (email === 'admin@rwk-einbeck.de' || email === 'stephanie.buenger@gmx.de') {
-    return { ok: true, uid: user.uid, email: user.email ?? null };
+    return { ok: true, uid: user.uid, email: user.email ?? null, isOrga: true, clubIds: [] };
   }
+
+  let isOrga = false;
+  let clubIds: string[] = [];
 
   try {
     const snap = await admin.firestore().collection('user_permissions').doc(user.uid).get();
     const data = snap.exists ? (snap.data() as any) : null;
+    // Orga/Admin (ohne Einschränkung) und Vereine des Nutzers – gleiche Ableitung wie in der Oberfläche.
+    isOrga = istKMOrga(data);
+    clubIds = deriveUserClubIds(data);
     const hasKMRelevantRole = !!(
       data && (
         data.platformRole === 'SUPER_ADMIN' ||
@@ -99,7 +107,7 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
     return { ok: false, status: 403, error: 'Berechtigung konnte nicht geprüft werden' };
   }
 
-  return { ok: true, uid: user.uid, email: user.email ?? null };
+  return { ok: true, uid: user.uid, email: user.email ?? null, isOrga, clubIds };
 }
 
 // Admin-E-Mails mit Vollzugriff auf die Nutzer-Verwaltungs-Routen.

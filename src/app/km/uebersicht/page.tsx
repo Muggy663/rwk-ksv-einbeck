@@ -535,24 +535,10 @@ export default function KMUebersicht() {
                             </>
                           ) : (() => {
                             // Prüfe Meldeschluss
-                            const today = new Date();
                             let isExpired = false;
                             
                             const saison = saisons.find(s => s.id === selectedSaison);
-                            if (saison?.meldeschluss) {
-                              const meldeschluss = saison.meldeschluss;
-                              let deadline;
-                              
-                              if (meldeschluss.includes('.') && meldeschluss.length > 6) {
-                                const [day, month, year] = meldeschluss.split('.');
-                                deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                              } else {
-                                const [day, month] = meldeschluss.split('.');
-                                deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                              }
-                              
-                              isExpired = today > deadline;
-                            }
+                            isExpired = istMeldeschlussAbgelaufen(saison);
                             
                             const canEdit = !isExpired || userPermission?.role === 'admin' || userPermission?.role === 'km_organisator';
                             

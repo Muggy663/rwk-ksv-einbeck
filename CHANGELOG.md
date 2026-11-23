@@ -4,6 +4,15 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.8 (23.11.2026)
+- **⏰ KM-Meldeschluss gilt bis 23:59 Uhr**: Am letzten Meldetag war das Melden bisher schon ab 00:01 Uhr gesperrt, obwohl die Saison in der Auswahl noch angeboten wurde. Jetzt gilt der Meldeschluss einheitlich bis 23:59 Uhr deutscher Zeit, auf allen KM-Seiten gleich
+- **🏠 Mehrere Vereine**: Wer mehreren Vereinen angehört, wurde nach dem Neuladen der Seite teilweise in eine Schleife zwischen Vereinsauswahl und Übersicht geschickt. Die Auswahl wartet jetzt, bis die Vereine geladen sind
+- **➕ KM-Mannschaften**: Der Button „Leere Mannschaft" funktionierte nicht (fehlende Anmeldung) und legte die Mannschaft bei mehreren Vereinen im falschen Verein an. Beides behoben
+- **📅 Termine**: Beim Neuladen von „Termin hinzufügen" und der Terminverwaltung wurde man fälschlich weggeschickt, obwohl man angemeldet war. Außerdem blieb der Speichern-Button hängen, wenn kein Ort angegeben war
+- **ℹ️ Hinweise**: In der laufenden Saison und bei der Ergebnis-Eingabe steht jetzt, wohin man sich für Ersetzungen und Korrekturen wenden kann (RWK-Leiter)
+- **🔒 KM-Meldungen serverseitig abgesichert**: Melden, Ändern und Löschen prüfen jetzt auch auf dem Server, ob der Schütze zum eigenen Verein gehört, die Saison aktiv und der Meldeschluss offen ist und die Disziplin zur Saison passt. Bisher galt das nur in der Oberfläche. Für Admin und KM-Orga ändert sich nichts. Neue Saisons (z. B. 2028) funktionieren dabei ohne Anpassung
+
+---
 ## Version 3.3.7 (22.11.2026)
 - **🎯 KM-Meldung: Disziplinen passen jetzt zur gewählten Saison**: Bei „Kleinkaliber Pistole" gab es gar keine Disziplinen zur Auswahl, bei „Luftdruck" erschienen dagegen alle, auch Kleinkaliber-Gewehr und 25-m-Pistole, und Blasrohr fehlte komplett. Die Zuordnung folgt jetzt den drei Schießständen: Luftdruck (Luftgewehr, Luftpistole, Zimmerstutzen, Armbrust, Licht und Blasrohr), Kleinkaliber Gewehr (50 m und 100 m) und Kleinkaliber Pistole (25 m und 50 m)
 

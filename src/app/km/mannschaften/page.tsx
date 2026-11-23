@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { logError, logWarn, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -76,27 +77,7 @@ function KMMannschaftenContent() {
       const saisonRes = await fetch('/api/km/saisons?status=aktiv');
       if (saisonRes.ok) {
         const saisonData = await saisonRes.json();
-        const aktiveSaisons = (saisonData.data || []).sort((a: { jahr?: number; meldeschluss?: string }, b: { jahr?: number; meldeschluss?: string }) => {
-          const today = new Date();
-          const getDeadline = (s: { meldeschluss?: string }) => {
-            if (!s.meldeschluss) return new Date(0);
-            if (s.meldeschluss.includes('.') && s.meldeschluss.length > 6) {
-              const [day, month, year] = s.meldeschluss.split('.');
-              return new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-            } else {
-              const [day, month] = s.meldeschluss.split('.');
-              return new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-            }
-          };
-          
-          const aExpired = today > getDeadline(a);
-          const bExpired = today > getDeadline(b);
-          
-          if (aExpired !== bExpired) {
-            return aExpired ? 1 : -1;
-          }
-          return (b.jahr || 0) - (a.jahr || 0);
-        });
+        const aktiveSaisons = sortiereSaisons(saisonData.data || []);
         setSaisons(aktiveSaisons);
       }
     } catch (e) {
@@ -345,23 +326,9 @@ function KMMannschaftenContent() {
                 >
                   <option value="">🔽 Bitte Saison wählen...</option>
                   {saisons.map(saison => {
-                    const today = new Date();
                     let isExpired = false;
                     
-                    if (saison.meldeschluss) {
-                      const meldeschluss = saison.meldeschluss;
-                      let deadline;
-                      
-                      if (meldeschluss.includes('.') && meldeschluss.length > 6) {
-                        const [day, month, year] = meldeschluss.split('.');
-                        deadline = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-                      } else {
-                        const [day, month] = meldeschluss.split('.');
-                        deadline = new Date(today.getFullYear(), parseInt(month) - 1, parseInt(day));
-                      }
-                      
-                      isExpired = today > deadline;
-                    }
+                    isExpired = istMeldeschlussAbgelaufen(saison);
                     
                     return (
                       <option 
@@ -453,8 +420,14 @@ function KMMannschaftenContent() {
                       variant="outline"
                       disabled={!selectedDisziplin}
                       onClick={() => {
+                        // Aktiver Verein (Vereinswechsel beachten), sonst der erste zugeordnete.
+                        const zielVerein = currentClubId || userClubIds[0];
+                        if (!zielVerein) {
+                          toast({ title: 'Fehler', description: 'Es ist kein Verein zugeordnet.', variant: 'destructive' });
+                          return;
+                        }
                         const newTeam = {
-                          vereinId: userClubIds[0] || 'unknown',
+                          vereinId: zielVerein,
                           disziplinId: selectedDisziplin,
                           wettkampfklassen: ['Unbekannt'],
                           schuetzenIds: [],
@@ -462,7 +435,8 @@ function KMMannschaftenContent() {
                           saison: selectedSaison || saisons[0]?.id || '2026'
                         };
                         
-                        fetch('/api/km/mannschaften', {
+                        // authFetch sendet das Anmelde-Token mit; die API verlangt es (sonst immer 401).
+                        authFetch('/api/km/mannschaften', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify(newTeam)
