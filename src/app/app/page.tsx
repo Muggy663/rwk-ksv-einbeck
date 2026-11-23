@@ -35,7 +35,7 @@ export default function AppPage() {
             <Button
               size="lg"
               asChild
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className="bg-green-600 hover:bg-green-700 text-white w-full sm:w-auto h-auto min-h-11 whitespace-normal text-center"
             >
               <a href={GITHUB_RELEASES_URL} target="_blank" rel="noopener noreferrer">
                 <Download className="h-5 w-5 mr-2" />

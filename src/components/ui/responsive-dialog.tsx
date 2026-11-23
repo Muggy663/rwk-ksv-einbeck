@@ -1,7 +1,8 @@
 // src/components/ui/responsive-dialog.tsx
 "use client";
 
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ChevronLeft } from 'lucide-react';
@@ -28,6 +29,8 @@ export function ResponsiveDialog({
   className
 }: ResponsiveDialogProps) {
   const { isMobile, isTablet } = useMobileDetection();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   // Body-Scroll-Lock, solange der mobile Vollbild-Dialog offen ist –
   // verhindert, dass die Hintergrundseite scrollt ("Fenster springt nach oben").
@@ -41,19 +44,21 @@ export function ResponsiveDialog({
   }, [isMobile, open]);
 
   if (isMobile) {
-    if (!open) return null;
+    if (!open || !mounted) return null;
     
-    return (
+    // Portal an body: Vorfahren mit transform/backdrop-filter wuerden position: fixed sonst einschliessen
+    return createPortal(
       <>
         {/* Overlay */}
         <div 
-          className="fixed inset-0 z-40 bg-black/50" 
+          className="fixed inset-0 bg-black/50" 
+          style={{ zIndex: 100000 }}
           onClick={() => onOpenChange(false)}
         />
         
         {/* Mobile Dialog */}
-        <div className={cn(
-          "fixed inset-0 z-50 bg-background",
+        <div style={{ zIndex: 100001 }} className={cn(
+          "fixed inset-0 bg-background",
           "flex flex-col overflow-hidden",
           "pt-[env(safe-area-inset-top)]",
           className
@@ -93,7 +98,8 @@ export function ResponsiveDialog({
             </div>
           )}
         </div>
-      </>
+      </>,
+      document.body
     );
   }
 

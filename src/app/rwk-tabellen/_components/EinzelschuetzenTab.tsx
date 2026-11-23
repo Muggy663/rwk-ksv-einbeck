@@ -136,7 +136,7 @@ export function EinzelschuetzenTab({ data }: { data: RwkData }) {
               </div>
               <Card className="shadow-lg">
                 <CardHeader>
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center">
                     <div>
                       <CardTitle className="text-xl text-accent">Einzelrangliste {selectedIndividualLeagueFilter === 'KK_GEWEHR_EHRUNGEN' ? '(🏆 Alle KK Gewehr Auflage)' : selectedIndividualLeagueFilter === 'LGA_GESAMTLISTE' ? '(🏆 Alle Luftdruck Auflage)' : selectedIndividualLeagueFilter && availableLeaguesForIndividualFilter.find(l => l.id === selectedIndividualLeagueFilter) ? `(Liga: ${availableLeaguesForIndividualFilter.find(l => l.id === selectedIndividualLeagueFilter)?.name})` : '(Alle Ligen der Disziplin)'}</CardTitle>
                       <CardDescription>Alle Schützen sortiert nach Gesamtergebnis für {pageTitle}.</CardDescription>
@@ -146,7 +146,7 @@ export function EinzelschuetzenTab({ data }: { data: RwkData }) {
                       <Button 
                         variant="outline" 
                         size="sm" 
-                        className="text-xs px-3 py-2 bg-background !text-foreground hover:!text-foreground border-primary/40 hover:bg-muted"
+                        className="text-xs px-3 py-2 w-full sm:w-auto shrink-0 bg-background !text-foreground hover:!text-foreground border-primary/40 hover:bg-muted"
                         onClick={() => downloadGesamtlistePDF(
                           {
                             id: selectedIndividualLeagueFilter,

@@ -433,7 +433,7 @@ function AddTerminForm() {
               </div>
             </div>
           </CardContent>
-          <CardFooter className="flex justify-between">
+          <CardFooter className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between [&>*]:w-full sm:[&>*]:w-auto">
             <Button variant="outline" type="button" asChild>
               <Link href="/termine">Abbrechen</Link>
             </Button>

@@ -80,7 +80,7 @@ export function VersionCheck() {
   const shortcut = isMac ? 'Cmd + Shift + R' : 'Strg + Shift + R';
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:w-96 z-50 animate-in slide-in-from-bottom">
+    <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 md:left-auto md:right-4 md:w-96 z-50 animate-in slide-in-from-bottom">
       <div className="bg-blue-600 text-white rounded-lg shadow-lg p-4 flex items-start gap-3">
         <RefreshCw className="h-5 w-5 shrink-0 animate-spin mt-0.5" />
         <div className="flex-1 min-w-0">

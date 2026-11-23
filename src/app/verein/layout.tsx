@@ -316,7 +316,7 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
   
   return (
     <VereinContext.Provider value={contextValue}>
-      <div className="p-6 lg:p-8 bg-muted/20">
+      <div className="p-3 sm:p-6 lg:p-8 bg-muted/20">
         {/* Passwort-Änderungsdialog (nicht als Aufforderung) */}
         {user && <PasswordChangePrompt />}
         {/* Club-Switcher global: erscheint auf allen Vereinsseiten, aber nur

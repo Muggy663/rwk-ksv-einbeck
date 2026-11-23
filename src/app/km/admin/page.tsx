@@ -273,7 +273,7 @@ export default function KMAdmin() {
             </table>
           </div>
 
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => handlePDFExport('meldeliste')}>
               Meldeliste PDF
             </Button>

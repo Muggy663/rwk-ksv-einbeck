@@ -94,14 +94,12 @@
     -webkit-overflow-scrolling: touch !important;
     overflow-scrolling: touch !important;
     touch-action: pan-x pan-y !important;
-    transform: translateZ(0) !important;
+    /* kein transform: es machte jeden scrollenden Bereich zum Bezugsrahmen fuer fixed-Elemente */
   }
   
   /* Force scroll für Chrome Mobile */
   table {
     touch-action: auto !important;
-    -webkit-transform: translate3d(0,0,0) !important;
-    transform: translate3d(0,0,0) !important;
   }
   /* Prevent horizontal overflow only on mobile */
   html, body {
@@ -142,7 +140,7 @@
     position: sticky !important;
     top: 0 !important;
     z-index: 99999 !important;
-    transform: translateY(0) !important;
+    transform: none !important;
     height: auto !important;
     min-height: 64px !important;
   }
@@ -181,10 +179,8 @@
   }
   
   /* Alle Modals/Dialogs sicher positionieren */
-  [role="dialog"], .dialog-content {
-    max-height: var(--available-height) !important;
-    margin-bottom: var(--safe-area-bottom) !important;
-    margin-top: var(--safe-area-top) !important;
+  .dialog-content {
+    max-height: calc(100dvh - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px) - 2rem);
   }
   
   /* Responsive Dialog Mobile Styles */
@@ -222,56 +218,10 @@
     padding-bottom: calc(16px + var(--safe-area-bottom));
   }
   
-  /* Dropdown Menüs sicher positionieren */
-  [role="menu"], .dropdown-content, .select-content {
-    position: fixed !important;
-    z-index: 9999 !important;
-    max-height: 60vh !important;
-    overflow-y: auto !important;
-  }
-  
-  /* Theme Toggle Button Fix */
-  .theme-toggle, [data-theme-toggle] {
-    position: relative !important;
-    z-index: 9998 !important;
-  }
-  
-  /* Theme Toggle Dropdown */
-  .theme-toggle [role="menu"] {
-    position: absolute !important;
-    top: 100% !important;
-    right: 0 !important;
-    min-width: 120px !important;
-    background: hsl(var(--background)) !important;
-    border: 1px solid hsl(var(--border)) !important;
-    border-radius: 6px !important;
-    padding: 4px !important;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
-  }
-  
-  /* Mobile Navigation Menu Fix */
-  [data-radix-popper-content-wrapper] {
-    position: fixed !important;
-    top: 70px !important;
-    right: 10px !important;
-    left: auto !important;
-    max-width: calc(100vw - 20px) !important;
-    transform: none !important;
-    z-index: 9999 !important;
-    pointer-events: auto !important;
-  }
-  
-  [data-radix-popper-content-wrapper] [role="menu"] {
-    background: hsl(var(--background)) !important;
-    border: 1px solid hsl(var(--border)) !important;
-    border-radius: 8px !important;
-    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.15) !important;
-    width: 250px !important;
-    max-width: calc(100vw - 20px) !important;
-    pointer-events: auto !important;
-  }
-  
-  /* Buttons am unteren Rand sicher positionieren */
+  /* Hinweis: Hier standen frueher globale Regeln, die JEDES Radix-Popup (Auswahlliste, Kalender,
+     Tooltip) mit !important auf eine feste Position (70px von oben, 10px von rechts) gezwungen haben.
+     Es gibt kein solches Menue mehr, die Regeln haben alle Auswahllisten auf dem Handy verschoben. */
+    /* Buttons am unteren Rand sicher positionieren */
   .dialog-footer, .fixed-bottom-buttons {
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px) !important;
   }

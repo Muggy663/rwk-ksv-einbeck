@@ -1,6 +1,7 @@
 "use client"
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Menu, X, Home, Users, Trophy, FileText, User, BarChart3, Calendar, BookOpen, MessageSquare, LogOut, Target } from 'lucide-react'
@@ -47,6 +48,8 @@ const userNavItems: NavItem[] = [
 
 export function MobileBurgerMenu() {
   const [isOpen, setIsOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
   const pathname = usePathname()
   const { user, signOut } = useAuth()
 
@@ -76,17 +79,17 @@ export function MobileBurgerMenu() {
         {isOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </Button>
 
-      {/* Overlay */}
-      {isOpen && (
+      {/* Overlay und Panel per Portal an body: der Header hat backdrop-filter und wuerde sonst position: fixed einschliessen */}
+      {mounted && isOpen && createPortal(<>
         <div 
-          className="fixed inset-0 bg-black/50 z-40"
+          className="fixed inset-0 bg-black/50"
+          style={{ zIndex: 100000 }}
           onClick={closeMenu}
         />
-      )}
 
       {/* Menu Panel - Only render when open */}
-      {isOpen && (
-        <div className="fixed right-0 top-0 h-screen w-72 sm:w-80 max-w-[85vw] bg-background border-l shadow-lg z-50 transform transition-transform duration-300 ease-in-out pt-safe-area-top pb-safe-area-bottom translate-x-0 overflow-hidden">
+      {(
+        <div style={{ zIndex: 100001 }} className="fixed right-0 top-0 h-[100dvh] w-72 sm:w-80 max-w-[85vw] bg-background border-l shadow-lg transform transition-transform duration-300 ease-in-out pt-safe-area-top pb-safe-area-bottom translate-x-0 overflow-hidden">
         <div className="flex flex-col h-full">
           {/* Header */}
           <div className="flex items-center justify-between p-4 border-b">
@@ -215,6 +218,7 @@ export function MobileBurgerMenu() {
         </div>
         </div>
       )}
+      </>, document.body)}
     </>
   )
 }

@@ -395,8 +395,8 @@ export default function MitgliederImportPage() {
           {/* Schritt 2: Vorschau */}
           {step === 'preview' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap gap-2">
                   <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
                     {toUpdate} werden aktualisiert
                   </Badge>
@@ -460,7 +460,7 @@ export default function MitgliederImportPage() {
                 </div>
               </div>
 
-              <div className="flex gap-3 justify-end">
+              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                 <Button variant="outline" onClick={reset} disabled={isImporting}>Abbrechen</Button>
                 <Button onClick={runImport} disabled={isImporting || (toUpdate + toCreate === 0)}>
                   {isImporting ? (
@@ -497,7 +497,7 @@ export default function MitgliederImportPage() {
                 </div>
               )}
 
-              <div className="flex gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row">
                 <Button variant="outline" onClick={reset}>Neuen Import starten</Button>
                 <Button variant="outline" onClick={() => window.location.href = '/mitglieder'}>
                   Zur Mitgliederliste

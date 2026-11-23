@@ -11,6 +11,8 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - **📅 Termine**: Beim Neuladen von „Termin hinzufügen" und der Terminverwaltung wurde man fälschlich weggeschickt, obwohl man angemeldet war. Außerdem blieb der Speichern-Button hängen, wenn kein Ort angegeben war
 - **ℹ️ Hinweise**: In der laufenden Saison und bei der Ergebnis-Eingabe steht jetzt, wohin man sich für Ersetzungen und Korrekturen wenden kann (RWK-Leiter)
 - **🔒 KM-Meldungen serverseitig abgesichert**: Melden, Ändern und Löschen prüfen jetzt auch auf dem Server, ob der Schütze zum eigenen Verein gehört, die Saison aktiv und der Meldeschluss offen ist und die Disziplin zur Saison passt. Bisher galt das nur in der Oberfläche. Für Admin und KM-Orga ändert sich nichts. Neue Saisons (z. B. 2028) funktionieren dabei ohne Anpassung
+- **👥 Rollen bei KM-Meldungen**: Gemeldet, geändert oder gelöscht werden darf nur noch von Sportleitern (für den eigenen Verein), KM-Orga und Admin. Mannschaftsführer können keine KM-Meldungen mehr verändern, auch nicht über Umwege. Die Verwaltungsfunktionen der KM (Disziplinen, Altersklassen, Jahre, Ergebnisse, Startlisten) sind nur für KM-Orga und Admin schreibbar. Die Funktion Mannschaften generieren legt für Sportleiter nur Mannschaften des eigenen Vereins an
+- **📱 Mobile Ansicht**: Auswahllisten und Kalender erscheinen wieder direkt am Feld statt oben rechts am Bildschirmrand. Das Burger-Menü und Dialoge (z. B. Mannschaft bearbeiten) liegen jetzt zuverlässig über der Seite. Buttons sind nicht mehr überall aufgebläht, lange Beschriftungen und Kopfzeilen brechen sauber um (KM-Anleitung, Einzelrangliste, Mitglieder-Import, App-Download, Termin speichern), und die Seiten haben mobil weniger Rand
 
 ---
 ## Version 3.3.7 (22.11.2026)

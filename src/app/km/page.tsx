@@ -84,8 +84,8 @@ function KMDashboardContent() {
       {/* Anleitung für Vereinsvertreter */}
       <Card className="mb-6 bg-gradient-to-r from-blue-50 to-green-50 border-blue-200">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
               <CardTitle className="text-blue-800 flex items-center gap-2">
                 📚 Anleitung: KM-Meldungen für Ihren Verein
               </CardTitle>

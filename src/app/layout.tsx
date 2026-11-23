@@ -84,7 +84,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                 <Sidebar />
               </div>
               
-              <div className="flex-1 flex flex-col">
+              <div className="flex-1 min-w-0 flex flex-col">
                 <div className="safe-area-top"></div>
                 <Header />
                 
