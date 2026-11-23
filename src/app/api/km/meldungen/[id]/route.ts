@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
-import { requireKMAuth, type KMAuthResult } from '@/lib/auth/api-auth';
+import { requireKMSchreibzugriff, type KMAuthResult } from '@/lib/auth/api-auth';
 import {
   moeglicheMeldungenCollections,
   parseMeldungenCollection,
@@ -81,7 +81,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
@@ -123,7 +123,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }

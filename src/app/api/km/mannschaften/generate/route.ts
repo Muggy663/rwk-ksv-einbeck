@@ -4,13 +4,14 @@ import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getShooterClubId, ermittleEinzelklasse, ermittleMannschaftsgruppe, type KmAltersklasse } from '@/lib/utils/altersklassen';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 
 const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    // Nur Sportleiter und KM-Orga/Admin. Orga/Admin arbeiten über alle Vereine, Sportleiter nur für den eigenen.
+    const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
@@ -123,6 +124,9 @@ export async function POST(request: NextRequest) {
       
       const vereinId = getShooterClubId(schuetze);
       if (!vereinId) continue;
+
+      // Sportleiter erzeugen (und ersetzen) nur Mannschaften des eigenen Vereins.
+      if (!auth.isOrga && !auth.clubIds.includes(vereinId)) continue;
       
       const age = sportjahr - (schuetze.birthYear || 0);
       const istAuflage = !!disziplin.auflage;
@@ -232,6 +236,9 @@ export async function POST(request: NextRequest) {
       const batch = db.batch();
       existingTeamsSnapshot.docs.forEach(doc => {
         const teamData = doc.data();
+        // Sportleiter löschen nur bestehende Mannschaften des eigenen Vereins, nie die anderer Vereine.
+        const teamVerein = teamData.vereinId || teamData.clubId;
+        if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
         if (generatedDisziplinIds.includes(teamData.disziplinId)) {
           batch.delete(doc.ref);
         }

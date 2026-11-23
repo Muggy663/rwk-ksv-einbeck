@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   istKMOrga,
+  istKMSportleiter,
+  kmVereineFuerNutzer,
   schuetzeVereinsIds,
   pruefeMeldungsZugriff,
   moeglicheMeldungenCollections,
@@ -133,5 +135,34 @@ describe('Meldungs-Collections', () => {
     expect(parseMeldungenCollection('km_meldungen_2027_ld')).toEqual({ jahr: 2027, typ: 'LD' });
     expect(parseMeldungenCollection('km_meldungen_2026_kkp')).toEqual({ jahr: 2026, typ: 'KKP' });
     expect(parseMeldungenCollection('km_meldungen')).toBeNull();
+  });
+});
+
+describe('Rollen in der KM: Sportleiter ja, Mannschaftsführer nein', () => {
+  it('istKMSportleiter erkennt nur die Rolle SPORTLEITER', () => {
+    expect(istKMSportleiter({ clubRoles: { a: 'SPORTLEITER' } })).toBe(true);
+    expect(istKMSportleiter({ clubRoles: { a: 'MANNSCHAFTSFUEHRER' } })).toBe(false);
+    expect(istKMSportleiter({ clubRoles: { a: 'MANNSCHAFTSFUEHRER', b: 'SPORTLEITER' } })).toBe(true);
+    expect(istKMSportleiter({ role: 'vereinsvertreter' })).toBe(false);
+    expect(istKMSportleiter({ clubRoles: {} })).toBe(false);
+    expect(istKMSportleiter(null)).toBe(false);
+  });
+
+  it('kmVereineFuerNutzer: Sportleiter bekommt seinen Verein', () => {
+    expect(kmVereineFuerNutzer({ clubRoles: { a: 'SPORTLEITER' } })).toEqual(['a']);
+  });
+
+  it('kmVereineFuerNutzer: ein Verein mit anderer Rolle zählt nicht (Sportleiter in A, Mannschaftsführer in B)', () => {
+    expect(kmVereineFuerNutzer({ clubRoles: { a: 'SPORTLEITER', b: 'MANNSCHAFTSFUEHRER' } })).toEqual(['a']);
+  });
+
+  it('kmVereineFuerNutzer: reine Mehrfachzuordnung ohne Rolleneintrag bleibt (wie in der Oberfläche)', () => {
+    expect(
+      kmVereineFuerNutzer({ representedClubs: ['a', 'b'], clubRoles: { a: 'SPORTLEITER' } }).sort()
+    ).toEqual(['a', 'b']);
+  });
+
+  it('kmVereineFuerNutzer: reiner Mannschaftsführer hat keinen Verein', () => {
+    expect(kmVereineFuerNutzer({ clubRoles: { a: 'MANNSCHAFTSFUEHRER' } })).toEqual([]);
   });
 });

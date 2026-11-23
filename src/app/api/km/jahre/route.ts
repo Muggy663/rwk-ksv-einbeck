@@ -2,13 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMOrga } from '@/lib/auth/api-auth';
 
 const KM_SAISONS_COLLECTION = 'km_saisons';
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }

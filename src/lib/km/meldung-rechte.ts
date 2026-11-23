@@ -1,4 +1,5 @@
 import { istMeldeschlussAbgelaufen, type SaisonLike } from '@/lib/utils/km-meldeschluss';
+import { deriveUserClubIds } from '@/lib/clubs/userClubs';
 import { istDisziplinFuerTyp, parseSpoNummer, type KMSaisonTyp } from '@/lib/utils/km-disziplin-filter';
 
 /**
@@ -25,6 +26,27 @@ export function istKMOrga(p: any | null | undefined): boolean {
     kvRoleValues.includes('KV_KM_ORGA') ||
     kvRoleValues.includes('KM_ORGANISATOR')
   );
+}
+
+/**
+ * Ist der Nutzer Sportleiter (in mindestens einem Verein)? Nur Sportleiter und
+ * Admin/KM-Orga dürfen KM-Meldungen und KM-Mannschaften ändern. Mannschaftsführer nicht.
+ * Entspricht useKMAuth (isSportleiter).
+ */
+export function istKMSportleiter(p: any | null | undefined): boolean {
+  if (!p || !p.clubRoles || typeof p.clubRoles !== 'object') return false;
+  return Object.values(p.clubRoles).includes('SPORTLEITER');
+}
+
+/**
+ * Vereine, für die der Nutzer in der KM handeln darf. Grundlage ist dieselbe Ableitung wie in
+ * der Oberfläche. Ein Verein, in dem der Nutzer ausdrücklich eine ANDERE Rolle hat
+ * (z. B. Mannschaftsführer), zählt nicht. Vereine ohne Rolleneintrag (reine Mehrfachzuordnung
+ * über representedClubs) bleiben wie in der Oberfläche erhalten.
+ */
+export function kmVereineFuerNutzer(p: any | null | undefined): string[] {
+  const rollen: Record<string, string> = p && p.clubRoles && typeof p.clubRoles === 'object' ? p.clubRoles : {};
+  return deriveUserClubIds(p).filter((id) => !(id in rollen) || rollen[id] === 'SPORTLEITER');
 }
 
 /**

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { getErrorMessage } from '@/lib/utils/secure-logger';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMOrga } from '@/lib/auth/api-auth';
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }

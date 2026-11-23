@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { logError } from '@/lib/utils/secure-logger';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMOrga } from '@/lib/auth/api-auth';
 
 const defaultData = [
   { klassenId: 10, name: 'Herren I', minAlter: 21, maxAlter: 40, geschlecht: 1 },
@@ -58,7 +58,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     const body = await request.json();
     const { id, ...dataToSave } = body;
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     const body = await request.json();
     const { id, ...data } = body;
@@ -87,7 +87,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

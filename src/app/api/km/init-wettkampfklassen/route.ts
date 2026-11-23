@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { db } from '@/lib/firebase/config';
 import { collection, addDoc, getDocs } from 'firebase/firestore';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMOrga } from '@/lib/auth/api-auth';
 
 const WETTKAMPFKLASSEN_2026 = [
   { name: 'Schüler I m', minAlter: 12, maxAlter: 14, geschlecht: 'male' },
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
   try {
     
 
-    const auth = await requireKMAuth(request);
+    const auth = await requireKMOrga(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }

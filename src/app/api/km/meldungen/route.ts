@@ -4,7 +4,7 @@ import { logError, logWarn, logInfo, logDebug, getErrorMessage } from '@/lib/uti
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { sendKMMeldungNotificationEmail } from '@/lib/services/email-notification-service';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMAuth, requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 import { pruefeMeldungsZugriff } from '@/lib/km/meldung-rechte';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 
@@ -19,8 +19,8 @@ const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
 
 export async function POST(request: NextRequest) {
   try {
-    // Authentifizierung erforderlich (nur eingeloggte KM-Berechtigte).
-    const auth = await requireKMAuth(request);
+    // Authentifizierung erforderlich: nur Sportleiter und KM-Orga/Admin dürfen melden.
+    const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }

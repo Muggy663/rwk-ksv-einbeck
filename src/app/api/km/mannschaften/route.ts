@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 
 const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
 
@@ -39,12 +39,21 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    // Nur Sportleiter und KM-Orga/Admin dürfen Mannschaften anlegen.
+    const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
     const body = await request.json();
     const { vereinId, disziplinId, wettkampfklassen, schuetzenIds, name, saison } = body;
+
+    // Sportleiter legen Mannschaften nur für den eigenen Verein an (Orga/Admin für jeden).
+    if (!auth.isOrga && !auth.clubIds.includes(vereinId)) {
+      return NextResponse.json({
+        success: false,
+        error: 'Mannschaften können nur für den eigenen Verein angelegt werden.'
+      }, { status: 403 });
+    }
 
     const mannschaft = {
       vereinId,

@@ -1,7 +1,6 @@
 import { admin } from '@/lib/firebase/admin';
 import { secureLogger } from '@/lib/utils/secure-logger';
-import { deriveUserClubIds } from '@/lib/clubs/userClubs';
-import { istKMOrga } from '@/lib/km/meldung-rechte';
+import { istKMOrga, istKMSportleiter, kmVereineFuerNutzer } from '@/lib/km/meldung-rechte';
 
 export async function verifyApiAuth(request: Request) {
   const authHeader = request.headers.get('authorization');
@@ -59,7 +58,7 @@ export async function requireRole(request: Request, allowedRoles: string[]) {
  * Bei ok=false enthält response die passende NextResponse (401/403).
  */
 export type KMAuthResult =
-  | { ok: true; uid: string; email: string | null; isOrga: boolean; clubIds: string[] }
+  | { ok: true; uid: string; email: string | null; isOrga: boolean; istSportleiter: boolean; clubIds: string[] }
   | { ok: false; status: number; error: string };
 
 /**
@@ -76,10 +75,11 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
   const email = (user.email || '').toLowerCase();
   // Admin und KM-Orga sind immer erlaubt.
   if (email === 'admin@rwk-einbeck.de' || email === 'stephanie.buenger@gmx.de') {
-    return { ok: true, uid: user.uid, email: user.email ?? null, isOrga: true, clubIds: [] };
+    return { ok: true, uid: user.uid, email: user.email ?? null, isOrga: true, istSportleiter: false, clubIds: [] };
   }
 
   let isOrga = false;
+  let istSportleiter = false;
   let clubIds: string[] = [];
 
   try {
@@ -87,7 +87,8 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
     const data = snap.exists ? (snap.data() as any) : null;
     // Orga/Admin (ohne Einschränkung) und Vereine des Nutzers – gleiche Ableitung wie in der Oberfläche.
     isOrga = istKMOrga(data);
-    clubIds = deriveUserClubIds(data);
+    istSportleiter = istKMSportleiter(data);
+    clubIds = kmVereineFuerNutzer(data);
     const hasKMRelevantRole = !!(
       data && (
         data.platformRole === 'SUPER_ADMIN' ||
@@ -107,9 +108,36 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
     return { ok: false, status: 403, error: 'Berechtigung konnte nicht geprüft werden' };
   }
 
-  return { ok: true, uid: user.uid, email: user.email ?? null, isOrga, clubIds };
+  return { ok: true, uid: user.uid, email: user.email ?? null, isOrga, istSportleiter, clubIds };
 }
 
+/**
+ * Für alle Routen, die KM-Meldungen oder KM-Mannschaften VERÄNDERN: zusätzlich zur Anmeldung
+ * nur Sportleiter und Admin/KM-Orga. Mannschaftsführer und andere Rollen dürfen in der KM
+ * nichts ändern (die Oberfläche zeigt ihnen den KM-Bereich ebenfalls nicht).
+ */
+export async function requireKMSchreibzugriff(request: Request): Promise<KMAuthResult> {
+  const auth = await requireKMAuth(request);
+  if (!auth.ok) return auth;
+  if (!auth.isOrga && !auth.istSportleiter) {
+    return { ok: false, status: 403, error: 'Nur Sportleiter und die KM-Orga dürfen Kreismeisterschafts-Meldungen und -Mannschaften ändern.' };
+  }
+  return auth;
+}
+
+/**
+ * Für KM-Verwaltungsrouten (Saisons, Disziplinen, Altersklassen, Regeln, Ergebnisse,
+ * Startlisten, Importe): nur Admin und KM-Orga. Sportleiter melden und verwalten ihre
+ * Mannschaften, ändern aber keine Stammdaten.
+ */
+export async function requireKMOrga(request: Request): Promise<KMAuthResult> {
+  const auth = await requireKMAuth(request);
+  if (!auth.ok) return auth;
+  if (!auth.isOrga) {
+    return { ok: false, status: 403, error: 'Nur für Admin und KM-Orga.' };
+  }
+  return auth;
+}
 // Admin-E-Mails mit Vollzugriff auf die Nutzer-Verwaltungs-Routen.
 const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 
