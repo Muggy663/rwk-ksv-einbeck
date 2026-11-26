@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.9 (23.11.2026)
+- **🔒 KM-Mannschaften fest sichern**: Jede Mannschaft hat jetzt den Button „Fest“. Eine feste Mannschaft wird beim Generieren („KI generieren“) weder gelöscht noch neu zusammengestellt, und ihre Schützen werden nicht in andere Mannschaften verteilt. Mit „Lösen“ wird die Sicherung aufgehoben. Das Löschen und Bearbeiten per Hand bleibt möglich, beim Löschen einer festen Mannschaft wird extra nachgefragt
+- **🎯 Mannschaften bei Auflage**: Schüler und Jugend in Auflage-Disziplinen (z. B. Luftgewehr Auflage) bekamen beim Generieren keine Mannschaft, weil sie nur in der Einzelwertung berücksichtigt wurden. Das gilt nicht mehr
+- **📋 Mannschaftsbildung folgt den Mannschaftsregeln**: Die automatische Mannschaftsbildung richtet sich jetzt nach den Regeln der Seite KM-Orga > Mannschaftsregeln (z. B. Schüler männlich und weiblich zusammen, bei Luftgewehr Freihand Herren I und Damen I getrennt, bei Auflage Senioren I-II bzw. III-V zusammen, keine Mannschaften bei Blasrohr). Bisher wurde eine ältere, nicht passende Liste aus der Datenbank benutzt. Disziplinen ohne hinterlegte Regel bilden Mannschaften nur aus Schützen derselben Klasse
+---
 ## Version 3.3.8 (23.11.2026)
 - **⏰ KM-Meldeschluss gilt bis 23:59 Uhr**: Am letzten Meldetag war das Melden bisher schon ab 00:01 Uhr gesperrt, obwohl die Saison in der Auswahl noch angeboten wurde. Jetzt gilt der Meldeschluss einheitlich bis 23:59 Uhr deutscher Zeit, auf allen KM-Seiten gleich
 - **🏠 Mehrere Vereine**: Wer mehreren Vereinen angehört, wurde nach dem Neuladen der Seite teilweise in eine Schleife zwischen Vereinsauswahl und Übersicht geschickt. Die Auswahl wartet jetzt, bis die Vereine geladen sind
