@@ -162,12 +162,6 @@ export async function POST(request: NextRequest) {
       // Keine startberechtigte Klasse → kein Team
       if (!altersklasse) continue;
 
-      // Schüler/Jugend bei Auflage kreisintern: nur Einzelwertung, keine Mannschaft
-      const istKreisinterneAuflage = istAuflage && (spoNummer === '1.41' || spoNummer === '1.11');
-      if (istKreisinterneAuflage && /^(sch(ü|ue)ler|jugend)/i.test(altersklasse)) {
-        continue;
-      }
-
       // --- MANNSCHAFTS-GRUPPIERUNG (aus system_config/mannschaftsregeln) ---
       const gruppenKey = ermittleMannschaftsgruppe(altersklasse, altersklassenKombinationen);
       
