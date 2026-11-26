@@ -23,6 +23,7 @@ interface Mannschaft {
   schuetzenIds: string[];
   name?: string;
   saison: string;
+  fixiert?: boolean;
 }
 
 interface Shooter {
@@ -513,6 +514,11 @@ function KMMannschaftenContent() {
                           <div className="flex-1">
                             <h3 className="font-semibold">
                               {verein?.name || `Verein-ID: ${mannschaft.vereinId || mannschaft.clubId}`} - {disziplin?.name || 'Luftgewehr'}
+                              {mannschaft.fixiert && (
+                                <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 align-middle">
+                                  🔒 Fest
+                                </span>
+                              )}
                             </h3>
                             <p className="text-sm text-gray-600">
                               {(() => {
@@ -551,6 +557,37 @@ function KMMannschaftenContent() {
                             </p>
                           </div>
                           <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              title="Fest: wird beim Generieren nicht verändert oder gelöscht"
+                              onClick={async () => {
+                                const neu = !mannschaft.fixiert;
+                                try {
+                                  const response = await authFetch(`/api/km/mannschaften/${mannschaft.id}`, {
+                                    method: 'PUT',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ fixiert: neu })
+                                  });
+                                  if (response.ok) {
+                                    setMannschaften(prev => prev.map(m => m.id === mannschaft.id ? { ...m, fixiert: neu } : m));
+                                    toast({
+                                      title: neu ? 'Mannschaft fixiert' : 'Fixierung aufgehoben',
+                                      description: neu
+                                        ? 'Beim Generieren bleibt diese Mannschaft unverändert, ihre Schützen werden nicht neu verteilt.'
+                                        : 'Diese Mannschaft wird beim nächsten Generieren wieder neu zusammengestellt.'
+                                    });
+                                  } else {
+                                    toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
+                                  }
+                                } catch {
+                                  toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
+                                }
+                              }}
+                              className="w-full sm:w-auto"
+                            >
+                              {mannschaft.fixiert ? '🔓 Lösen' : '🔒 Fest'}
+                            </Button>
                             <Button 
                               size="sm" 
                               variant="outline"
@@ -563,7 +600,7 @@ function KMMannschaftenContent() {
                               size="sm" 
                               variant="destructive"
                               onClick={async () => {
-                                if (confirm('Mannschaft wirklich löschen?')) {
+                                if (confirm(mannschaft.fixiert ? 'Diese Mannschaft ist FEST. Wirklich löschen?' : 'Mannschaft wirklich löschen?')) {
                                   try {
                                     const response = await authFetch(`/api/km/mannschaften/${mannschaft.id}`, {
                                       method: 'DELETE'
@@ -900,7 +937,7 @@ function KMMannschaftenContent() {
                   <li>Jede Mannschaft braucht genau 3 Schützen</li>
                   <li>Alle müssen die gleiche Altersklasse haben</li>
                   <li>Die besten VM-Ergebnisse werden automatisch gewählt</li>
-                  <li>Bei Problemen: Neu generieren überschreibt alles</li>
+                  <li>Neu generieren ersetzt alle Mannschaften, die nicht mit „🔒 Fest“ gesichert sind</li>
                 </ul>
               </div>
               

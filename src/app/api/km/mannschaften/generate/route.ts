@@ -116,7 +116,18 @@ export async function POST(request: NextRequest) {
     logInfo('Starte Gruppierung von', { data: meldungen.length, meldungen: true });
     logInfo('Sportjahr (Saison):', { data: sportjahr });
     
+    // Fixierte Mannschaften bleiben unangetastet: ihre Schuetzen kommen nicht in den Pool, ihre Namen sind belegt.
+    const fixierteSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION).where('saison', '==', saison).get();
+    const fixierteSchuetzen = new Set<string>();
+    const fixierteNamen = new Set<string>();
+    fixierteSnapshot.docs.forEach(d => {
+      const t = d.data();
+      if (t.fixiert !== true) return;
+      if (typeof t.name === 'string') fixierteNamen.add(t.name);
+      for (const sid of (t.schuetzenIds || [])) fixierteSchuetzen.add(`${t.disziplinId}_${sid}`);
+    });
     for (const meldung of meldungen) {
+      if (fixierteSchuetzen.has(`${meldung.disziplinId}_${meldung.schuetzeId}`)) continue;
       const schuetze = schuetzen.find(s => s.id === meldung.schuetzeId);
       const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
       
@@ -190,7 +201,11 @@ export async function POST(request: NextRequest) {
           const teamMitglieder = verfuegbareSchuetzen.slice(i, i + 3);
           
           if (teamMitglieder.length === 3) {
-            const teamName = `${club?.name || 'Unbekannt'} ${disziplin.spoNummer} ${gruppenKey} ${teamNummer}`;
+            let teamName = `${club?.name || 'Unbekannt'} ${disziplin.spoNummer} ${gruppenKey} ${teamNummer}`;
+            while (fixierteNamen.has(teamName)) {
+              teamNummer++;
+              teamName = `${club?.name || 'Unbekannt'} ${disziplin.spoNummer} ${gruppenKey} ${teamNummer}`;
+            }
             
             teams.push({
               name: teamName,
@@ -239,6 +254,7 @@ export async function POST(request: NextRequest) {
         // Sportleiter löschen nur bestehende Mannschaften des eigenen Vereins, nie die anderer Vereine.
         const teamVerein = teamData.vereinId || teamData.clubId;
         if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
+        if (teamData.fixiert === true) return;
         if (generatedDisziplinIds.includes(teamData.disziplinId)) {
           batch.delete(doc.ref);
         }

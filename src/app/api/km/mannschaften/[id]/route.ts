@@ -15,7 +15,7 @@ export async function PUT(
     }
     const { id } = await params;
     const body = await request.json();
-    const { schuetzenIds } = body;
+    const { schuetzenIds, fixiert } = body;
 
     if (!id) {
       return NextResponse.json({
@@ -35,10 +35,11 @@ export async function PUT(
       return NextResponse.json({ success: false, error: 'Diese Mannschaft gehört nicht zu deinem Verein.' }, { status: 403 });
     }
 
-    await teamRef.update({
-      schuetzenIds: schuetzenIds || [],
-      updatedAt: new Date()
-    });
+    // Nur mitgeschickte Felder aendern (fixiert allein darf die Schuetzen nicht leeren)
+    const update: Record<string, unknown> = { updatedAt: new Date() };
+    if (schuetzenIds !== undefined) update.schuetzenIds = Array.isArray(schuetzenIds) ? schuetzenIds : [];
+    if (typeof fixiert === 'boolean') update.fixiert = fixiert;
+    await teamRef.update(update);
 
     return NextResponse.json({
       success: true,
