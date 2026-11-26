@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getShooterClubId, ermittleEinzelklasse, ermittleMannschaftsgruppe, type KmAltersklasse } from '@/lib/utils/altersklassen';
+import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
+import { ermittleRegelGruppe } from '@/lib/km/mannschaftsregeln';
 import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 
 const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
@@ -109,9 +110,6 @@ export async function POST(request: NextRequest) {
     // Saison-Jahr (maßgeblich für die Altersklasse) aus den Saison-Daten,
     // nicht mehr aus einer Sportjahr-Heuristik.
     const sportjahr = saisonData?.jahr || new Date().getFullYear();
-    // Konfigurierte Mannschafts-Kombinationen (Gruppierung mehrerer Klassen).
-    const altersklassenKombinationen =
-      (mannschaftsregeln as any).altersklassenKombinationen as Record<string, string[]> | undefined;
     
     logInfo('Starte Gruppierung von', { data: meldungen.length, meldungen: true });
     logInfo('Sportjahr (Saison):', { data: sportjahr });
@@ -163,7 +161,11 @@ export async function POST(request: NextRequest) {
       if (!altersklasse) continue;
 
       // --- MANNSCHAFTS-GRUPPIERUNG (aus system_config/mannschaftsregeln) ---
-      const gruppenKey = ermittleMannschaftsgruppe(altersklasse, altersklassenKombinationen);
+      // Maßgeblich sind die Mannschaftsregeln (Seite /km-orga/mannschaftsregeln).
+      // Disziplin ohne hinterlegte Regel: Nur Schützen derselben Einzelklasse bilden eine Mannschaft (keine Mischung).
+      const regel = ermittleRegelGruppe(spoNummer, altersklasse);
+      if (regel.art === 'keineMannschaft' || regel.art === 'nichtErlaubt') continue;
+      const gruppenKey = regel.art === 'gruppe' ? regel.name : altersklasse;
       
       const key = `${vereinId}_${disziplin.id}_${gruppenKey}`;
       if (!gruppiert[key]) {
