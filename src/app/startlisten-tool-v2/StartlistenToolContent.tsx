@@ -308,7 +308,7 @@ export function StartlistenToolV2Content() {
             className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           >
             <option value="">-- Saison wählen --</option>
-            {saisons.map(saison => (
+            {saisons.filter(saison => saison.status !== 'archiviert').map(saison => (
               <option key={saison.id} value={saison.id}>
                 {saison.name}
               </option>
@@ -707,6 +707,9 @@ export function StartlistenToolV2Content() {
                 </p>
               </div>
               
+              <div className="hidden lg:grid lg:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.5fr)_7rem_4.5rem_minmax(0,1.8fr)_4.75rem_2rem] gap-x-3 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                <div>Schütze</div><div>Disziplin</div><div>Stand</div><div>Uhrzeit</div><div className="text-center">DG</div><div>Bemerkung</div><div className="text-center">LM</div><div></div>
+              </div>
               <div className="overflow-x-auto">
                 <div className="space-y-1 max-h-[600px] overflow-y-auto">
                   {geminiResult.startliste
@@ -806,12 +809,12 @@ export function StartlistenToolV2Content() {
                             onDragEnd={(e) => {
                               e.currentTarget.style.opacity = '1';
                             }}
-                            className={`grid grid-cols-12 gap-2 p-3 border border-gray-200 rounded-lg text-sm items-center group hover:bg-gray-100 transition-colors cursor-move ${
-                              hatKonflikt ? 'bg-red-100 border-red-300' : 'bg-gray-50'
+                            className={`grid grid-cols-2 lg:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.5fr)_7rem_4.5rem_minmax(0,1.8fr)_4.75rem_2rem] gap-x-3 gap-y-2 p-3 border rounded-lg text-sm items-center group shadow-sm transition-colors cursor-move ${
+                              hatKonflikt ? 'bg-red-50 border-red-300' : 'bg-white border-gray-200 hover:bg-gray-50 hover:border-blue-300'
                             }`}
                             title="🖱️ Ziehen & zwischen Cards ablegen"
                           >
-                            <div className="col-span-3">
+                            <div className="col-span-2 lg:col-span-1 min-w-0">
                             <div className="font-medium">{starter.schuetzeName || starter.name}</div>
                             <div className="text-xs text-muted-foreground">{starter.verein}</div>
                             {echteMeldung?.altersklasse && (
@@ -835,10 +838,10 @@ export function StartlistenToolV2Content() {
                               </div>
                             )}
                           </div>
-                          <div className="col-span-2">
+                          <div className="col-span-2 lg:col-span-1 min-w-0">
                             <span className="text-xs bg-blue-100 text-blue-800 px-1 rounded">{starter.disziplin}</span>
                           </div>
-                          <div className="col-span-2 relative">
+                          <div className="col-span-1 relative">
                             <select
                               value={starter.stand}
                               onChange={(e) => {
@@ -916,7 +919,7 @@ export function StartlistenToolV2Content() {
                               <div className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full animate-pulse"></div>
                             )}
                           </div>
-                          <div className="col-span-2">
+                          <div className="col-span-1">
                             <input
                               type="time"
                               value={starter.startzeit}
@@ -979,7 +982,7 @@ export function StartlistenToolV2Content() {
                               className="w-full p-1 border rounded text-xs"
                             />
                           </div>
-                          <div className="col-span-1 text-center">
+                          <div className="col-span-1 lg:text-center">
                             <input
                               type="number"
                               value={starter.durchgang}
@@ -993,8 +996,8 @@ export function StartlistenToolV2Content() {
                               min="1"
                             />
                           </div>
-                          <div className="col-span-2">
-                            <div className="flex items-center gap-2">
+                          <div className="col-span-2 lg:col-span-1 min-w-0">
+                            <div className="flex items-center">
                               <input
                                 type="text"
                                 value={echteMeldung?.anmerkung || ''}
@@ -1005,8 +1008,12 @@ export function StartlistenToolV2Content() {
                                   setGeminiResult({...geminiResult, startliste: updatedStartliste});
                                 }}
                                 placeholder="Bemerkung..."
-                                className="flex-1 p-1 border rounded text-xs"
+                                className="w-full p-1 border rounded text-xs"
                               />
+                            </div>
+                          </div>
+                          <div className="col-span-1 flex items-center lg:justify-center">
+                            <label className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-semibold text-gray-700 hover:border-green-400 hover:bg-green-50" title="LM-Teilnahme">
                               <input
                                 type="checkbox"
                                 checked={starter.lmTeilnahme === true || echteMeldung?.lmTeilnahme === true}
@@ -1016,13 +1023,12 @@ export function StartlistenToolV2Content() {
                                   );
                                   setGeminiResult({...geminiResult, startliste: updatedStartliste});
                                 }}
-                                className="w-4 h-4 rounded"
-                                title="LM-Teilnahme"
+                                className="h-4 w-4 rounded accent-green-600"
                               />
-                              <span className="text-xs text-gray-600 ml-1">LM</span>
-                            </div>
+                              LM
+                            </label>
                           </div>
-                          <div className="col-span-1 flex justify-center">
+                          <div className="col-span-2 lg:col-span-1 flex justify-end lg:justify-center">
                             <button
                               onClick={() => {
                                 if (confirm(`${starter.name || starter.schuetzeName} aus der Startliste entfernen?`)) {
@@ -1351,51 +1357,91 @@ export function StartlistenToolV2Content() {
                       let globalStartNummer = 1;
                       let isFirstStart = true;
                       let currentY = 35;
-                      
+
+                      // --- Gestaltung der Startlisten-Seiten ---
+                      const FARBE_PRIMAER: [number, number, number] = [27, 54, 93];     // dunkles Blau
+                      const FARBE_TEXT: [number, number, number] = [30, 41, 59];
+                      const FARBE_ZEBRA: [number, number, number] = [243, 246, 251];
+                      const FARBE_STAND: [number, number, number] = [226, 234, 247];
+                      const FARBE_LINIE: [number, number, number] = [203, 213, 225];
+                      const austragungsortText = austragungsort || 'ESG Einbeck';
+
+                      // Logo für die Seitenköpfe (aus dem Browser-Cache, wurde für die Titelseite schon geladen)
+                      const kopfLogo = new Image();
+                      kopfLogo.src = '/images/logo2.png';
+                      await new Promise((resolve) => {
+                        kopfLogo.onload = resolve;
+                        kopfLogo.onerror = resolve;
+                      });
+
+                      // Seitenkopf genau einmal pro Seite (auch auf Folgeseiten einer langen Tabelle)
+                      const seitenMitKopf = new Set<number>();
+                      const zeichneSeitenkopf = () => {
+                        const seite = doc.getNumberOfPages();
+                        if (seitenMitKopf.has(seite)) return;
+                        seitenMitKopf.add(seite);
+                        try {
+                          if (kopfLogo.complete && kopfLogo.naturalWidth > 0) {
+                            doc.addImage(kopfLogo, 'PNG', 10, 8, 20, 20);
+                          }
+                        } catch (error) {
+                          logWarn('Logo konnte nicht geladen werden');
+                        }
+                        doc.setTextColor(...FARBE_PRIMAER);
+                        doc.setFontSize(12);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text('KREISSCHÜTZENVERBAND EINBECK e.V.', 34, 16);
+                        doc.setFontSize(9);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setTextColor(100, 116, 139);
+                        doc.text('Kreisschießsportleiterin', 34, 22);
+                        doc.setDrawColor(...FARBE_PRIMAER);
+                        doc.setLineWidth(0.6);
+                        doc.line(10, 30, pageWidth - 10, 30);
+                        doc.setTextColor(0, 0, 0);
+                      };
+
+                      // Farbiges Band mit Start-Nummer, Uhrzeit und Rahmendaten
+                      const zeichneStartBand = (y: number, nummer: number, zeit: string, anzahl: number) => {
+                        doc.setFillColor(...FARBE_PRIMAER);
+                        doc.roundedRect(10, y, pageWidth - 20, 16, 2, 2, 'F');
+                        doc.setTextColor(255, 255, 255);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(12);
+                        doc.text(`Start ${nummer}  ·  ${zeit} Uhr`, 14, y + 6.6);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(8.5);
+                        doc.text(
+                          `${datumFormatted}  ·  Schützenhaus ${austragungsortText}  ·  Schießzeit pro Durchgang ${durchgang || 50} Minuten`,
+                          14,
+                          y + 12.4
+                        );
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(10);
+                        doc.text(`${anzahl} Starter`, pageWidth - 14, y + 9.6, { align: 'right' });
+                        doc.setTextColor(0, 0, 0);
+                        doc.setFont('helvetica', 'normal');
+                      };
+
                       (Object.entries(nachStartzeit) as [string, any[]][])
                         .sort(([zeitA], [zeitB]) => zeitA.localeCompare(zeitB)) // Sortiere Uhrzeiten korrekt
                         .forEach(([startzeit, starterGruppe]: [string, any[]], _startzeitIndex: number) => {
-                        if (isFirstStart) {
-                          doc.addPage();
-                          isFirstStart = false;
-                        } else {
-                          // Prüfe ob neue Seite nötig ist
-                          if (currentY > pageHeight - 100) {
+                          if (isFirstStart) {
                             doc.addPage();
-                            currentY = 35;
+                            isFirstStart = false;
+                            zeichneSeitenkopf();
+                            currentY = 38;
+                          } else if (currentY > pageHeight - 80) {
+                            doc.addPage();
+                            zeichneSeitenkopf();
+                            currentY = 38;
                           } else {
-                            currentY += 20; // Abstand zwischen Starts
+                            currentY += 10; // Abstand zwischen Starts
                           }
-                        }
-                          
-                          // Header nur bei neuer Seite
-                          if (currentY < 50) {
-                            try {
-                              const logoImg = new Image();
-                              logoImg.src = '/images/logo2.png';
-                              doc.addImage(logoImg, 'PNG', 15, 10, 20, 20);
-                            } catch (error) {
-                              logWarn('Logo konnte nicht geladen werden');
-                            }
-                            
-                            doc.setFontSize(12);
-                            doc.setFont('helvetica', 'bold');
-                            doc.text('KREISSCHÜTZENVERBAND EINBECK e.V.', 40, 15);
-                            doc.text('- Kreisschießsportleiterin -', 40, 22);
-                            
-                            doc.setFont('helvetica', 'normal');
-                            doc.line(40, 25, pageWidth - 20, 25);
-                            currentY = 35;
-                          }
-                          
-                          doc.setFontSize(11);
-                          doc.setFont('helvetica', 'bold');
-                          const austragungsortText = austragungsort || 'ESG Einbeck';
-                          doc.text(`Start ${globalStartNummer} am: ${datumFormatted} um ${startzeit} Uhr im Schützenhaus ${austragungsortText}`, 20, currentY);
-                          currentY += 7;
-                          doc.text(`Schießzeit pro Durchgang = ${durchgang || 50} Minuten`, 20, currentY);
-                          currentY += 10;
-                          
+
+                          zeichneStartBand(currentY, globalStartNummer, startzeit, starterGruppe.length);
+                          currentY += 21;
+
                           globalStartNummer++;
                           const sortierteStarter = starterGruppe.sort((a, b) => {
                             const standA = parseInt(a.stand || '999');
@@ -1403,7 +1449,7 @@ export function StartlistenToolV2Content() {
                             if (standA !== standB) return standA - standB;
                             return (a.name || a.schuetzeName || '').localeCompare(b.name || b.schuetzeName || '');
                           });
-                          
+
                           const tableData = sortierteStarter.map((s) => {
                             // Finde Schütze für echte Mitgliedsnummer
                             const schuetze = schuetzenMapPDF[s.name || s.schuetzeName];
@@ -1451,53 +1497,76 @@ export function StartlistenToolV2Content() {
                               mitgliedsNr,
                               nachname,
                               vorname,
-                              s.verein,
+                              String(s.verein || '').replace(/\s+/g, ' ').trim(),
                               spoNummer,
                               korrekteAltersklasse,
                               einzelMannschaft,
                               lmTeilnahme ? 'J' : 'N'
                             ];
                           });
-                          
+
                           autoTable(doc, {
                             startY: currentY,
                             head: [['Stand', 'Mitgl.-Nr.', 'Name', 'Vorname', 'Verein', 'Disz.', 'WKl', 'E/M', 'LM']],
                             body: tableData,
-                            styles: { 
-                              fontSize: 9,
-                              cellPadding: 3,
-                              textColor: [0, 0, 0],
-                              fillColor: [255, 255, 255],
+                            theme: 'striped',
+                            margin: { left: 10, right: 10, top: 38, bottom: 18 },
+                            styles: {
+                              fontSize: 8.5,
+                              cellPadding: { top: 2.6, bottom: 2.6, left: 2, right: 2 },
+                              textColor: FARBE_TEXT,
                               valign: 'middle',
-                              halign: 'center',
-                              minCellHeight: 16
+                              halign: 'left',
+                              lineWidth: 0,
+                              overflow: 'linebreak'
                             },
-                            headStyles: { 
-                              fillColor: [220, 220, 220],
-                              textColor: [0, 0, 0],
+                            headStyles: {
+                              fillColor: FARBE_PRIMAER,
+                              textColor: [255, 255, 255],
                               fontStyle: 'bold',
-                              lineWidth: 1,
-                              lineColor: [0, 0, 0]
+                              fontSize: 8.5,
+                              cellPadding: { top: 3, bottom: 3, left: 2, right: 2 }
                             },
-                            bodyStyles: {
-                              lineWidth: 0.8,
-                              lineColor: [0, 0, 0],
-                              textColor: [0, 0, 0]
-                            },
-                            margin: { left: 10, right: 10 },
+                            alternateRowStyles: { fillColor: FARBE_ZEBRA },
+                            tableLineColor: FARBE_LINIE,
+                            tableLineWidth: 0.3,
+                            rowPageBreak: 'avoid',
                             columnStyles: {
-                              0: { cellWidth: 18 },
-                              1: { cellWidth: 25 },
-                              2: { cellWidth: 25 },
+                              0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+                              1: { cellWidth: 25, halign: 'center' },
+                              2: { cellWidth: 27, fontStyle: 'bold' },
                               3: { cellWidth: 25 },
-                              4: { cellWidth: 35 },
-                              5: { cellWidth: 18 },
-                              6: { cellWidth: 25 },
-                              7: { cellWidth: 12 },
-                              8: { cellWidth: 12 }
+                              4: { cellWidth: 36 },
+                              5: { cellWidth: 14, halign: 'center' },
+                              6: { cellWidth: 28 },
+                              7: { cellWidth: 11, halign: 'center' },
+                              8: { cellWidth: 11, halign: 'center' }
+                            },
+                            didParseCell: (data: any) => {
+                              if (data.section !== 'body') return;
+                              if (data.column.index === 0) {
+                                data.cell.styles.fillColor = FARBE_STAND;
+                                data.cell.styles.textColor = FARBE_PRIMAER;
+                              }
+                              if (data.column.index === 7 && data.cell.raw === 'M') {
+                                data.cell.styles.fontStyle = 'bold';
+                                data.cell.styles.textColor = FARBE_PRIMAER;
+                              }
+                              if (data.column.index === 8) {
+                                if (data.cell.raw === 'J') {
+                                  data.cell.styles.fontStyle = 'bold';
+                                  data.cell.styles.textColor = [22, 128, 61];
+                                } else {
+                                  data.cell.styles.textColor = [148, 163, 184];
+                                }
+                              }
+                            },
+                            didDrawPage: () => {
+                              // Folgeseiten einer langen Tabelle bekommen ebenfalls den Seitenkopf
+                              zeichneSeitenkopf();
                             }
                           });
-                          
+
                           currentY = (doc as any).lastAutoTable.finalY;
                         });
                       
@@ -1505,6 +1574,12 @@ export function StartlistenToolV2Content() {
                       const totalPages = doc.getNumberOfPages();
                       for (let i = 1; i <= totalPages; i++) {
                         doc.setPage(i);
+                        if (i > 1) {
+                          doc.setDrawColor(203, 213, 225);
+                          doc.setLineWidth(0.3);
+                          doc.line(10, pageHeight - 15, pageWidth - 10, pageHeight - 15);
+                        }
+                        doc.setTextColor(100, 116, 139);
                         doc.setFontSize(8);
                         doc.setFont('helvetica', 'normal');
                         doc.text(
