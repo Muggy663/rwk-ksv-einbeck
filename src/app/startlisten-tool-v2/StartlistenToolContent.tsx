@@ -1333,8 +1333,15 @@ export function StartlistenToolV2Content() {
                       // Disziplinen mit Bullet-Points
                       doc.setFontSize(16);
                       doc.setFont('helvetica', 'normal');
-                      const disziplinText = selectedDisziplinen?.join(' • ') || 'Alle Disziplinen';
-                      doc.text(disziplinText, pageWidth / 2, 190, { align: 'center' });
+                      // Eine Disziplin pro Zeile, damit nichts über den Seitenrand läuft
+                      const disziplinZeilen: string[] = (selectedDisziplinen && selectedDisziplinen.length > 0)
+                        ? selectedDisziplinen
+                        : ['Alle Disziplinen'];
+                      const zeilenAbstand = disziplinZeilen.length > 8 ? 7 : 9;
+                      doc.setFontSize(disziplinZeilen.length > 8 ? 13 : 16);
+                      disziplinZeilen.forEach((zeile, zeilenIndex) => {
+                        doc.text(zeile, pageWidth / 2, 190 + zeilenIndex * zeilenAbstand, { align: 'center', maxWidth: pageWidth - 30 });
+                      });
                       
                       // Verwende gefilterte Startliste
                       const gefilterteStartliste = geminiResult?.startliste || [];
