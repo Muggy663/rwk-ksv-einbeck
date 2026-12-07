@@ -7,7 +7,7 @@ import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger'
 import { useToast } from '@/hooks/use-toast';
 import { useNativeApp } from '@/components/ui/native-app-detector';
 import { db } from '@/lib/firebase/config';
-import { collection, doc, getDocs, getDocsFromServer, getDocFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocsFromServer, getDocFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { SubstitutionService } from '@/lib/services/substitution-service';
 import { TeamCalculationService } from '@/lib/services/team-calculation-service';
@@ -20,14 +20,8 @@ import type {
 import { EXCLUDED_TEAM_NAME_PART, determineLeagueCompleteRound, buildDisplayName, sortTeamsAndAssignRanks, sortShootersAndAssignRanks } from '../_lib/rwk-zones';
 import { applySubstitutionInheritance } from '../_lib/substitution-inheritance';
 import { mitWiederholung } from '@/lib/utils/retry';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { neueSchritte, setzeSchritt, type LadeSchritt, type SchrittKey } from '../_lib/lade-schritte';
-
-// Abfrage direkt vom Server (getDocsFromServer) mit Zeitlimit und automatischer Wiederholung. Wichtig: Normales getDocs liefert bei fehlender Verbindung KEINEN Fehler, sondern ein leeres Ergebnis aus dem Zwischenspeicher, die Seite hielt das fuer 'keine Daten'.
-// Fehler, die sich durch Wiederholen nicht ändern (Rechte, fehlender Index), kommen sofort.
-const getDocsRobust: typeof getDocs = ((q: any) => mitWiederholung(() => getDocsFromServer(q), {
-  versuche: 4,
-  wartezeitenMs: [1500, 4000, 8000],
-})) as typeof getDocs;
 
 // Schnappschuss-Zeile: Dokument-ID und Daten, auch für den Zwischenspeicher geeignet
 type RohDoc = { id: string; d: any };

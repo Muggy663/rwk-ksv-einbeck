@@ -19,7 +19,8 @@ import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
 import { plausibilityService } from '@/lib/services/plausibility-service';
 import Link from 'next/link';
-import { collection, getDocs, getDoc, query, where, orderBy, writeBatch, serverTimestamp, doc, Timestamp, documentId } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { collection, getDoc, query, where, orderBy, writeBatch, serverTimestamp, doc, Timestamp, documentId } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 
 const SEASONS_COLLECTION = "seasons";
@@ -76,10 +77,14 @@ export default function SharedResultsPage({
   const [ocrPageIndex, setOcrPageIndex] = useState(0);
   const [attachOnly, setAttachOnly] = useState(false);
 
+  // Stammdaten konnten nicht geladen werden (z. B. schlechte Verbindung): statt einer leeren Seite Hinweis + "Erneut laden"
+  const [masterDataFehler, setMasterDataFehler] = useState<string | null>(null);
+
   const fetchMasterData = useCallback(async () => {
     setIsLoadingMasterData(true);
+    setMasterDataFehler(null);
     try {
-      const seasonsSnapshot = await getDocs(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc")));
+      const seasonsSnapshot = await getDocsRobust(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc")), { zeitlimitMs: 45000 });
       const fetchedSeasons = seasonsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Season)).filter(s => s.id);
       setAllSeasons(fetchedSeasons);
       const running = fetchedSeasons.filter(s => s.status === 'Laufend');
@@ -88,14 +93,15 @@ export default function SharedResultsPage({
         setSelectedSeasonId(running[0].id);
       }
 
-      const leaguesSnapshot = await getDocs(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc")));
+      const leaguesSnapshot = await getDocsRobust(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc")), { zeitlimitMs: 45000 });
       setAllLeagues(leaguesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as League)).filter(l => l.id));
       
-      const shootersSnapshot = await getDocs(query(collection(db, SHOOTERS_COLLECTION), orderBy("name", "asc")));
+      const shootersSnapshot = await getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), orderBy("name", "asc")), { zeitlimitMs: 45000 });
       setAllShootersFromDB(shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Shooter)).filter(s => s.id));
 
     } catch (error) {
       logError("Error fetching master data: ", error);
+      setMasterDataFehler((error as Error).message || 'Unbekannter Fehler');
       toast({ title: "Fehler beim Laden der Stammdaten", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsLoadingMasterData(false);
@@ -136,7 +142,7 @@ export default function SharedResultsPage({
               where("clubId", "==", clubId),
               where("competitionYear", "==", currentSeason.competitionYear)
             );
-            const teamsSnapshot = await getDocs(teamsQuery);
+            const teamsSnapshot = await getDocsRobust(teamsQuery);
             const clubTeams = teamsSnapshot.docs.map(doc => doc.data() as Team);
             
             // Eindeutige Liga-IDs des Vereins
@@ -191,7 +197,7 @@ export default function SharedResultsPage({
               const loaded: Shooter[] = [];
               for (let i = 0; i < missingIds.length; i += 30) {
                 const chunk = missingIds.slice(i, i + 30);
-                const snap = await getDocs(query(collection(db, SHOOTERS_COLLECTION), where(documentId(), 'in', chunk)));
+                const snap = await getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where(documentId(), 'in', chunk)));
                 snap.docs.forEach(d => loaded.push({ id: d.id, ...d.data() } as Shooter));
               }
               if (loaded.length > 0) {
@@ -278,7 +284,7 @@ export default function SharedResultsPage({
               where("competitionYear", "==", currentSeason.competitionYear)
             );
           }
-          const scoresSnapshot = await getDocs(scoresQuery);
+          const scoresSnapshot = await getDocsRobust(scoresQuery);
           if (cancelled) return;
           const existingScores = scoresSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as ScoreEntry));
           setExistingScoresForTeamAndRound(existingScores);
@@ -343,7 +349,7 @@ export default function SharedResultsPage({
             orderBy("name", "asc")
           );
           
-          const teamsSnapshot = await getDocs(teamsQuery);
+          const teamsSnapshot = await getDocsRobust(teamsQuery);
           let fetchedTeams = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team)).filter(t => t.id);
           if (cancelled) return;
           
@@ -398,7 +404,7 @@ export default function SharedResultsPage({
                 where("competitionYear", "==", selectedSeason.competitionYear)
               );
             }
-            const scoresSnapshot = await getDocs(scoresQuery);
+            const scoresSnapshot = await getDocsRobust(scoresQuery);
             const existingScores = scoresSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as ScoreEntry));
             
             // Schützen-IDs mit existierenden Ergebnissen sammeln
@@ -775,7 +781,7 @@ export default function SharedResultsPage({
         const shooterIds = Array.from(shooterIdSet);
         for (let i = 0; i < shooterIds.length; i += 30) {
           const chunk = shooterIds.slice(i, i + 30);
-          const snap = await getDocs(query(collection(db, collectionName), where('shooterId', 'in', chunk)));
+          const snap = await getDocsRobust(query(collection(db, collectionName), where('shooterId', 'in', chunk)));
           snap.docs.forEach(d => {
             const data = d.data() as any;
             if (typeof data.durchgang === 'number') {
@@ -897,7 +903,7 @@ export default function SharedResultsPage({
               where("timestamp", "<=", endOfDay)
             );
             
-            const existingUpdatesSnapshot = await getDocs(q);
+            const existingUpdatesSnapshot = await getDocsRobust(q);
             if (!existingUpdatesSnapshot.empty) {
               const { updateDoc } = await import('firebase/firestore');
               await updateDoc(existingUpdatesSnapshot.docs[0].ref, { timestamp: serverTimestamp() });
@@ -1094,7 +1100,7 @@ export default function SharedResultsPage({
               where("competitionYear", "==", selectedSeason.competitionYear),
               orderBy("name", "asc")
             );
-            const teamsSnapshot = await getDocs(teamsQuery);
+            const teamsSnapshot = await getDocsRobust(teamsQuery);
             const refreshedTeams = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team)).filter(t => t.id);
             setAllTeamsInSelectedLeague(refreshedTeams);
           } catch (error) {
@@ -1111,7 +1117,26 @@ export default function SharedResultsPage({
   };
 
   if (isLoadingMasterData) {
-    return <div className="flex justify-center items-center py-12"><Loader className="h-12 w-12 animate-spin text-primary mr-3" /><p>Lade Grunddaten...</p></div>;
+    return (
+      <div className="flex flex-col items-center justify-center py-12 text-center">
+        <div className="flex items-center"><Loader className="h-12 w-12 animate-spin text-primary mr-3" /><p>Lade Grunddaten...</p></div>
+        <p className="mt-3 max-w-sm text-sm text-muted-foreground">
+          Schützen, Saisons und Ligen werden geladen. Bei langsamer Verbindung kann das etwas dauern, die Seite versucht es automatisch mehrmals.
+        </p>
+      </div>
+    );
+  }
+
+  if (masterDataFehler) {
+    return (
+      <div className="mx-auto max-w-lg space-y-4 rounded-lg border border-destructive p-6">
+        <p className="text-lg font-semibold text-destructive">Die Grunddaten konnten nicht geladen werden</p>
+        <p className="text-sm">
+          Bitte prüfe deine Internetverbindung und versuche es erneut. Es wurde noch nichts gespeichert oder verändert.
+        </p>
+        <Button onClick={() => fetchMasterData()} className="w-full sm:w-auto">Erneut laden</Button>
+      </div>
+    );
   }
 
   if (availableRunningSeasons.length === 0) {
