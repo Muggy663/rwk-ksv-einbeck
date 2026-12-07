@@ -4,6 +4,13 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.11 (23.11.2026)
+- **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben
+- **⚡ iPhone: Tabellen laden flüssiger**: Auf Touch-Geräten wird die Glas-Unschärfe auf Karten, Buttons und Eingabefeldern abgeschaltet, sie bremste Safari bei langen Tabellen stark. Zusätzlich schaltet die Datenverbindung bei Störungen selbst auf eine robustere Übertragung um, wenn die normale auf dem iPhone hängt
+- **📶 RWK-Tabellen bei schlechter Verbindung**: Bei fehlender Verbindung lieferte die Datenbank keinen Fehler, sondern ein leeres Ergebnis. Die Seite hielt das für „keine Daten“ und zeigte leere oder falsche Tabellen (etwa einen erfundenen Wettkampf oder Mannschaften ohne Ergebnisse). Jetzt wird jeder Teil direkt vom Server geholt, bei Problemen bis zu viermal mit wachsenden Pausen wiederholt (Zeitlimit 25 Sekunden je Versuch), und es gibt keine stillen Ersatzwerte mehr (Rundenzahl, Ersatzschützen, Vereinsnamen, Wettkampfliste). Ergebnisse, Ersatzschützen und Durchgänge laden gleichzeitig mit Saison, Ligen und Mannschaften
+- **ℹ Ladeanzeige**: Beim Laden zeigt die Seite jeden Teil mit Status (wartet, wird geladen, neuer Versuch, geladen) und einen Fortschrittsbalken. Bei langsamer Verbindung erscheint ein Hinweis. Gelingt etwas nicht, steht dort statt einer unvollständigen Tabelle eine klare Meldung mit „Erneut versuchen“. Bereits geladene Teile bleiben dabei erhalten
+- **✍ Ergebniseingabe**: Die Schützenliste und die automatische Auswahl des nächsten Schützen hängen nicht mehr an einer Serverantwort. Bei schlechter Verbindung blieb sonst das Feld leer und der Button „Zur Liste“ gesperrt, bis die App neu gestartet wurde
+---
 ## Version 3.3.10 (23.11.2026)
 - **🔐 KM-Meldeseite nur mit Login**: Ohne Anmeldung zeigte die Meldeseite Saison und Disziplin, aber keine Schützen. Jetzt wird man automatisch zum Login geleitet und nach erfolgreicher Anmeldung direkt zur Meldeseite zurückgebracht (Jetzt melden auf der Startseite). Das Ziel wird geprüft, es sind nur Seiten der App erlaubt
 ---

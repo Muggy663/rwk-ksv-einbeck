@@ -3,12 +3,12 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NativeSelect } from "@/components/ui/native-select";
 import { Button } from '@/components/ui/button';
-import { TableIcon as TableIconLucide, Loader2, AlertTriangle, User, Users, LineChart as LineChartIcon, Info } from 'lucide-react';
+import { TableIcon as TableIconLucide, User, Users, LineChart as LineChartIcon, Info } from 'lucide-react';
 import { BackButton } from '@/components/ui/back-button';
 import { RwkTabellenPageLoadingSkeleton } from './_components/RwkTabellenPageLoadingSkeleton';
+import { LadeAnzeige, LadeFehler } from './_components/LadeAnzeige';
 import { ShooterDetailModalContent } from './_components/ShooterDetailModalContent';
 import { MannschaftenTab } from './_components/MannschaftenTab';
 import { EinzelschuetzenTab } from './_components/EinzelschuetzenTab';
@@ -19,7 +19,7 @@ function RwkTabellenPageComponent() {
   const {
     availableCompetitions, isLoadingInitialCompetitions,
     selectedCompetition, activeTab, setActiveTab,
-    loadingData, error,
+    loadingData, error, ladeSchritte, retryLoad, retryInit,
     selectedIndividualLeagueFilter, setSelectedIndividualLeagueFilter,
     lastClickedLeagueId,
     isShooterDetailModalOpen, setIsShooterDetailModalOpen,
@@ -27,9 +27,21 @@ function RwkTabellenPageComponent() {
     handleCompetitionChange, pageTitle,
   } = data;
 
+  // Wettkampfliste konnte nicht geladen werden: ehrliche Meldung statt erfundener Wettkampf
+  if (!isLoadingInitialCompetitions && !selectedCompetition && error) {
+    return <LadeFehler schritte={[]} meldung={error} onRetry={retryInit} />;
+  }
+
   // Conditional rendering for loading initial config
   if (isLoadingInitialCompetitions || !selectedCompetition) {
-    return <RwkTabellenPageLoadingSkeleton title={pageTitle || 'Lade Konfiguration...'} />;
+    return (
+      <>
+        <RwkTabellenPageLoadingSkeleton title={pageTitle || 'Lade Konfiguration...'} />
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          Verbindung zum Server wird aufgebaut. Bei langsamem Netz versucht die Seite es automatisch mehrmals.
+        </p>
+      </>
+    );
   }
 
   return (
@@ -100,12 +112,9 @@ function RwkTabellenPageComponent() {
           <TabsTrigger value="einzelschützen" className="py-2.5"><User className="mr-2 h-5 w-5" />Einzelschützen</TabsTrigger>
         </TabsList>
 
-        {loadingData && <div className="flex flex-col items-center justify-center py-10 text-muted-foreground mt-6"><Loader2 className="h-12 w-12 animate-spin text-primary mb-4" /><p className="text-lg">Lade Daten für {selectedCompetition.displayName}...</p></div>}
+        {loadingData && <LadeAnzeige titel={selectedCompetition.displayName} schritte={ladeSchritte} />}
         
-        {!loadingData && error && (
-          <Card className="shadow-lg border-destructive"><CardHeader><CardTitle className="text-destructive flex items-center"><AlertTriangle className="mr-2 h-5 w-5" />Fehler beim Laden</CardTitle></CardHeader><CardContent className="text-destructive-foreground bg-destructive/10 p-6"><p>{error}</p><p className="text-sm mt-1">Bitte sicherstellen, dass Saisons für das gewählte Jahr/Disziplin existieren, Status "Laufend" haben und Firestore-Indizes korrekt sind.</p></CardContent></Card>
-        )}
-
+        {!loadingData && error && <LadeFehler schritte={ladeSchritte} meldung={error} onRetry={retryLoad} />}
         <TabsContent value="mannschaften">
           <MannschaftenTab data={data} />
         </TabsContent>

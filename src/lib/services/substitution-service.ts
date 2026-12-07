@@ -1,6 +1,6 @@
 // src/lib/services/substitution-service.ts
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocsFromServer } from 'firebase/firestore';
 import type { ScoreEntry } from '@/types/rwk';
 import { logDebug, logError } from '@/lib/utils/secure-logger';
 
@@ -31,15 +31,31 @@ export class SubstitutionService {
    * @returns Map mit Key: "teamId-shooterId" -> SubstitutionInfo
    */
   static async loadSubstitutions(competitionYear: number): Promise<Map<string, SubstitutionInfo>> {
+    try {
+      return await this.loadSubstitutionsStrikt(competitionYear);
+    } catch (error) {
+      logError('Fehler beim Laden der Substitutions:', error);
+      // Rückgabe leere Map bei Fehler (Substitutions sind optional)
+      return new Map<string, SubstitutionInfo>();
+    }
+  }
+
+  /**
+   * Wie loadSubstitutions, gibt Fehler aber weiter statt eine leere Map zu liefern.
+   * Für die Tabellen: Eine leere Liste bei Verbindungsproblemen würde Ersatzschützen
+   * falsch werten, dort ist ein Fehler mit erneutem Versuch richtig.
+   */
+  static async loadSubstitutionsStrikt(competitionYear: number): Promise<Map<string, SubstitutionInfo>> {
     const substitutionsMap = new Map<string, SubstitutionInfo>();
     
-    try {
+    {
       const substitutionsQuery = query(
         collection(db, 'team_substitutions'),
         where('competitionYear', '==', competitionYear)
       );
       
-      const snapshot = await getDocs(substitutionsQuery);
+      // Direkt vom Server: getDocs liefert offline stillschweigend ein leeres Ergebnis aus dem Zwischenspeicher
+      const snapshot = await getDocsFromServer(substitutionsQuery);
       
       snapshot.docs.forEach(doc => {
         const data = doc.data();
@@ -77,10 +93,6 @@ export class SubstitutionService {
       });
       
       logDebug(`Substitutions geladen: ${substitutionsMap.size} Einträge für Jahr ${competitionYear}`);
-      
-    } catch (error) {
-      logError('Fehler beim Laden der Substitutions:', error);
-      // Rückgabe leere Map bei Fehler (Substitutions sind optional)
     }
     
     return substitutionsMap;

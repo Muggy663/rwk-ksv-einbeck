@@ -1,13 +1,13 @@
 "use client";
 // Data-Layer-Hook fuer die RWK-Tabellen. Enthaelt State, Firestore-Ladefunktionen
 // und Handler. Aus page.tsx ausgelagert; Verhalten unveraendert.
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { useToast } from '@/hooks/use-toast';
 import { useNativeApp } from '@/components/ui/native-app-detector';
 import { db } from '@/lib/firebase/config';
-import { collection, doc, getDocs, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, getDocsFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { SubstitutionService } from '@/lib/services/substitution-service';
 import { TeamCalculationService } from '@/lib/services/team-calculation-service';
@@ -19,6 +19,21 @@ import type {
 } from '@/types/rwk';
 import { EXCLUDED_TEAM_NAME_PART, determineLeagueCompleteRound, buildDisplayName, sortTeamsAndAssignRanks, sortShootersAndAssignRanks } from '../_lib/rwk-zones';
 import { applySubstitutionInheritance } from '../_lib/substitution-inheritance';
+import { mitWiederholung } from '@/lib/utils/retry';
+import { neueSchritte, setzeSchritt, type LadeSchritt, type SchrittKey } from '../_lib/lade-schritte';
+
+// Abfrage direkt vom Server (getDocsFromServer) mit Zeitlimit und automatischer Wiederholung. Wichtig: Normales getDocs liefert bei fehlender Verbindung KEINEN Fehler, sondern ein leeres Ergebnis aus dem Zwischenspeicher, die Seite hielt das fuer 'keine Daten'.
+// Fehler, die sich durch Wiederholen nicht ändern (Rechte, fehlender Index), kommen sofort.
+const getDocsRobust: typeof getDocs = ((q: any) => mitWiederholung(() => getDocsFromServer(q), {
+  versuche: 4,
+  wartezeitenMs: [1500, 4000, 8000],
+})) as typeof getDocs;
+
+// Schnappschuss-Zeile: Dokument-ID und Daten, auch für den Zwischenspeicher geeignet
+type RohDoc = { id: string; d: any };
+const zuRoh = (snap: { docs: Array<{ id: string; data: () => any }> }): RohDoc[] =>
+  snap.docs.map(x => ({ id: x.id, d: x.data() }));
+const alsDocs = (rows: RohDoc[]) => rows.map(r => ({ id: r.id, data: () => r.d }));
 
 export function useRwkTabellenData() {
   const router = useRouter();
@@ -62,6 +77,11 @@ export function useRwkTabellenData() {
 
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  // Statusanzeige beim Laden (welcher Teil ist fertig, wird wiederholt oder ist fehlgeschlagen)
+  const [ladeSchritte, setLadeSchritte] = useState<LadeSchritt[]>(neueSchritte);
+  // Bereits erfolgreich geladene Teile: beim erneuten Versuch wird nur Fehlendes nachgeladen
+  const teilCacheRef = useRef<Map<string, unknown>>(new Map());
+  const [initVersuch, setInitVersuch] = useState(0);
   const [currentNumRoundsState, setCurrentNumRoundsState] = useState<number>(5);
   
   const [openAccordionItems, setOpenAccordionItems] = useState<string[]>([]);
@@ -117,6 +137,31 @@ export function useRwkTabellenData() {
   const initialDisciplineFromParams = useMemo(() => urlParams.discipline as UIDisciplineSelection | null, [urlParams.discipline]);
   const initialLeagueIdFromParams = useMemo(() => urlParams.league, [urlParams.league]);
 
+  // Führt einen Ladeschritt aus: nutzt bereits Geladenes aus dem Zwischenspeicher, wiederholt bei
+  // Verbindungsproblemen (mit Zeitlimit) und meldet den Status an die Anzeige.
+  const fuehreSchrittAus = useCallback(async <T,>(competitionKey: string, schritt: SchrittKey, laden: () => Promise<T>): Promise<T> => {
+    const cacheKey = `${competitionKey}:${schritt}`;
+    if (teilCacheRef.current.has(cacheKey)) {
+      setLadeSchritte(prev => setzeSchritt(prev, schritt, 'fertig'));
+      return teilCacheRef.current.get(cacheKey) as T;
+    }
+    setLadeSchritte(prev => setzeSchritt(prev, schritt, 'laedt'));
+    try {
+      const wert = await mitWiederholung(laden, {
+        // 4 Versuche mit wachsenden Pausen (1,5 s, 4 s, 8 s): überbrückt kurze Funklöcher
+        versuche: 4,
+        wartezeitenMs: [1500, 4000, 8000],
+        onWiederholung: (naechster, gesamt) => setLadeSchritte(prev => setzeSchritt(prev, schritt, 'wiederholt', naechster, gesamt)),
+      });
+      teilCacheRef.current.set(cacheKey, wert);
+      setLadeSchritte(prev => setzeSchritt(prev, schritt, 'fertig'));
+      return wert;
+    } catch (fehler) {
+      setLadeSchritte(prev => setzeSchritt(prev, schritt, 'fehler'));
+      throw fehler;
+    }
+  }, []);
+
   const fetchAvailableCompetitions = useCallback(async (): Promise<CompetitionDisplayConfig[]> => {
     // Add request deduplication
     const requestKey = 'fetchAvailableCompetitions';
@@ -131,7 +176,7 @@ export function useRwkTabellenData() {
         orderBy('competitionYear', 'desc')
       );
 
-      const requestPromise = getDocs(q).then(seasonsSnapshot => {
+      const requestPromise = getDocsRobust(q).then(seasonsSnapshot => {
         const laufendCompetitions: CompetitionDisplayConfig[] = [];
         const abgeschlossenCompetitions: CompetitionDisplayConfig[] = [];
       
@@ -182,15 +227,18 @@ export function useRwkTabellenData() {
     } catch (err: any) {
       delete (window as any)[requestKey];
       logError('RWK DEBUG: Error fetching available competitions:', err);
-      toast({ title: "Fehler", description: `Verfügbare Wettkämpfe konnten nicht geladen werden: ${err.message}`, variant: "destructive" });
-      return [{ year: new Date().getFullYear(), discipline: 'KK', displayName: `${new Date().getFullYear()} Kleinkaliber` }];
+      // Kein erfundener Ersatz-Wettkampf mehr: Der Fehler geht an die Seite, die eine
+      // Fehlermeldung mit "Erneut versuchen" zeigt.
+      throw err;
     }
-  }, [toast]);
+  }, []);
 
   const calculateNumRounds = useCallback(async (year: number, uiDiscipline: UIDisciplineSelection): Promise<number> => {
     if (!year || !uiDiscipline) return 5;
 
-    try {
+    // Kein stiller Ersatzwert mehr: Bei Verbindungsproblemen wird wiederholt, danach gibt es einen
+    // Fehler. Eine geratene Rundenzahl (5 statt 4 bei Luftgewehr/Luftpistole) würde die Tabelle verfälschen.
+    return fuehreSchrittAus(`${year}-${uiDiscipline}`, 'runden', async () => {
       const seasonsQuery = query(
         collection(db, "seasons"),
         where("competitionYear", "==", year),
@@ -198,153 +246,143 @@ export function useRwkTabellenData() {
         where("status", "in", ["Laufend", "Abgeschlossen"]),
         limit(1)
       );
-      const seasonsSnapForRounds = await getDocs(seasonsQuery);
+      const seasonsSnapForRounds = await getDocsFromServer(seasonsQuery);
 
       if (!seasonsSnapForRounds.empty) {
-          const firstSeasonDoc = seasonsSnapForRounds.docs[0];
-          if (firstSeasonDoc && firstSeasonDoc.id) { // Check if firstSeasonDoc and its id are defined
-            const leagueForRoundsQuery = query(
-              collection(db, "rwk_leagues"),
-              where("seasonId", "==", firstSeasonDoc.id), // Use the ID of the found season
-              limit(1) 
-            );
-            const leagueSnap = await getDocs(leagueForRoundsQuery);
-            if(!leagueSnap.empty){
-                const leagueData = leagueSnap.docs[0].data() as League;
-                const specificType = leagueData.type;
-                const fourHundredPointDisciplines: FirestoreLeagueSpecificDiscipline[] = ['LG', 'LGA', 'LP', 'LPA'];
-                if (fourHundredPointDisciplines.includes(specificType)) {
-
-                  return 4;
-                }
+        const firstSeasonDoc = seasonsSnapForRounds.docs[0];
+        if (firstSeasonDoc && firstSeasonDoc.id) {
+          const leagueForRoundsQuery = query(
+            collection(db, "rwk_leagues"),
+            where("seasonId", "==", firstSeasonDoc.id),
+            limit(1)
+          );
+          const leagueSnap = await getDocsFromServer(leagueForRoundsQuery);
+          if (!leagueSnap.empty) {
+            const leagueData = leagueSnap.docs[0].data() as League;
+            const specificType = leagueData.type;
+            const fourHundredPointDisciplines: FirestoreLeagueSpecificDiscipline[] = ['LG', 'LGA', 'LP', 'LPA'];
+            if (fourHundredPointDisciplines.includes(specificType)) {
+              return 4;
             }
           }
+        }
       }
-    } catch (err: any) {
-      logError('RWK DEBUG: Error in calculateNumRounds:', err);
-      toast({ title: "Fehler Rundenanzahl", description: `Anzahl der Durchgänge konnte nicht ermittelt werden: ${err.message}`, variant: "destructive" });
-    }
+      return 5;
+    });
+  }, [fuehreSchrittAus]);
 
-    return 5;
-  }, [toast]);
-
-  const fetchCompetitionTeamData = useCallback(async (config: CompetitionDisplayConfig, numRoundsForCompetition: number): Promise<AggregatedCompetitionData | null> => {
+  const fetchCompetitionTeamData = useCallback(async (config: CompetitionDisplayConfig, numRoundsInput: number | Promise<number>): Promise<AggregatedCompetitionData | null> => {
     if (!config || !config.year || !config.discipline) return null;
 
     try {
-      const seasonsColRef = collection(db, "seasons");
+      const ck = `${config.year}-${config.discipline}`;
       const selectedUIDiscOption = uiDisciplineFilterOptions.find(opt => opt.value === config.discipline);
       const firestoreTypesToQuery = selectedUIDiscOption ? selectedUIDiscOption.firestoreTypes : [config.discipline];
-      
-      const qSeasons = query(seasonsColRef, 
-        where("competitionYear", "==", config.year), 
-        where("type", "in", firestoreTypesToQuery), 
-        where("status", "in", ["Laufend", "Abgeschlossen"])
-      );
-      const seasonsSnapshot = await getDocs(qSeasons);
 
-      if (seasonsSnapshot.empty) {
-        logWarn(`RWK DEBUG: No seasons found for year ${config.year} and discipline ${config.discipline} with types ${firestoreTypesToQuery.join(', ')}.`);
-        return { id: `${config.year}-${config.discipline}`, config, leagues: [] };
-      }
-      const seasonIds = seasonsSnapshot.docs.map(sDoc => sDoc.id).filter(id => !!id);
-      if (seasonIds.length === 0) return { id: `${config.year}-${config.discipline}`, config, leagues: [] };
-
-      const leaguesColRef = collection(db, "rwk_leagues");
-      const qLeagues = query(leaguesColRef, 
-        where("seasonId", "in", seasonIds), 
-        where("type", "in", firestoreTypesToQuery), 
-        orderBy("order", "asc")
-      );
-      const leaguesSnapshot = await getDocs(qLeagues);
-      
-      const fetchedLeaguesData: LeagueDisplay[] = [];
-      const clubCache = new Map<string, string>(); 
-
-
-
-
-
-      // Batch-load ALLE Teams für alle Ligen auf einmal
-      const allLeagueIds = leaguesSnapshot.docs.map(doc => doc.id);
-      const allTeamsQuery = query(
-        collection(db, "rwk_teams"), 
-        where("leagueId", "in", allLeagueIds), 
-        where("competitionYear", "==", config.year)
-      );
-      const allTeamsSnapshot = await getDocs(allTeamsQuery);
-      const teamsByLeague = new Map<string, any[]>();
-      allTeamsSnapshot.docs.forEach(teamDoc => {
-        const teamData = teamDoc.data();
-        const leagueId = teamData.leagueId;
-        if (!teamsByLeague.has(leagueId)) teamsByLeague.set(leagueId, []);
-        teamsByLeague.get(leagueId)!.push({id: teamDoc.id, ...teamData});
-      });
-
-      // Batch-load ALLE Scores auf einmal - lade aus allen relevanten Collections
-      let allScoresSnapshot;
-      try {
-        // Bestimme alle einzigartigen Collections für die Disziplin-Typen
-        const collectionsToQuery = [...new Set(
-          firestoreTypesToQuery.map(type => 
-            getSeasonSpecificScoresCollection(config.year, type as any)
-          )
-        )];
-        
-        // Lade aus allen Collections parallel
+      // Ergebnisse und Ersatzschützen brauchen weder Saison noch Ligen und laden deshalb
+      // gleichzeitig mit der Kette Saison -> Ligen -> Mannschaften. Jeder Teil wird bei
+      // Verbindungsproblemen bis zu dreimal neu versucht; fertige Teile bleiben bei einem
+      // erneuten Versuch erhalten. Es gibt bewusst keine Ersatzwerte: fehlt etwas, gibt es
+      // eine Fehlermeldung statt einer scheinbar vollständigen, aber falschen Tabelle.
+      const scoresPromise = fuehreSchrittAus(ck, 'ergebnisse', async (): Promise<RohDoc[]> => {
+        let collectionsToQuery: string[];
+        try {
+          collectionsToQuery = [...new Set(
+            firestoreTypesToQuery.map(type => getSeasonSpecificScoresCollection(config.year, type as any))
+          )];
+        } catch {
+          collectionsToQuery = ['rwk_scores']; // keine saisonspezifische Sammlung für diese Kombination
+        }
         const snapshots = await Promise.all(
           collectionsToQuery.map(collectionName =>
-            getDocs(query(
+            getDocsFromServer(query(
               collection(db, collectionName),
               where("competitionYear", "==", config.year),
               where("leagueType", "in", firestoreTypesToQuery)
             ))
           )
         );
-        
-        // Kombiniere alle Docs zu einem virtuellen Snapshot
-        const allDocs = snapshots.flatMap(snap => snap.docs);
-        allScoresSnapshot = { docs: allDocs };
-        
-        logDebug(`✅ Scores geladen aus ${collectionsToQuery.length} Collections: ${allDocs.length} Scores`);
-      } catch (error) {
-        logDebug(`⚠️ Saison-spezifische Collections nicht gefunden, verwende rwk_scores`);
-        
-        // Fallback auf ursprüngliche Collection
-        const allScoresQuery = query(
-          collection(db, "rwk_scores"),
-          where("competitionYear", "==", config.year),
-          where("leagueType", "in", firestoreTypesToQuery)
-        );
-        allScoresSnapshot = await getDocs(allScoresQuery);
+        const rows = snapshots.flatMap(snap => zuRoh(snap));
+        logDebug(`✅ Scores geladen aus ${collectionsToQuery.length} Collections: ${rows.length} Scores`);
+        return rows;
+      });
+      const substitutionsPromise = fuehreSchrittAus(ck, 'ersatz', () => SubstitutionService.loadSubstitutionsStrikt(config.year));
+      // Fehler werden unten beim Warten weitergegeben; hier nur als "behandelt" markieren
+      scoresPromise.catch(() => {});
+      substitutionsPromise.catch(() => {});
+
+      const qSeasons = query(collection(db, "seasons"),
+        where("competitionYear", "==", config.year),
+        where("type", "in", firestoreTypesToQuery),
+        where("status", "in", ["Laufend", "Abgeschlossen"])
+      );
+      const seasonRows = await fuehreSchrittAus(ck, 'saisons', async () => zuRoh(await getDocsFromServer(qSeasons)));
+
+      if (seasonRows.length === 0) {
+        logWarn(`RWK DEBUG: No seasons found for year ${config.year} and discipline ${config.discipline} with types ${firestoreTypesToQuery.join(', ')}.`);
+        return { id: `${config.year}-${config.discipline}`, config, leagues: [] };
       }
-      const scoresByTeam = new Map<string, ScoreEntry[]>();
-      allScoresSnapshot.docs.forEach(scoreDoc => {
-        const score = scoreDoc.data() as ScoreEntry;
-        if (!scoresByTeam.has(score.teamId)) scoresByTeam.set(score.teamId, []);
-        scoresByTeam.get(score.teamId)!.push({...score, id: scoreDoc.id});
+      const seasonIds = seasonRows.map(s => s.id).filter(id => !!id);
+      if (seasonIds.length === 0) return { id: `${config.year}-${config.discipline}`, config, leagues: [] };
+
+      const qLeagues = query(collection(db, "rwk_leagues"),
+        where("seasonId", "in", seasonIds),
+        where("type", "in", firestoreTypesToQuery),
+        orderBy("order", "asc")
+      );
+      const leagueRows = await fuehreSchrittAus(ck, 'ligen', async () => zuRoh(await getDocsFromServer(qLeagues)));
+      const leagueDocs = alsDocs(leagueRows);
+
+      const fetchedLeaguesData: LeagueDisplay[] = [];
+      const allLeagueIds = leagueDocs.map(d => d.id);
+
+      // ALLE Teams für alle Ligen auf einmal
+      const teamRows = await fuehreSchrittAus(ck, 'teams', async (): Promise<RohDoc[]> => {
+        if (allLeagueIds.length === 0) return [];
+        return zuRoh(await getDocsFromServer(query(
+          collection(db, "rwk_teams"),
+          where("leagueId", "in", allLeagueIds),
+          where("competitionYear", "==", config.year)
+        )));
+      });
+      const teamDocs = alsDocs(teamRows);
+      const teamsByLeague = new Map<string, any[]>();
+      teamDocs.forEach(teamDoc => {
+        const teamData = teamDoc.data();
+        const leagueId = teamData.leagueId;
+        if (!teamsByLeague.has(leagueId)) teamsByLeague.set(leagueId, []);
+        teamsByLeague.get(leagueId)!.push({ id: teamDoc.id, ...teamData });
       });
 
-      // Batch-load alle Clubs auf einmal (mit IN-Limit Handling)
-      const allClubIds = [...new Set(allTeamsSnapshot.docs.map(doc => doc.data().clubId).filter(Boolean))];
-      if (allClubIds.length > 0) {
-        try {
-          const batchSize = 30;
-          for (let i = 0; i < allClubIds.length; i += batchSize) {
-            const batch = allClubIds.slice(i, i + batchSize);
-            const clubsQuery = query(collection(db, "clubs"), where(documentId(), "in", batch));
-            const clubsSnapshot = await getDocs(clubsQuery);
-            clubsSnapshot.docs.forEach(clubDoc => {
-              clubCache.set(clubDoc.id, (clubDoc.data() as Club).name || "Unbek. Verein");
-            });
-          }
-        } catch (e) { logError("RWK DEBUG: Error batch-fetching clubs", e); }
-      }
+      // Vereine: alle Pakete (je 30, IN-Limit) gleichzeitig statt nacheinander
+      const allClubIds = [...new Set(teamDocs.map(d => d.data().clubId).filter(Boolean))] as string[];
+      const clubCache = await fuehreSchrittAus(ck, 'vereine', async (): Promise<Map<string, string>> => {
+        const map = new Map<string, string>();
+        const batchSize = 30;
+        const batches: string[][] = [];
+        for (let i = 0; i < allClubIds.length; i += batchSize) batches.push(allClubIds.slice(i, i + batchSize));
+        const snaps = await Promise.all(batches.map(batch =>
+          getDocsFromServer(query(collection(db, "clubs"), where(documentId(), "in", batch)))
+        ));
+        snaps.forEach(snap => snap.docs.forEach(clubDoc => {
+          map.set(clubDoc.id, (clubDoc.data() as Club).name || "Unbek. Verein");
+        }));
+        return map;
+      });
 
-      // Lade Substitutions einmal für alle Teams (zentral)
-      const substitutions = await SubstitutionService.loadSubstitutions(config.year);
+      // Ergebnisse und Ersatzschützen laufen seit Beginn mit und sind meist schon fertig
+      const [scoreRows, substitutions] = await Promise.all([scoresPromise, substitutionsPromise]);
+      const scoresByTeam = new Map<string, ScoreEntry[]>();
+      scoreRows.forEach(row => {
+        const score = row.d as ScoreEntry;
+        if (!scoresByTeam.has(score.teamId)) scoresByTeam.set(score.teamId, []);
+        scoresByTeam.get(score.teamId)!.push({ ...score, id: row.id });
+      });
 
-      for (const leagueDoc of leaguesSnapshot.docs) {
+      // Anzahl Durchgänge wurde parallel ermittelt
+      const numRoundsForCompetition = await numRoundsInput;
+
+      for (const leagueDoc of leagueDocs) {
         const leagueData = leagueDoc.data() as Omit<League, 'id'>;
         const leagueDisplay: LeagueDisplay = { 
             id: leagueDoc.id, 
@@ -431,6 +469,8 @@ export function useRwkTabellenData() {
       // die PDF-Buttons laden ihre Daten selbst nach. Das eliminiert L x (teams+scores+subs+shooters)
       // Reads pro Wettkampf-Oeffnen.
 
+      // Vollstaendig geladen: Zwischenspeicher dieser Wettkampfauswahl leeren, damit ein spaeteres Neuladen frische Daten holt
+      for (const k of [...teilCacheRef.current.keys()]) { if (k.startsWith(`${ck}:`)) teilCacheRef.current.delete(k); }
       return { id: `${config.year}-${config.discipline}`, config, leagues: fetchedLeaguesData };
     } catch (err: any) {
       logError('RWK DEBUG: Error fetching team data:', err);
@@ -438,7 +478,7 @@ export function useRwkTabellenData() {
       setError((err as Error).message || 'Unbekannter Fehler beim Laden der Mannschaftsdaten.');
       return null;
     }
-  }, [toast]); // Removed uiDisciplineFilterOptions, MAX_SHOOTERS_PER_TEAM if they are stable constants
+  }, [toast, fuehreSchrittAus]); // Removed uiDisciplineFilterOptions, MAX_SHOOTERS_PER_TEAM if they are stable constants
 
   const fetchIndividualShooterData = useCallback(async (config: CompetitionDisplayConfig, numRoundsForCompetition: number, filterByLeagueId?: string | null): Promise<IndividualShooterDisplayData[]> => {
     if (!config || !config.year || !config.discipline) return [];
@@ -449,7 +489,7 @@ export function useRwkTabellenData() {
       let teamsQuery;
       if (filterByLeagueId === "KK_GEWEHR_EHRUNGEN") {
         // Alle KK Gewehr Ligen = type "KK" (nicht KKP)
-        const leaguesSnap = await getDocs(query(
+        const leaguesSnap = await getDocsRobust(query(
           collection(db, "rwk_leagues"),
           where("competitionYear", "==", config.year),
           where("type", "==", "KK")
@@ -467,7 +507,7 @@ export function useRwkTabellenData() {
         // Alle Luftgewehr-Auflage-Ligen (LGA) dynamisch für das gewählte Jahr
         // ermitteln – NICHT hartcodierte IDs, die nur für eine einzelne alte
         // Saison existieren (sonst "keine Einzelschützen" in neuen Jahren).
-        const leaguesSnap = await getDocs(query(
+        const leaguesSnap = await getDocsRobust(query(
           collection(db, "rwk_leagues"),
           where("competitionYear", "==", config.year),
           where("type", "==", "LGA")
@@ -499,7 +539,7 @@ export function useRwkTabellenData() {
         return [];
       }
       
-      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsSnapshot = await getDocsRobust(teamsQuery);
       const allShooterIdsFromTeams = new Set<string>();
       const teamInfoMap = new Map<string, any>();
       
@@ -529,7 +569,7 @@ export function useRwkTabellenData() {
       // Spezialfall: KK Gewehr Ehrungen - alle KK Gewehr Auflage Ligen
       if (filterByLeagueId === "KK_GEWEHR_EHRUNGEN") {
         // Scores nach KK Gewehr Liga-IDs filtern (type "KK", nicht "KKP")
-        const leaguesSnap2 = await getDocs(query(
+        const leaguesSnap2 = await getDocsRobust(query(
           collection(db, "rwk_leagues"),
           where("competitionYear", "==", config.year),
           where("type", "==", "KK")
@@ -546,7 +586,7 @@ export function useRwkTabellenData() {
       } else if (filterByLeagueId === "LGA_GESAMTLISTE") {
         // Scores nach den dynamisch ermittelten Luftgewehr-Auflage-Liga-IDs
         // (LGA) des gewählten Jahres filtern – siehe Teams-Zweig oben.
-        const leaguesSnap2 = await getDocs(query(
+        const leaguesSnap2 = await getDocsRobust(query(
           collection(db, "rwk_leagues"),
           where("competitionYear", "==", config.year),
           where("type", "==", "LGA")
@@ -582,14 +622,14 @@ export function useRwkTabellenData() {
         // Lade aus allen Collections parallel und kombiniere
         const snapshots = await Promise.all(
           collectionsToQuery.map(collectionName =>
-            getDocs(query(collection(db, collectionName), ...scoresQueryConstraints))
+            getDocsRobust(query(collection(db, collectionName), ...scoresQueryConstraints))
           )
         );
         const allDocs = snapshots.flatMap(snap => snap.docs);
         allDocs.forEach(d => { allScores.push({ ...d.data() as ScoreEntry, id: d.id }); });
       } catch (error) {
         scoresQuery = query(collection(db, "rwk_scores"), ...scoresQueryConstraints);
-        const scoresSnapshot = await getDocs(scoresQuery);
+        const scoresSnapshot = await getDocsRobust(scoresQuery);
         scoresSnapshot.docs.forEach(d => { allScores.push({ ...d.data() as ScoreEntry, id: d.id }); });
       }
       
@@ -600,7 +640,7 @@ export function useRwkTabellenData() {
           collection(db, 'team_substitutions'),
           where('competitionYear', '==', config.year)
         );
-        const substitutionsSnapshot = await getDocs(substitutionsQuery);
+        const substitutionsSnapshot = await getDocsRobust(substitutionsQuery);
         logInfo('Substitutions gefunden:', { data: substitutionsSnapshot.docs.length });
         substitutionsSnapshot.docs.forEach(doc => {
           const data = doc.data();
@@ -639,7 +679,7 @@ export function useRwkTabellenData() {
           for (let i = 0; i < allShooterIds.length; i += batchSize) {
             const batch = allShooterIds.slice(i, i + batchSize);
             const shootersQuery = query(collection(db, "shooters"), where(documentId(), "in", batch));
-            const shootersSnapshot = await getDocs(shootersQuery);
+            const shootersSnapshot = await getDocsRobust(shootersQuery);
             shootersSnapshot.docs.forEach(doc => {
               const shooterData = doc.data() as Shooter;
               // Speichere sowohl Namen als auch Geschlecht
@@ -869,15 +909,23 @@ export function useRwkTabellenData() {
     }
     
     try {
-      const numRounds = await calculateNumRounds(selectedCompetition.year, selectedCompetition.discipline);
-      setCurrentNumRoundsState(numRounds);
+      const mussTeamDatenLaden = !teamData || competitionKey !== currentKey;
+      // Statusanzeige: Wird nur die Rundenzahl neu ermittelt (z. B. Tab-Wechsel), gelten die übrigen Teile als fertig
+      setLadeSchritte(mussTeamDatenLaden
+        ? neueSchritte()
+        : neueSchritte().map(s => (s.key === 'runden' ? s : { ...s, status: 'fertig' as const })));
+
+      // Rundenzahl startet sofort und läuft parallel zu den Tabellendaten
+      const numRoundsPromise = calculateNumRounds(selectedCompetition.year, selectedCompetition.discipline);
+      numRoundsPromise.then(n => setCurrentNumRoundsState(n)).catch(() => {});
 
       // Only fetch team data if not already loaded or competition changed
       let fetchedTeamData = teamData;
-      if (!fetchedTeamData || competitionKey !== currentKey) {
-        fetchedTeamData = await fetchCompetitionTeamData(selectedCompetition, numRounds);
+      if (mussTeamDatenLaden) {
+        fetchedTeamData = await fetchCompetitionTeamData(selectedCompetition, numRoundsPromise);
         setTeamData(fetchedTeamData);
       }
+      const numRounds = await numRoundsPromise;
       
       // Lazy load individual data only when needed (on tab switch) and only with league filter
       if (activeTab === 'einzelschützen' && selectedIndividualLeagueFilter) {
@@ -910,6 +958,12 @@ export function useRwkTabellenData() {
       setLoadingData(false);
     }
   }, [selectedCompetition, activeTab, selectedIndividualLeagueFilter, loadingData, teamData, calculateNumRounds, fetchCompetitionTeamData, fetchIndividualShooterData, toast]);
+
+  // "Erneut versuchen": bereits geladene Teile bleiben erhalten, nur Fehlendes wird nachgeladen
+  const retryLoad = useCallback(() => {
+    setError(null);
+    loadData();
+  }, [loadData]);
 
   // Effect for initial load and when URL parameters change
   useEffect(() => {
@@ -953,10 +1007,16 @@ export function useRwkTabellenData() {
         if (!isMounted) return;
         logError("RWK DEBUG: Error in initial useEffect (fetchAvailableCompetitions):", err);
         setIsLoadingInitialCompetitions(false);
-        setError("Fehler beim Initialisieren der Wettkampfauswahl.");
+        setError(`Die Liste der Wettkämpfe konnte nicht geladen werden: ${(err as Error)?.message || 'Unbekannter Fehler'}`);
     });
     return () => { isMounted = false; };
-  }, [fetchAvailableCompetitions, initialYearFromParams, initialDisciplineFromParams, initialLeagueIdFromParams]);
+  }, [fetchAvailableCompetitions, initialYearFromParams, initialDisciplineFromParams, initialLeagueIdFromParams, initVersuch]);
+
+  // "Erneut versuchen" für die Wettkampfliste (läuft den Start-Effekt noch einmal durch)
+  const retryInit = useCallback(() => {
+    setError(null);
+    setInitVersuch(v => v + 1);
+  }, []);
 
 
   // Effect to load data when selectedCompetition, activeTab, or league filter changes
@@ -1352,6 +1412,7 @@ export function useRwkTabellenData() {
     showOutOfCompetitionTeams, setShowOutOfCompetitionTeams,
     showOutOfCompetitionShooters, setShowOutOfCompetitionShooters,
     loadingData, error, currentNumRoundsState,
+    ladeSchritte, retryLoad, retryInit,
     openAccordionItems, expandedTeamIds,
     isShooterDetailModalOpen, setIsShooterDetailModalOpen,
     selectedShooterForDetail, teamSubstitutions, useMobileCards,
