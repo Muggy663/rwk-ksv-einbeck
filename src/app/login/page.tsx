@@ -13,6 +13,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useToast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import { logLoginEvent } from '@/lib/services/login-monitor-service';
+import { sicherenRedirectPfad } from '@/lib/auth/login-redirect';
 
 const SECURITY_HINTS = [
   "🔒 Verbindung ist SSL-verschlüsselt",
@@ -216,8 +217,9 @@ export default function UnifiedLoginPage() {
         // Nur Schießnachweis
         router.push('/schiessnachweis');
       } else {
-        // Hat RWK/KM-Zugriff
-        router.push('/dashboard-auswahl');
+        // Hat RWK/KM-Zugriff: zurück zur Seite, von der der Login kam (z. B. "Jetzt melden"), sonst Arbeitsbereich
+        const rueckkehr = sicherenRedirectPfad(new URLSearchParams(window.location.search).get('redirect'));
+        router.push(rueckkehr || '/dashboard-auswahl');
       }
     } catch (error) {
       logError('Fehler beim Laden der Berechtigungen:', error);

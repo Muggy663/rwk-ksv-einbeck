@@ -4,6 +4,9 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.3.10 (23.11.2026)
+- **🔐 KM-Meldeseite nur mit Login**: Ohne Anmeldung zeigte die Meldeseite Saison und Disziplin, aber keine Schützen. Jetzt wird man automatisch zum Login geleitet und nach erfolgreicher Anmeldung direkt zur Meldeseite zurückgebracht (Jetzt melden auf der Startseite). Das Ziel wird geprüft, es sind nur Seiten der App erlaubt
+---
 ## Version 3.3.9 (23.11.2026)
 - **🖨 Startlisten-Tool (KM-Orga)**: Die Saison-Auswahl zeigt keine archivierten Saisons mehr. Das PDF hat eine neu gestaltete Tabelle (farbiger Kopf, Zebra-Zeilen, farbige LM-Spalte, farbiges Band je Start mit Datum, Ort und Schießzeit, Seitenkopf mit Logo auch auf Folgeseiten, kompaktere Zeilen). Die Titelseite bleibt unverändert. In der Bearbeitungsansicht sitzen Stand, Uhrzeit, Durchgang, Bemerkung, LM-Häkchen und Entfernen-Button jetzt sauber in der Karte (vorher rutschte das LM-Häkchen aus der Karte), mit Spaltenüberschriften und einem eigenen Layout für Handy und Tablet
 - **🔒 KM-Mannschaften fest sichern**: Jede Mannschaft hat jetzt den Button „Fest“. Eine feste Mannschaft wird beim Generieren („KI generieren“) weder gelöscht noch neu zusammengestellt, und ihre Schützen werden nicht in andere Mannschaften verteilt. Mit „Lösen“ wird die Sicherung aufgehoben. Das Löschen und Bearbeiten per Hand bleibt möglich, beim Löschen einer festen Mannschaft wird extra nachgefragt

@@ -17,6 +17,9 @@ import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/l
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { istDisziplinFuerTyp } from '@/lib/utils/km-disziplin-filter';
 import { authFetch } from '@/lib/auth/authFetch';
+import { useAuth } from '@/hooks/use-auth';
+import { useRouter } from 'next/navigation';
+import { loginUrlMitRueckkehr } from '@/lib/auth/login-redirect';
 
 function KMMeldungenContent() {
   const { toast } = useToast();
@@ -1569,6 +1572,25 @@ function KMMeldungenContent() {
 }
 
 export default function KMMeldungen() {
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+
+  // Ohne Login ist die Meldeseite nicht sichtbar: Weiterleitung zum Login, danach zurück hierher.
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace(loginUrlMitRueckkehr(window.location.pathname + window.location.search));
+    }
+  }, [authLoading, user, router]);
+
+  if (authLoading || !user) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mb-4"></div>
+        <p className="text-muted-foreground">{authLoading ? 'Lade...' : 'Weiterleitung zum Login...'}</p>
+      </div>
+    );
+  }
+
   return (
     <KMProvider>
       <KMMeldungenContent />
