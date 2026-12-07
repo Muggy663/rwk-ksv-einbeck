@@ -51,20 +51,25 @@ export function Header() {
                 {user.displayName || user.email}
               </span>
               <Button 
-                variant="ghost" 
+                variant="outline" 
                 size="sm" 
                 onClick={signOut}
-                className="flex items-center space-x-1 sm:space-x-2 flex-shrink-0"
+                aria-label="Abmelden"
+                className="flex flex-shrink-0 items-center gap-1.5 px-2.5 sm:px-3 text-xs sm:text-sm font-semibold"
               >
                 <LogOut className="h-4 w-4" />
-                <span className="hidden sm:inline">Logout</span>
+                <span>Abmelden</span>
               </Button>
             </>
           ) : (
-            <Link href="/login">
-              <Button variant="ghost" size="sm" className="flex items-center space-x-1 sm:space-x-2 flex-shrink-0">
+            <Link href="/login" aria-label="Anmelden">
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex flex-shrink-0 items-center gap-1.5 border-primary/60 px-2.5 sm:px-3 text-xs sm:text-sm font-semibold !text-primary"
+              >
                 <LogIn className="h-4 w-4" />
-                <span className="hidden sm:inline">Login</span>
+                <span>Anmelden</span>
               </Button>
             </Link>
           )}

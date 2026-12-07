@@ -43,7 +43,7 @@ const helpNavItems: NavItem[] = [
 // Mein Bereich
 const userNavItems: NavItem[] = [
   { href: '/dashboard-auswahl', icon: Users, label: 'Arbeitsbereich', requiresAuth: true },
-  { href: '/login', icon: User, label: 'Login' },
+  { href: '/login', icon: User, label: 'Anmelden' },
 ]
 
 export function MobileBurgerMenu() {
@@ -202,7 +202,7 @@ export function MobileBurgerMenu() {
                     )}
                   >
                     <LogOut className="h-5 w-5 flex-shrink-0 text-muted-foreground" />
-                    <span className="truncate">Logout</span>
+                    <span className="truncate">Abmelden</span>
                   </button>
                 </div>
               )}

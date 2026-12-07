@@ -7,7 +7,7 @@ import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger'
 import { useToast } from '@/hooks/use-toast';
 import { useNativeApp } from '@/components/ui/native-app-detector';
 import { db } from '@/lib/firebase/config';
-import { collection, doc, getDocs, getDocsFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, getDocsFromServer, getDocFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { SubstitutionService } from '@/lib/services/substitution-service';
 import { TeamCalculationService } from '@/lib/services/team-calculation-service';
@@ -1153,33 +1153,15 @@ export function useRwkTabellenData() {
     try {
 
       // Lade Scores für dieses Team - verwende saison-spezifische Collection falls vorhanden
-      let teamScoresSnapshot;
-      try {
-        // Verwende neue Collection-Naming-Logik
-        const seasonSpecificCollection = getSeasonSpecificScoresCollection(teamData.competitionYear, teamData.leagueType as FirestoreLeagueSpecificDiscipline);
-        
-        logDebug(`🔍 Team: Versuche saison-spezifische Collection: ${seasonSpecificCollection}`);
-        
-        const seasonSpecificQuery = query(
-          collection(db, seasonSpecificCollection), 
-          where("teamId", "==", teamId), 
-          where("competitionYear", "==", teamData.competitionYear),
-          where("shooterId", "in", allShooterIdsForTeam)
-        );
-        teamScoresSnapshot = await getDocs(seasonSpecificQuery);
-        
-        logDebug(`✅ Team: Saison-spezifische Collection gefunden: ${teamScoresSnapshot.docs.length} Scores`);
-      } catch (error) {
-        logDebug(`⚠️ Team: Saison-spezifische Collection nicht gefunden, verwende rwk_scores`);
-        
-        const scoresQuery = query(
-          collection(db, "rwk_scores"), 
-          where("teamId", "==", teamId), 
-          where("competitionYear", "==", teamData.competitionYear),
-          where("shooterId", "in", allShooterIdsForTeam)
-        );
-        teamScoresSnapshot = await getDocs(scoresQuery);
-      }
+      // Direkt vom Server mit Wiederholung. Bei Verbindungsproblemen gibt es einen Fehler statt eines
+      // stillen Wechsels auf die alte Sammlung oder eines leeren Ergebnisses aus dem Zwischenspeicher.
+      const seasonSpecificCollection = getSeasonSpecificScoresCollection(teamData.competitionYear, teamData.leagueType as FirestoreLeagueSpecificDiscipline);
+      const teamScoresSnapshot = await getDocsRobust(query(
+        collection(db, seasonSpecificCollection),
+        where("teamId", "==", teamId),
+        where("competitionYear", "==", teamData.competitionYear),
+        where("shooterId", "in", allShooterIdsForTeam)
+      ));
       const scoresByShooter = new Map<string, ScoreEntry[]>();
       teamScoresSnapshot.forEach(scoreDoc => {
         const score = scoreDoc.data() as ScoreEntry;
@@ -1192,19 +1174,20 @@ export function useRwkTabellenData() {
 
       // Batch-Laden statt N+1: alle vorhandenen Schuetzen in 30er-Bloecken per documentId() in [...]
       const foundShooterIds = new Set<string>();
-      try {
+      {
+        // Fehler hier nicht verschlucken: Ein leeres Ergebnis wegen schlechter Verbindung würde sonst
+        // unten dazu führen, dass vorhandene Schützen als "fehlend" gelten und neu angelegt werden.
         const batchSize = 30;
-        for (let i = 0; i < allShooterIdsForTeam.length; i += batchSize) {
-          const batch = allShooterIdsForTeam.slice(i, i + batchSize);
-          const shootersSnap = await getDocs(query(collection(db, "shooters"), where(documentId(), "in", batch)));
-          shootersSnap.docs.forEach(docSnap => {
-            const shooterData = docSnap.data();
-            shooterInfos.set(docSnap.id, { ...shooterData, displayName: buildDisplayName(shooterData) });
-            foundShooterIds.add(docSnap.id);
-          });
-        }
-      } catch (error) {
-        logError('Fehler beim Batch-Laden der Schuetzen:', error);
+        const batches: string[][] = [];
+        for (let i = 0; i < allShooterIdsForTeam.length; i += batchSize) batches.push(allShooterIdsForTeam.slice(i, i + batchSize));
+        const snaps = await Promise.all(batches.map(batch =>
+          getDocsRobust(query(collection(db, "shooters"), where(documentId(), "in", batch)))
+        ));
+        snaps.forEach(shootersSnap => shootersSnap.docs.forEach(docSnap => {
+          const shooterData = docSnap.data();
+          shooterInfos.set(docSnap.id, { ...shooterData, displayName: buildDisplayName(shooterData) });
+          foundShooterIds.add(docSnap.id);
+        }));
       }
 
       // Fallback nur fuer NICHT gefundene Schuetzen: Namen aus Scores holen, ggf. Schuetzen-Doc anlegen
@@ -1212,21 +1195,12 @@ export function useRwkTabellenData() {
       for (const shooterId of missingShooterIds) {
         logWarn(`❌ Schütze ${shooterId} nicht in shooters gefunden - suche in Scores...`);
         try {
-          let scoresSnapshot;
-          try {
-            const seasonSpecificCollection = getSeasonSpecificScoresCollection(teamData.competitionYear, teamData.leagueType as FirestoreLeagueSpecificDiscipline);
-            scoresSnapshot = await getDocs(query(
-              collection(db, seasonSpecificCollection),
-              where("shooterId", "==", shooterId),
-              limit(1)
-            ));
-          } catch (error) {
-            scoresSnapshot = await getDocs(query(
-              collection(db, "rwk_scores"),
-              where("shooterId", "==", shooterId),
-              limit(1)
-            ));
-          }
+          const fallbackCollection = getSeasonSpecificScoresCollection(teamData.competitionYear, teamData.leagueType as FirestoreLeagueSpecificDiscipline);
+          const scoresSnapshot = await getDocsRobust(query(
+            collection(db, fallbackCollection),
+            where("shooterId", "==", shooterId),
+            limit(1)
+          ));
 
           if (!scoresSnapshot.empty) {
             const scoreData = scoresSnapshot.docs[0].data();
@@ -1234,6 +1208,9 @@ export function useRwkTabellenData() {
 
             // Erstelle shooters Eintrag NUR wenn nicht vorhanden - gender niemals überschreiben!
             try {
+              // Nie einen vorhandenen Schützen überschreiben: vorher beim Server nachsehen
+              const bestehend = await getDocFromServer(doc(db, "shooters", shooterId));
+              if (bestehend.exists()) throw new Error('Schütze existiert bereits, nicht neu angelegt');
               const nameParts = nameFromScore.split(' ');
               await setDoc(doc(db, "shooters", shooterId), {
                 name: nameFromScore,
@@ -1355,10 +1332,15 @@ export function useRwkTabellenData() {
       setLoadedTeamShooters(prev => new Set([...prev, teamId]));
     } catch (error) {
       logError('Error loading team shooters:', error);
+      toast({
+        title: "Schützen konnten nicht geladen werden",
+        description: "Die Verbindung ist gerade schlecht. Bitte die Mannschaft noch einmal zuklappen und wieder aufklappen.",
+        variant: "destructive",
+      });
     } finally {
       setLoadingTeamShooters(prev => { const newSet = new Set(prev); newSet.delete(teamId); return newSet; });
     }
-  }, [loadedTeamShooters, loadingTeamShooters, teamSubstitutions]);
+  }, [loadedTeamShooters, loadingTeamShooters, teamSubstitutions, toast]);
 
   const toggleTeamExpansion = useCallback((teamId: string) => {
     const isExpanding = !expandedTeamIds.includes(teamId);
