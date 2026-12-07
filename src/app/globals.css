@@ -1143,3 +1143,60 @@
     overflow-wrap: break-word !important;
   }
 }
+
+/* =====================================================================
+   App-Hülle: Das Dokument selbst scrollt nicht mehr, nur der Inhaltsbereich.
+   Vorher war die Seite durch 100vh + gestapelte Polster (html, body, Safe-Area)
+   immer höher als der Bildschirm. Die sticky Kopfleiste (Login, Burger-Menü,
+   Hell/Dunkel) scrollte dann mit weg und kam erst nach dem Drehen zurück.
+   ===================================================================== */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+@media (max-width: 768px), (display-mode: standalone) and (pointer: coarse) {
+  :root {
+    height: 100%;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  :root body.app-container {
+    box-sizing: border-box;
+    height: 100vh !important;
+    height: 100dvh !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
+  .app-shell {
+    height: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+}
+
+/* =====================================================================
+   Touch-Geräte: keine Glas-Unschärfe (backdrop-filter) auf Karten, Buttons
+   und Eingaben. Sie bremst Safari/iPhone bei langen Tabellen sehr stark.
+   Kopfleiste und Dialoge behalten den Effekt.
+   ===================================================================== */
+@media (hover: none) and (pointer: coarse) {
+  .glass-subtle,
+  .glass-medium,
+  .glass-strong,
+  .glass-button,
+  .glass-input,
+  .glass-card,
+  .frosted-glass,
+  .gradient-glass,
+  .bg-card,
+  :root:not(.dark) .bg-card,
+  .dark .bg-card,
+  .dark .glass-card {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}

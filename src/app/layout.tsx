@@ -76,7 +76,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
         <NativeAppProvider>
         <AuthProvider>
           <ClubProvider>
-            <div className="flex h-screen">
+            <div className="flex app-shell">
               <SkipLink targetId="main-content" />
               
               {/* Sidebar nur auf Desktop */}

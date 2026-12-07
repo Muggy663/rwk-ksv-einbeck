@@ -2,7 +2,7 @@
 import { initializeApp, getApps, FirebaseApp } from "firebase/app";
 import { logInfo } from '@/lib/utils/secure-logger';
 import { getAuth, Auth } from "firebase/auth";
-import { getFirestore, Firestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore, Firestore } from "firebase/firestore";
 import { getFunctions, Functions } from "firebase/functions";
 import { getStorage, FirebaseStorage } from "firebase/storage"; // Hinzugefügt für Firebase Storage
 
@@ -34,7 +34,16 @@ if (!getApps().length) {
 const auth: Auth = getAuth(app);
 // Initialisiere Firestore mit spezifischer Datenbank
 const databaseId = process.env.FIREBASE_DATABASE_ID || process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID || 'restored-main';
-const db: Firestore = getFirestore(app, databaseId);
+// iPhone/Safari (v. a. als Homescreen-App): Die Streaming-Verbindung zu Firestore bleibt dort manchmal
+// haengen, Abfragen laden ewig oder brechen ab. Mit der automatischen Erkennung faellt Firestore
+// dann selbst auf Long-Polling zurueck. Funktioniert Streaming, aendert sich nichts.
+let db: Firestore;
+try {
+  db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, databaseId);
+} catch {
+  // Bereits initialisiert (z. B. Hot Reload): vorhandene Instanz verwenden
+  db = getFirestore(app, databaseId);
+}
 const functions: Functions = getFunctions(app, 'europe-west1');
 const storage: FirebaseStorage = getStorage(app); // Firebase Storage initialisieren
 

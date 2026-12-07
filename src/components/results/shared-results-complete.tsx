@@ -229,6 +229,26 @@ export default function SharedResultsPage({
       }
       
       const parsedRound = parseInt(selectedRound, 10);
+
+      // Sofort (ohne Netzwerk) aus dem bekannten Stand berechnen, damit Dropdown und
+      // automatische Schützenwahl nicht von der Serverantwort abhängen. Bei schlechter
+      // Verbindung (z. B. iPhone) blieb das Feld sonst leer und "Zur Liste" gesperrt.
+      // Die Serverantwort unten verfeinert die Liste anschließend.
+      const belegtLokal = new Set<string>();
+      existingScoresForTeamAndRound.forEach(es => {
+        if (es.teamId === selectedTeamId && es.durchgang === parsedRound) belegtLokal.add(es.shooterId);
+      });
+      pendingScores.forEach(ps => {
+        if (ps.teamId === selectedTeamId && ps.durchgang === parsedRound) belegtLokal.add(ps.shooterId);
+      });
+      justSavedScoreIdentifiers.forEach(js => {
+        if (js.durchgang === parsedRound) belegtLokal.add(js.shooterId);
+      });
+      const sofortVerfuegbar = shootersOfSelectedTeam.filter(shooter => !belegtLokal.has(shooter.id));
+      setAvailableShootersForDropdown(sofortVerfuegbar);
+      if (!selectedShooterId && sofortVerfuegbar.length > 0) {
+        setSelectedShooterId(sofortVerfuegbar[0].id);
+      }
       
       // Lade existierende Ergebnisse für dieses Team und diesen Durchgang
       const loadExistingScores = async () => {
