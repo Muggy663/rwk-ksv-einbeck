@@ -887,9 +887,29 @@ export default function SharedResultsPage({
       }
       
       await batch.commit();
+      // Das Speichern ist geschafft: Seite sofort freigeben. Alles Weitere (E-Mail, Liga-Update, Handzettel,
+      // Protokoll, Neuladen) läuft im Hintergrund und darf die Eingabe nicht blockieren. Hängt auf dem
+      // iPhone eine dieser Anfragen, blieb die Seite sonst im Zustand "Speichern" stehen, bis die App neu gestartet wurde.
+      const gespeichert = [...pendingScores];
+      const handzettelKopie = [...handzettelFiles];
+      setJustSavedScoreIdentifiers(prev => [
+        ...prev,
+        ...gespeichert.map(e => ({ shooterId: e.shooterId, durchgang: e.durchgang })),
+      ]);
+      setPendingScores([]);
+      setHandzettelFiles([]);
+      setIsSubmittingScores(false);
+      toast({
+        title: "✅ Ergebnisse gespeichert!",
+        description: `${gespeichert.length} Ergebnisse erfolgreich übertragen.`,
+        className: "border-green-500 bg-green-50"
+      });
+
+      void (async () => {
+        try {
       
       // League Updates für "Letzte Ergebnis-Updates" auf der Startseite
-      for (const entry of pendingScores) {
+      for (const entry of gespeichert) {
         if (entry.leagueId && entry.leagueName && entry.leagueType && entry.competitionYear !== undefined) {
           try {
             const today = new Date();
@@ -935,14 +955,14 @@ export default function SharedResultsPage({
               const leagueName = entry.leagueName; // Verwende leagueName aus entry (ist korrekt)
               
               // Erstelle detaillierte Ergebnis-Liste
-              const resultDetails = pendingScores
+              const resultDetails = gespeichert
                 .filter(p => p.durchgang === entry.durchgang)
                 .map(result => `• ${result.shooterName}: ${result.totalRinge} Ringe`)
                 .join('\r\n');
               
               const emailFormData = new FormData();
               emailFormData.append('subject', 'Neue Ergebnisse eingegangen');
-              emailFormData.append('message', `Neue Ergebnisse eingegangen:\r\n\r\nMannschaft: ${teamName}\r\nLiga: ${leagueName}\r\nDurchgang: ${entry.durchgang}\r\nAnzahl Ergebnisse: ${pendingScores.filter(p => p.durchgang === entry.durchgang).length}\r\nZeitpunkt: ${new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}\r\n\r\n📊 Ergebnis-Details:\r\n${resultDetails}\r\n\r\nEingegeben von: ${userName}\r\n\r\nDie Ergebnisse wurden digital erfasst und sind sofort in den RWK-Tabellen verfügbar.`);
+              emailFormData.append('message', `Neue Ergebnisse eingegangen:\r\n\r\nMannschaft: ${teamName}\r\nLiga: ${leagueName}\r\nDurchgang: ${entry.durchgang}\r\nAnzahl Ergebnisse: ${gespeichert.filter(p => p.durchgang === entry.durchgang).length}\r\nZeitpunkt: ${new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}\r\n\r\n📊 Ergebnis-Details:\r\n${resultDetails}\r\n\r\nEingegeben von: ${userName}\r\n\r\nDie Ergebnisse wurden digital erfasst und sind sofort in den RWK-Tabellen verfügbar.`);
               // Mail an Admin UND an den Eintragenden senden
               const recipients = [{name: 'RWK-Leiter', email: 'rwk-leiter-ksve@gmx.de'}];
               if (user?.email && user.email !== 'admin@rwk-einbeck.de') {
@@ -953,7 +973,8 @@ export default function SharedResultsPage({
               const emailResponse = await fetch('/api/send-email', {
                 method: 'POST',
                 headers: authHeaders,
-                body: emailFormData
+                body: emailFormData,
+                signal: AbortSignal.timeout(20000)
               });
               
               if (!emailResponse.ok) {
@@ -974,10 +995,10 @@ export default function SharedResultsPage({
       }
       
       // Handzettel-Upload wenn vorhanden
-      if (handzettelFiles.length > 0) {
+      if (handzettelKopie.length > 0) {
         const progressToast = createProgressToast({
           title: "📤 Handzettel werden hochgeladen...",
-          description: `${handzettelFiles.length} Datei(en) werden verarbeitet`,
+          description: `${handzettelKopie.length} Datei(en) werden verarbeitet`,
         });
         
         try {
@@ -990,12 +1011,12 @@ export default function SharedResultsPage({
           const leagueName = availableLeaguesForSeason.find(l => l.id === selectedLeagueId)?.name || 'Unbekannt';
           
           uploadFormData.append('subject', `📋 Handzettel-Beleg: ${teamName} - Durchgang ${selectedRound}`);
-          uploadFormData.append('message', `Handzettel-Beleg eingegangen:\r\n\r\nMannschaft: ${teamName}\r\nLiga: ${leagueName}\r\nDurchgang: ${selectedRound}\r\nAnzahl Seiten: ${handzettelFiles.length}\r\nZeitpunkt: ${new Date().toLocaleString('de-DE')}\r\n\r\nDie Handzettel sind als Anhang beigefügt.`);
+          uploadFormData.append('message', `Handzettel-Beleg eingegangen:\r\n\r\nMannschaft: ${teamName}\r\nLiga: ${leagueName}\r\nDurchgang: ${selectedRound}\r\nAnzahl Seiten: ${handzettelKopie.length}\r\nZeitpunkt: ${new Date().toLocaleString('de-DE')}\r\n\r\nDie Handzettel sind als Anhang beigefügt.`);
           uploadFormData.append('recipients', JSON.stringify([{name: 'RWK-Leiter', email: 'rwk-leiter-ksve@gmx.de'}]));
           
           progressToast.updateProgress(30, "Dateien werden angehängt...");
           
-          handzettelFiles.forEach((file, index) => {
+          handzettelKopie.forEach((file, index) => {
             uploadFormData.append(`attachment-${index}`, file);
           });
           
@@ -1012,7 +1033,8 @@ export default function SharedResultsPage({
           const uploadResponse = await fetch('/api/send-email', {
             method: 'POST',
             headers: authHeaders,
-            body: uploadFormData
+            body: uploadFormData,
+            signal: AbortSignal.timeout(60000)
           });
           
           const responseData = await uploadResponse.json();
@@ -1026,7 +1048,7 @@ export default function SharedResultsPage({
             progressToast.updateProgress(100, "Upload erfolgreich abgeschlossen!");
             toast({ 
               title: "✅ Ergebnisse und Handzettel gesendet!", 
-              description: `${pendingScores.length} Ergebnisse gespeichert + ${handzettelFiles.length} Handzettel-Seite(n) per E-Mail an RWK-Leiter gesendet.`,
+              description: `${gespeichert.length} Ergebnisse gespeichert + ${handzettelKopie.length} Handzettel-Seite(n) per E-Mail an RWK-Leiter gesendet.`,
               className: "border-green-500 bg-green-50"
             });
           } else {
@@ -1041,16 +1063,10 @@ export default function SharedResultsPage({
             duration: 10000
           });
         }
-      } else {
-        toast({
-          title: "✅ Ergebnisse gespeichert!",
-          description: `${pendingScores.length} Ergebnisse erfolgreich übertragen.`,
-          className: "border-green-500 bg-green-50"
-        });
       }
       
       // Audit-Logs für alle gespeicherten Ergebnisse erstellen
-      for (const entry of pendingScores) {
+      for (const entry of gespeichert) {
         try {
           const { auditLogService } = await import('@/lib/services/audit-service');
           await auditLogService.logAction(
@@ -1086,9 +1102,6 @@ export default function SharedResultsPage({
         }
       }
       
-      setPendingScores([]);
-      setHandzettelFiles([]);
-      
       // Teams neu laden um vollständig erfasste Teams zu entfernen
       if (selectedLeagueId && selectedSeasonId) {
         const selectedSeason = allSeasons.find(s => s.id === selectedSeasonId);
@@ -1108,6 +1121,10 @@ export default function SharedResultsPage({
           }
         }
       }
+        } catch (hintergrundFehler) {
+          logWarn('Nacharbeiten nach dem Speichern fehlgeschlagen:', hintergrundFehler instanceof Error ? hintergrundFehler.message : String(hintergrundFehler));
+        }
+      })();
     } catch (error) {
       logError("Error saving scores:", error);
       toast({ title: "Fehler beim Speichern", description: (error as Error).message, variant: "destructive" });
