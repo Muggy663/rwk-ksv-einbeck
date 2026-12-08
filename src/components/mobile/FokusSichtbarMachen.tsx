@@ -11,7 +11,8 @@ export function FokusSichtbarMachen() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const beiFokus = (e: FocusEvent) => {
       const el = e.target as HTMLElement | null;
-      if (!el || !el.matches?.('input, textarea, select, [contenteditable="true"]')) return;
+      // Nur Felder, bei denen eine Tastatur erscheint (keine Checkboxen, Radios, Datei-Felder, Buttons)
+      if (!el || !el.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=button]):not([type=submit]):not([type=range]):not([type=color]), textarea, [contenteditable="true"]')) return;
       if (timer) clearTimeout(timer);
       // Tastatur braucht einen Moment, bis sie eingeblendet ist
       timer = setTimeout(() => {

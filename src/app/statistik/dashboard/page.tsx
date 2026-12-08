@@ -263,7 +263,7 @@ export default function StatistikDashboardPage() {
       {/* KPI-Kacheln */}
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="glass-card rounded-xl border-0 p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">Ø Team-Ringe</p>
+          <p className="text-xs text-muted-foreground">Ø Mannschaft je Durchgang</p>
           <p className="mt-1 text-2xl font-bold text-primary">{teamAverage}</p>
         </div>
         <div className="glass-card rounded-xl border-0 p-4 shadow-sm">

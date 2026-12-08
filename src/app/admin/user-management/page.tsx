@@ -267,7 +267,8 @@ export default function AdminUserManagementPage() {
       emailVerifiedByAdmin: felder.emailVerifiedByAdmin,
     });
     // Der Stand stammt aus der Liste; gespeichert wird erst, wenn der Server-Stand der UID geladen ist
-    // (der Effekt auf formData.uid lädt ihn).    setActiveTab("edit");
+    // (der Effekt auf formData.uid lädt ihn).
+    setActiveTab("edit");
   };
   
   if (!adminUser) { // Einfache Ladeanzeige, bis Admin-User geladen ist

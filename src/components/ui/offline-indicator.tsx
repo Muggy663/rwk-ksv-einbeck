@@ -46,13 +46,14 @@ export function OfflineIndicator() {
       window.removeEventListener('online', updateOnlineStatus);
       window.removeEventListener('offline', updateOnlineStatus);
       window.removeEventListener(VERBINDUNGSPROBLEM_EREIGNIS, beiProblem);
-      if (ausblenden) clearTimeout(ausblenden);
+      // Läuft noch ein Ausblende-Timer, Hinweis beim Neuaufbau nicht hängen lassen
+      if (ausblenden) { clearTimeout(ausblenden); setSchwach(false); }
     };
   }, [showOfflineMessage]);
 
   if (!showOfflineMessage && schwach) {
     return (
-      <div className="fixed top-4 left-4 right-4 z-[100001] md:left-auto md:right-4 md:w-80" role="status">
+      <div className="fixed left-4 right-4 z-[100001] md:left-auto md:right-4 md:w-80" style={{ top: "calc(env(safe-area-inset-top, 0px) + 1rem)" }} role="status">
         <Card className="shadow-lg border-amber-200 bg-amber-50">
           <CardContent className="p-3">
             <div className="flex items-center gap-3">

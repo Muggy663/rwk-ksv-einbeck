@@ -13,6 +13,7 @@ import { KMProvider, useKMContext } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 
 interface Mannschaft {
   id: string;
@@ -49,6 +50,8 @@ function KMMannschaftenContent() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [selectedDisziplin, setSelectedDisziplin] = useState('');
   const [meldungen, setMeldungen] = useState<any[]>([]);
+  // Ladefehler sichtbar machen statt still leere Listen zu zeigen (z. B. schlechte Verbindung)
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
 
   const [saisons, setSaisons] = useState<any[]>([]);
   const [selectedSaison, setSelectedSaison] = useState<string>('');
@@ -114,6 +117,8 @@ function KMMannschaftenContent() {
       return;
     }
     
+    const fehlendeTeile: string[] = [];
+    setLadeFehler(null);
     try {
       // Lade Mannschaften
       try {
@@ -145,6 +150,7 @@ function KMMannschaftenContent() {
         }
       } catch (e) {
         logError('❌ Mannschaften API failed:', e);
+        fehlendeTeile.push('Mannschaften');
         setMannschaften([]);
       }
       
@@ -155,9 +161,12 @@ function KMMannschaftenContent() {
         if (schuetzenRes.ok) {
           const data = await schuetzenRes.json();
           setSchuetzen(data.data || []);
+        } else {
+          fehlendeTeile.push('Schützen');
         }
       } catch (e) {
         logError('Schuetzen API failed:', e);
+        fehlendeTeile.push('Schützen');
         setSchuetzen([]);
       }
       
@@ -167,9 +176,15 @@ function KMMannschaftenContent() {
         if (meldungenRes.ok) {
           const data = await meldungenRes.json();
           setMeldungen(data.data || []);
+        } else {
+          fehlendeTeile.push('Meldungen');
         }
       } catch (e) {
+        fehlendeTeile.push('Meldungen');
         setMeldungen([]);
+      }
+      if (fehlendeTeile.length > 0) {
+        setLadeFehler(`Nicht geladen: ${fehlendeTeile.join(', ')}. Die Liste ist deshalb unvollständig.`);
       }
 
       try {
@@ -406,6 +421,9 @@ function KMMannschaftenContent() {
                 </Card>
               )}
               
+              {ladeFehler && (
+                <div className="mb-4"><FehlerKarte titel="Daten nicht vollständig geladen" meldung={ladeFehler} onRetry={() => loadData()} /></div>
+              )}
               {selectedSaison && (
               <div className="mb-4 space-y-3">
                 <div className="flex flex-col gap-3">

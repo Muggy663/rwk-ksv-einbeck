@@ -37,8 +37,12 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 - „Alle Ligen“ wertet alle Disziplinen aus (bisher nur Kleinkaliber), Kennzahlen beruhen auf allen Mannschaften statt nur den besten 8, Diagrammachsen passen sich an, Trends und Prognosen nur bei ausreichender Datengrundlage; die saisonübergreifende Suche lädt nicht mehr alle Schützen
 
 **Sicherheit**
+- Entfernt: die ungenutzte Route für Bestätigungs-Mails (Bestätigungs-Mails verschickt Firebase selbst) und der funktionslose Resend-Webhook
 - Server-Schnittstellen ohne Anmeldung abgesichert (u. a. Schützen ändern/löschen, Dokumente, Datei-Upload, E-Mail-Versand, KI-Funktionen, Admin- und Diagnose-Routen, Ersatzschützen); Uploads werden auf Dateityp und Größe geprüft; Begrenzung der Anfragen je Nutzer bzw. Gerät; Erinnerungs-Mails gehen als Blindkopie. Ungenutzte und unsichere Routen und Werkzeuge wurden entfernt
 - Vorschläge für strengere Datenbank-Regeln (`docs/FIRESTORE-RULES-VORSCHLAG.md`) und eine Übersicht der Rollen und Rechte (`docs/ROLLEN-UND-RECHTE.md`). Die Datenbank-Regeln selbst sind unverändert und müssen gesondert in Firebase veröffentlicht werden
+
+**Statistik-Kennzahl**
+- „Ø Team-Ringe“ heißt jetzt „Ø Mannschaft je Durchgang“ und zeigt das mittlere Mannschaftsergebnis pro Durchgang (beste 3 Schützen, wie in der Tabelle). Bisher war es der Schnitt pro Schütze. Einzelwertungen und Mannschaften außer Konkurrenz zählen nicht mit
 
 **Handy-Darstellung und Leistung**
 - Die App-Hülle gilt jetzt für alle Touch-Geräte (auch iPhone im Querformat und iPad); Einrückungen für Notch und Home-Indikator werden nur noch einmal angewendet; Drucken schneidet nicht mehr nach einer Seite ab

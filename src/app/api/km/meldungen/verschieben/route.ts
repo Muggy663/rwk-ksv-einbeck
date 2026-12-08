@@ -126,7 +126,9 @@ export async function POST(request: NextRequest) {
         // SICHERHEIT: Erst im Ziel anlegen (create schlägt bei vorhandenem Dokument fehl), dann Quelle löschen
         const neueMeldungRef = adminDb.collection(zielCollection)
           .doc(bildeMeldungDokumentId(meldungData.schuetzeId, meldungData.disziplinId, nachSaison));
-        await neueMeldungRef.create({
+        // Anlegen und Löschen in EINEM Batch: entweder beides oder nichts (keine doppelte Meldung)
+        const batch = adminDb.batch();
+        batch.create(neueMeldungRef, {
           ...meldungData,
           saisonId: nachSaison,
           saison: String(zielJahr),
@@ -136,7 +138,8 @@ export async function POST(request: NextRequest) {
           verschobenVon: vonSaison,
           urspruenglicheMeldungId: meldungId
         });
-        await alteMeldungRef.delete();
+        batch.delete(alteMeldungRef);
+        await batch.commit();
         verschobenCount++;
       } catch (error) {
         logError(`Fehler beim Verschieben der Meldung ${meldungId}:`, error);

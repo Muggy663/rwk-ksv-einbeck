@@ -15,6 +15,7 @@ import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { useToast } from '@/hooks/use-toast';
+import { authFetch } from '@/lib/auth/authFetch';
 
 const SUPPORT_TICKETS_COLLECTION = "support_tickets";
 
@@ -179,7 +180,7 @@ RWK Einbeck`
   const handleSendVerification = async (email: string) => {
     setSendingVerification(true);
     try {
-      const res = await fetch('/api/admin/resend-verification', {
+      const res = await authFetch('/api/admin/resend-verification', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uid: '', email }),

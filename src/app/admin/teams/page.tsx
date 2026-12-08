@@ -955,7 +955,11 @@ export default function AdminTeamsPage() {
               } else if (formMode === 'edit' && currentTeam.id) {
                 teamIdForShooterUpdates = currentTeam.id;
                 teamRefForBatch = doc(db, TEAMS_COLLECTION, teamIdForShooterUpdates);
-                batch.update(teamRefForBatch, {...teamDataToSave, shooterIds: selectedShooterIdsInForm} as Partial<Team>);
+                // Schützen, die nicht zu den geladenen Vereinsschützen gehören (z. B. Ersatzschützen
+                // aus anderen Vereinen), werden im Dialog nicht angezeigt und dürfen nicht wegfallen.
+                const fremdeSchuetzen = originalShooterIds.filter(id => !allClubShootersForDialog.some(s => s.id === id));
+                const gesamt = [...new Set([...selectedShooterIdsInForm, ...fremdeSchuetzen])];
+                batch.update(teamRefForBatch, {...teamDataToSave, shooterIds: gesamt} as Partial<Team>);
               } else {
                 throw new Error('Mannschaft ohne ID kann nicht gespeichert werden.');
               }

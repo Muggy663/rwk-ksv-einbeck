@@ -15,10 +15,14 @@ export function istChunkFehler(fehler: unknown): boolean {
 /** Lädt die Seite neu, außer es wurde in der letzten Minute schon automatisch neu geladen. Gibt zurück, ob neu geladen wird. */
 export function neuLadenEinmalig(jetzt: number = Date.now(), speicher: Pick<Storage, 'getItem' | 'setItem'> | null = sicherSessionStorage()): boolean {
   if (typeof window === 'undefined') return false;
+  // Ohne Speicher keine Schleifen-Sperre möglich: dann lieber nicht automatisch neu laden
+  if (!speicher) return false;
+  // Offline würde Neuladen nichts bringen, sondern nur die Seite (und Eingaben) wegwerfen
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   try {
-    const zuletzt = Number(speicher?.getItem(SCHLUESSEL) || 0);
+    const zuletzt = Number(speicher.getItem(SCHLUESSEL) || 0);
     if (zuletzt && jetzt - zuletzt < SPERRE_MS) return false;
-    speicher?.setItem(SCHLUESSEL, String(jetzt));
+    speicher.setItem(SCHLUESSEL, String(jetzt));
   } catch {
     // Speicher gesperrt: lieber nicht automatisch neu laden (Schleifengefahr)
     return false;

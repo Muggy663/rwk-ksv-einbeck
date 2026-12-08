@@ -156,7 +156,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         const permDocRef = doc(db, "user_permissions", firebaseUser.uid);
         // Direkt vom Server mit Wiederholung: Aus dem Cache käme bei schlechtem Netz evtl. ein
         // veralteter oder gar kein Stand, und "keine Berechtigung" wäre die falsche Meldung.
-        const docSnap = await mitWiederholung(() => getDocFromServer(permDocRef), { versuche: 4, wartezeitenMs: [1500, 4000, 8000], zeitlimitMs: 20000 });
+        const docSnap = await mitWiederholung(() => getDocFromServer(permDocRef), { versuche: 3, wartezeitenMs: [1500, 4000], zeitlimitMs: 10000 });
         if (docSnap.exists()) {
           const permissionData = docSnap.data() as UserPermission;
 

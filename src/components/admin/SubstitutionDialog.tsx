@@ -171,12 +171,13 @@ export function SubstitutionDialog({
         const individualScoresSnapshot = await getDocsRobust(query(
           collection(db, scoresCollection),
           where('shooterId', '==', selectedReplacementShooter),
-          where('competitionYear', '==', team.competitionYear),
-          where('durchgang', '<', fromRound)
+          where('competitionYear', '==', team.competitionYear)
+          // Durchgang wird unten im Speicher gefiltert: "durchgang <" bräuchte einen eigenen Firestore-Index
         ));
         const transferredResults: any[] = [];
         individualScoresSnapshot.docs.forEach(scoreDoc => {
           const scoreData = scoreDoc.data();
+          if (!(typeof scoreData.durchgang === 'number' && scoreData.durchgang < fromRound)) return;
           // Feste ID aus der Original-ID: gleiche Übertragung erzeugt nie ein zweites Dokument
           const newTeamScoreRef = doc(db, scoresCollection, `transfer_${team.id}_${scoreDoc.id}`);
           batch.set(newTeamScoreRef, {

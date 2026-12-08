@@ -53,10 +53,10 @@ export default function SharedResultsPage({
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [allLeagues, setAllLeagues] = useState<League[]>([]);
   const [availableLeaguesForSeason, setAvailableLeaguesForSeason] = useState<League[]>([]);
-  // Durchgänge je Liga: Luftdruck (LG-Gruppe) 4, Kleinkaliber 5
+  const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
+  // Durchgänge je Liga: Luftdruck (LG-Gruppe) 4, Kleinkaliber 5 (muss NACH selectedLeagueId stehen)
   const gewaehlteLigaTyp = availableLeaguesForSeason.find(l => l.id === selectedLeagueId)?.type;
   const anzahlDurchgaenge = getDisciplineCategory(gewaehlteLigaTyp as any) === 'LG' ? 4 : 5;
-  const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   const [allTeamsInSelectedLeague, setAllTeamsInSelectedLeague] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [allShootersFromDB, setAllShootersFromDB] = useState<Shooter[]>([]);
@@ -80,6 +80,7 @@ export default function SharedResultsPage({
   const auswahlRef = useRef({ seasonId: '', leagueId: '' });
   // Zwischenliste nur einmal je Nutzer aus dem Gerät wiederherstellen
   const wiederhergestelltFuerRef = useRef<string | null>(null);
+  const ignoriereLeereSicherungRef = useRef(false);
   const [editMode, setEditMode] = useState(userRole === 'admin');
   const [showOCR, setShowOCR] = useState(false);
   const [handzettelFiles, setHandzettelFiles] = useState<File[]>([]);
@@ -129,8 +130,20 @@ export default function SharedResultsPage({
     if (wiederhergestelltFuerRef.current === user.uid) return;
     const gespeichert = ladeZwischenliste(user.uid);
     const saisonId = gespeichert[0]?.seasonId;
-    if (!saisonId || !availableRunningSeasons.some(s => s.id === saisonId)) {
+    if (!saisonId) {
       wiederhergestelltFuerRef.current = user.uid;
+      return;
+    }
+    if (!availableRunningSeasons.some(s => s.id === saisonId)) {
+      // Saison läuft nicht mehr: Liste NICHT überschreiben (Sicherung bleibt erhalten), nur nicht wiederherstellen.
+      // Die Sicherung wird erst wieder geschrieben, wenn der Nutzer neue Ergebnisse erfasst.
+      wiederhergestelltFuerRef.current = user.uid;
+      ignoriereLeereSicherungRef.current = true;
+      toast({
+        title: 'Nicht gespeicherte Ergebnisse gefunden',
+        description: 'Sie gehören zu einer Saison, die nicht mehr läuft. Bitte den RWK-Leiter informieren.',
+        variant: 'destructive',
+      });
       return;
     }
     if (selectedSeasonId !== saisonId) {
@@ -149,6 +162,9 @@ export default function SharedResultsPage({
   // Zwischenliste bei jeder Änderung im Gerät sichern (erst nach der Wiederherstellung)
   useEffect(() => {
     if (!user?.uid || wiederhergestelltFuerRef.current !== user.uid) return;
+    // Eine leere Liste darf eine nicht wiederhergestellte Sicherung nicht löschen
+    if (pendingScores.length === 0 && ignoriereLeereSicherungRef.current) return;
+    ignoriereLeereSicherungRef.current = false;
     speichereZwischenliste(user.uid, pendingScores);
   }, [pendingScores, user?.uid]);
 

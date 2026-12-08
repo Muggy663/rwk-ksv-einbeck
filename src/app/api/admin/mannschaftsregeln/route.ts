@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { db } from '@/lib/firebase/config';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { requireKMAuth } from '@/lib/auth/api-auth';
+import { requireKMOrga } from '@/lib/auth/api-auth';
 
 export async function GET() {
   try {
@@ -35,7 +35,8 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireKMAuth(request);
+    // Globale Regeln ändern: nur Admin und KM-Orga
+    const auth = await requireKMOrga(request);
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }

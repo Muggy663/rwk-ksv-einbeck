@@ -97,8 +97,20 @@ export default function HomePage() {
       setEventsFehler(null);
       setNewsFehler(null);
 
+      // Vereine sind nur Zusatzinfo (Anfahrt-Link am Termin-Ort): getrennt laden, damit die Karten
+      // nicht auf diese Abfrage warten müssen. Bei Fehler nur protokollieren.
+      getDocsRobust(collection(db, 'clubs'))
+        .then(snap => {
+          if (!aktuell) return;
+          setClubsMaps(snap.docs.map(d => {
+            const data = d.data() as any;
+            return { id: d.id, name: data.name || '', mapsUrl: data.mapsUrl };
+          }));
+        })
+        .catch(err => logError("Fehler beim Laden der Vereine:", err));
+
       try {
-        const [updatesResult, eventsResult, newsResult, clubsResult] = await Promise.allSettled([
+        const [updatesResult, eventsResult, newsResult] = await Promise.allSettled([
           getDocsRobust(query(
             collection(db, LEAGUE_UPDATES_COLLECTION),
             orderBy("timestamp", "desc"),
@@ -113,8 +125,6 @@ export default function HomePage() {
             return fetchEvents(today, endDate);
           })(),
           newsService.getPublishedArticles(3),
-          // Vereine (für Anfahrt-Link am Termin-Ort)
-          getDocsRobust(collection(db, 'clubs'))
         ]);
         if (!aktuell) return;
 
@@ -154,15 +164,6 @@ export default function HomePage() {
           setNewsFehler(behandleLadefehler(newsResult.reason));
         }
 
-        // Vereine sind nur Zusatzinfo (Anfahrt-Link): bei Fehler nur protokollieren
-        if (clubsResult.status === 'fulfilled') {
-          setClubsMaps(clubsResult.value.docs.map(d => {
-            const data = d.data() as any;
-            return { id: d.id, name: data.name || '', mapsUrl: data.mapsUrl };
-          }));
-        } else {
-          logError("Fehler beim Laden der Vereine:", clubsResult.reason);
-        }
       } finally {
         if (aktuell) {
           setLoadingUpdates(false);

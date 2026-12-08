@@ -562,11 +562,7 @@
 }
 
 /* PWA Vollbild-Modus */
-@media (display-mode: fullscreen) {
-  .app-container {
-    padding-top: 44px !important;
-  }
-}
+/* (Vollbild-Regel mit festen 44px oben entfernt: Die Einrückung kommt aus der App-Huelle) */
 
 /* PWA Offline-Styles */
 .pwa-offline {

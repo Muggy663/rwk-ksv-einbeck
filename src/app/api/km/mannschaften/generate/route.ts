@@ -255,23 +255,41 @@ export async function POST(request: NextRequest) {
       }
     }
     
-    // Ersetze bestehende (nicht fixierte) Mannschaften aller betrachteten Disziplinen,
-    // auch wenn diesmal keine neuen entstehen. Sportleiter nur im eigenen Verein.
-    const betrachteteDisziplinIds = new Set<string>(meldungen.map(m => String(m.disziplinId)));
+    // Sicherheitsbremse: Entsteht keine einzige Mannschaft, obwohl Schützen wegen fehlender Daten
+    // übersprungen wurden (z. B. Altersklassen nicht hinterlegt), wird NICHTS gelöscht.
+    if (teams.length === 0 && uebersprungen.length > 0) {
+      return NextResponse.json({
+        success: true,
+        data: [],
+        uebersprungen,
+        message: 'Keine Mannschaften gebildet. Bestehende Mannschaften wurden nicht verändert. Gründe siehe Liste der übersprungenen Schützen.'
+      });
+    }
+
+    // Ersetzt werden nur nicht fixierte Mannschaften eines Vereins in einer Disziplin, in der
+    // DIESER Verein Meldungen hat. Sportleiter nur im eigenen Verein.
+    const vereinDisziplin = new Set<string>();
+    for (const m of meldungen) {
+      const s = schuetzen.find(x => x.id === m.schuetzeId);
+      const v = s ? getShooterClubId(s) : undefined;
+      if (v) vereinDisziplin.add(`${v}__${m.disziplinId}`);
+    }
     const existingTeamsSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION)
       .where('saison', '==', saison)
       .get();
     type Op = { art: 'delete'; ref: FirebaseFirestore.DocumentReference } | { art: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> };
-    const ops: Op[] = [];
+    const loeschOps: Op[] = [];
     existingTeamsSnapshot.docs.forEach(doc => {
       const teamData = doc.data();
       const teamVerein = teamData.vereinId || teamData.clubId;
       if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
       if (teamData.fixiert === true) return;
-      if (betrachteteDisziplinIds.has(String(teamData.disziplinId))) {
-        ops.push({ art: 'delete', ref: doc.ref });
+      if (vereinDisziplin.has(`${teamVerein}__${teamData.disziplinId}`)) {
+        loeschOps.push({ art: 'delete', ref: doc.ref });
       }
     });
+    // Erst neue anlegen, dann alte löschen: Bricht etwas ab, fehlen keine Mannschaften (höchstens doppelte)
+    const ops: Op[] = [];
     for (const team of teams) {
       ops.push({
         art: 'set',
@@ -288,6 +306,7 @@ export async function POST(request: NextRequest) {
         }
       });
     }
+    ops.push(...loeschOps);
     // Firestore erlaubt max. 500 Operationen pro Batch: in Blöcken zu 400 schreiben.
     const BLOCK = 400;
     for (let i = 0; i < ops.length; i += BLOCK) {

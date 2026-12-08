@@ -646,8 +646,10 @@ export default function KMAdminMeldungen() {
                           {editingMeldung === meldung.id ? (
                             <select
                               value={editData.disziplinId || meldung.disziplinId}
+                              disabled
+                              title="Die Disziplin lässt sich nicht ändern. Bitte die Meldung löschen und neu melden."
                               onChange={(e) => setEditData((prev: any) => ({...prev, disziplinId: e.target.value}))}
-                              className="w-full p-1 border rounded text-sm mt-1"
+                              className="w-full p-1 border rounded text-sm mt-1 opacity-60"
                             >
                               {disziplinen.map(d => (
                                 <option key={d.id} value={d.id}>
@@ -858,8 +860,10 @@ export default function KMAdminMeldungen() {
                         {editingMeldung === meldung.id ? (
                           <select
                             value={editData.disziplinId || meldung.disziplinId}
+                            disabled
+                            title="Die Disziplin lässt sich nicht ändern. Bitte die Meldung löschen und neu melden."
                             onChange={(e) => setEditData((prev: any) => ({...prev, disziplinId: e.target.value}))}
-                            className="w-full p-1 border rounded text-sm"
+                            className="w-full p-1 border rounded text-sm opacity-60"
                           >
                             {disziplinen.map(d => (
                               <option key={d.id} value={d.id}>

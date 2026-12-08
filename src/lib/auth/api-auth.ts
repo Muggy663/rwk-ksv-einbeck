@@ -101,7 +101,8 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
         data.role === 'vereinsvorstand'
       )
     );
-    if (!hasKMRelevantRole) {
+    // KM-Orga/Admin (z. B. role 'admin'/'superadmin') ist immer berechtigt, auch ohne weitere Rolle
+    if (!hasKMRelevantRole && !isOrga) {
       return { ok: false, status: 403, error: 'Keine Berechtigung für den KM-Bereich' };
     }
   } catch {

@@ -2,6 +2,7 @@ import { db } from '@/lib/firebase/config';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { collection, query, where, orderBy } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import { mannschaftsergebnisDurchgang } from '@/lib/utils/statistik-aufbereitung';
 
 export interface ShooterPerformanceData {
   shooterId: string;
@@ -21,6 +22,9 @@ export interface TeamComparisonData {
   totalScore: number;
   roundsShot: number;
   averageScore: number;
+  /** Anzahl gemeldeter Schützen (unter 3 = Einzelwertung, außer Wertung) */
+  anzahlSchuetzen?: number;
+  ausserKonkurrenz?: boolean;
 }
 
 export interface GenderDistributionData {
@@ -180,22 +184,41 @@ export async function fetchTeamComparisonDataMitWarnungen(
 
   // Pro Disziplin-Collection genau eine Abfrage, danach im Speicher nach teamId gruppieren
   const benoetigt = Array.from(new Set(teamsMitCollection.map(t => t.collection)));
-  const summen = new Map<string, Map<string, { total: number; runden: number }>>();
+  // Ergebnisse je Mannschaft und Durchgang sammeln
+  const einzelJeTeam = new Map<string, Map<string, Map<number, number[]>>>();
   await Promise.all(benoetigt.map(async name => {
     const snap = await getDocsRobust(
       query(collection(db, name), where('competitionYear', '==', competitionYear))
     );
-    const proTeam = new Map<string, { total: number; runden: number }>();
+    const proTeam = new Map<string, Map<number, number[]>>();
     snap.forEach(scoreDoc => {
       const s = scoreDoc.data();
-      if (!s.teamId || !istRinge(s.totalRinge)) return;
-      const eintrag = proTeam.get(s.teamId) ?? { total: 0, runden: 0 };
-      eintrag.total += s.totalRinge;
-      eintrag.runden++;
-      proTeam.set(s.teamId, eintrag);
+      if (!s.teamId || !istRinge(s.totalRinge) || typeof s.durchgang !== 'number') return;
+      const proDg = proTeam.get(s.teamId) ?? new Map<number, number[]>();
+      const liste = proDg.get(s.durchgang) ?? [];
+      liste.push(s.totalRinge);
+      proDg.set(s.durchgang, liste);
+      proTeam.set(s.teamId, proDg);
     });
-    summen.set(name, proTeam);
+    einzelJeTeam.set(name, proTeam);
   }));
+
+  // Mannschaftsergebnis je Durchgang = Summe der besten 3 Einzelergebnisse (wie in der Tabelle).
+  // Der Durchschnitt ist damit das mittlere MANNSCHAFTSergebnis pro Durchgang, nicht pro Schütze.
+  const summen = new Map<string, Map<string, { total: number; runden: number }>>();
+  einzelJeTeam.forEach((proTeam, name) => {
+    const ergebnis = new Map<string, { total: number; runden: number }>();
+    proTeam.forEach((proDg, teamId) => {
+      let total = 0;
+      let runden = 0;
+      proDg.forEach(werte => {
+        total += mannschaftsergebnisDurchgang(werte);
+        runden++;
+      });
+      ergebnis.set(teamId, { total, runden });
+    });
+    summen.set(name, ergebnis);
+  });
 
   const teams: TeamComparisonData[] = teamsMitCollection.map(t => {
     const s = summen.get(t.collection)?.get(t.id) ?? { total: 0, runden: 0 };
@@ -205,7 +228,10 @@ export async function fetchTeamComparisonDataMitWarnungen(
       leagueName: t.leagueName,
       totalScore: s.total,
       roundsShot: s.runden,
-      averageScore: s.runden > 0 ? s.total / s.runden : 0
+      averageScore: s.runden > 0 ? s.total / s.runden : 0,
+      // Weniger als 3 Schützen = Einzelwertung (außer Wertung), zählt nicht in Mannschafts-Kennzahlen
+      anzahlSchuetzen: Array.isArray(t.data.shooterIds) ? t.data.shooterIds.length : undefined,
+      ausserKonkurrenz: t.data.outOfCompetition === true,
     };
   });
   return { teams, warnungen };

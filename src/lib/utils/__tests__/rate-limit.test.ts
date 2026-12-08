@@ -32,3 +32,16 @@ describe('rate-limit', () => {
     expect(getClientIp(new Request('http://x'))).toBe('unknown');
   });
 });
+
+describe('checkRateLimit – Aufräumen mit verschiedenen Fenstern', () => {
+  it('ein kurzes Fenster eines anderen Schlüssels verkürzt kein langes Fenster', () => {
+    resetRateLimits();
+    const t0 = 1_000_000;
+    // langes Fenster: 1 erlaubt pro 10 Minuten
+    expect(checkRateLimit('lang', 1, 600_000, t0).ok).toBe(true);
+    // 2 Minuten später räumt ein Aufruf mit 60-s-Fenster auf
+    checkRateLimit('kurz', 5, 60_000, t0 + 120_000);
+    // das lange Limit muss weiter greifen
+    expect(checkRateLimit('lang', 1, 600_000, t0 + 130_000).ok).toBe(false);
+  });
+});

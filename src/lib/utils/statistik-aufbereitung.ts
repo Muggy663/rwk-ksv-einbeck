@@ -23,9 +23,13 @@ export interface TeamKennzahlen {
 
 /** Kennzahlen aus der VOLLSTÄNDIGEN Teamliste (nicht aus der für das Diagramm gekürzten). */
 export function teamKennzahlen(
-  teams: Array<{ teamName: string; averageScore: number; roundsShot: number }>
+  teams: Array<{ teamName: string; averageScore: number; roundsShot: number; anzahlSchuetzen?: number; ausserKonkurrenz?: boolean }>
 ): TeamKennzahlen {
-  const gewertet = teams.filter(t => t.roundsShot > 0 && Number.isFinite(t.averageScore));
+  // Einzelwertungen (unter 3 Schützen) und Mannschaften außer Konkurrenz zählen nicht mit
+  const gewertet = teams.filter(t =>
+    t.roundsShot > 0 && Number.isFinite(t.averageScore) &&
+    !t.ausserKonkurrenz && !(typeof t.anzahlSchuetzen === 'number' && t.anzahlSchuetzen < 3)
+  );
   if (gewertet.length === 0) return { anzahlGewertet: 0, durchschnitt: null, besteMannschaft: null };
   const summe = gewertet.reduce((s, t) => s + t.averageScore, 0);
   const beste = gewertet.reduce((b, t) => (t.averageScore > b.averageScore ? t : b));
@@ -59,4 +63,12 @@ export function liniendiagrammDaten(
 /** Wie viele Vergleichs-Ergebnisse sind vorhanden? Hilfe für Leer-Zustände. */
 export function summe(werte: number[]): number {
   return werte.reduce((a, b) => a + b, 0);
+}
+
+/**
+ * Mannschaftsergebnis eines Durchgangs: Summe der besten 3 Einzelergebnisse (wie in der RWK-Tabelle).
+ * Bei weniger als 3 Ergebnissen (Einzelwertung) zählen die vorhandenen.
+ */
+export function mannschaftsergebnisDurchgang(einzelergebnisse: number[]): number {
+  return [...einzelergebnisse].sort((a, b) => b - a).slice(0, 3).reduce((s, w) => s + w, 0);
 }
