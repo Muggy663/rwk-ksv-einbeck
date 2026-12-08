@@ -74,7 +74,7 @@ export function OfflineIndicator() {
   }
 
   return (
-    <div className="fixed top-4 left-4 right-4 z-50 md:left-auto md:right-4 md:w-80">
+    <div className="fixed top-[calc(env(safe-area-inset-top,0px)+1rem)] left-4 right-4 z-50 md:left-auto md:right-4 md:w-80">
       <Card className={`shadow-lg ${isOnline ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'}`}>
         <CardContent className="p-3">
           <div className="flex items-center gap-3">

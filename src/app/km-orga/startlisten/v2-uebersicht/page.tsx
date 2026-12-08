@@ -1,5 +1,6 @@
 'use client';
 
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import React, { useState, useEffect } from 'react';
 import { collection, doc, updateDoc, deleteDoc, addDoc, query, orderBy } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
@@ -1223,7 +1224,7 @@ export default function StartlistenV2Uebersicht() {
                             
                             const sanitizedDatum = String(startliste.konfiguration?.datum || new Date().toISOString().split('T')[0]).replace(/[<>"'&\/\\]/g, '');
                             const fileName = `Startliste_KM_${sanitizedDatum}.pdf`;
-                            doc.save(fileName);
+                            void speicherePdf(doc, fileName);
                           } catch (error) {
                             logError('PDF-Export Fehler:', error);
                           }

@@ -1,6 +1,7 @@
 // src/app/admin/startgelder/page.tsx
 "use client";
 
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -229,7 +230,7 @@ export default function StartgelderPage() {
       doc.setFontSize(12);
       doc.text(`Gesamtsumme: ${gesamtsumme}€`, 20, yPos);
       
-      doc.save(`Startgelder_${selectedSeason?.name || 'Saison'}_${new Date().getFullYear()}.pdf`);
+      void speicherePdf(doc, `Startgelder_${selectedSeason?.name || 'Saison'}_${new Date().getFullYear()}.pdf`);
       
       toast({
         title: 'PDF erstellt',

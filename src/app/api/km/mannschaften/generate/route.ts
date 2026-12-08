@@ -112,6 +112,9 @@ export async function POST(request: NextRequest) {
     const ueberspringe = (schuetze: any, schuetzeId: string, grund: string) => {
       uebersprungen.push({ schuetzeId, name: schuetze?.name || [schuetze?.firstName, schuetze?.lastName].filter(Boolean).join(' ') || schuetzeId, grund });
     };
+    // Verein+Disziplin, in denen Schützen wegen FEHLENDER DATEN übersprungen wurden: dort wird nichts
+    // ersetzt, sonst würden bestehende Mannschaften durch unvollständige ersetzt.
+    const datenLuecke = new Set<string>();
     const gruppiert: Record<string, { vereinId: string; disziplin: any; gruppenKey: string; schuetzen: any[]; club: any }> = {};
 
     // Saison-Jahr (maßgeblich für die Altersklasse) aus den Saison-Daten,
@@ -137,6 +140,8 @@ export async function POST(request: NextRequest) {
       const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
       
       if (!schuetze || !disziplin) {
+        const vLuecke = schuetze ? getShooterClubId(schuetze) : undefined;
+        if (vLuecke) datenLuecke.add(`${vLuecke}__${meldung.disziplinId}`);
         ueberspringe(schuetze, String(meldung.schuetzeId), !schuetze ? 'Schütze nicht gefunden' : 'Disziplin nicht gefunden');
         continue;
       }
@@ -172,6 +177,7 @@ export async function POST(request: NextRequest) {
 
       // Keine startberechtigte Klasse → kein Team
       if (!altersklasse) {
+        datenLuecke.add(`${vereinId}__${meldung.disziplinId}`);
         ueberspringe(schuetze, schuetze.id, 'Keine startberechtigte Altersklasse (Geburtsjahr, Geschlecht oder Klassen fehlen)');
         continue;
       }
@@ -209,6 +215,8 @@ export async function POST(request: NextRequest) {
     
     for (const [, gruppe] of Object.entries(gruppiert)) {
       const { vereinId, disziplin, gruppenKey, schuetzen: verfuegbareSchuetzen, club } = gruppe;
+      // Unvollständige Daten in diesem Verein/Disziplin: weder neu bilden noch ersetzen (sonst doppelt)
+      if (datenLuecke.has(`${vereinId}__${disziplin.id}`)) continue;
       
       if (verfuegbareSchuetzen.length >= 3) {
         let teamNummer = 1;
@@ -274,6 +282,7 @@ export async function POST(request: NextRequest) {
       const v = s ? getShooterClubId(s) : undefined;
       if (v) vereinDisziplin.add(`${v}__${m.disziplinId}`);
     }
+    datenLuecke.forEach(k => vereinDisziplin.delete(k));
     const existingTeamsSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION)
       .where('saison', '==', saison)
       .get();
@@ -321,7 +330,9 @@ export async function POST(request: NextRequest) {
       success: true,
       data: teams,
       uebersprungen,
-      message: `${teams.length} Mannschaften automatisch generiert`
+      message: datenLuecke.size > 0
+        ? `${teams.length} Mannschaften automatisch generiert. In ${datenLuecke.size} Verein/Disziplin-Kombination(en) fehlen Daten, dort wurde nichts verändert.`
+        : `${teams.length} Mannschaften automatisch generiert`
     });
     
   } catch (error) {

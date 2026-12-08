@@ -1,5 +1,6 @@
 // src/app/admin/handzettel/page.tsx
 "use client";
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import React, { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -453,7 +454,7 @@ export default function HandzettelPage() {
                       const imgHeight = (canvas.height * imgWidth) / canvas.width;
                       
                       pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
-                      pdf.save(`Meldebogen_${selectedDurchgang}DG_${wettkampfData.datum || 'unbekannt'}.pdf`);
+                      void speicherePdf(pdf, `Meldebogen_${selectedDurchgang}DG_${wettkampfData.datum || 'unbekannt'}.pdf`);
                       
                       toast({
                         title: 'PDF erstellt',

@@ -42,13 +42,27 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 - Vorschläge für strengere Datenbank-Regeln (`docs/FIRESTORE-RULES-VORSCHLAG.md`) und eine Übersicht der Rollen und Rechte (`docs/ROLLEN-UND-RECHTE.md`). Die Datenbank-Regeln selbst sind unverändert und müssen gesondert in Firebase veröffentlicht werden
 
 **Statistik-Kennzahl**
-- „Ø Team-Ringe“ heißt jetzt „Ø Mannschaft je Durchgang“ und zeigt das mittlere Mannschaftsergebnis pro Durchgang (beste 3 Schützen, wie in der Tabelle). Bisher war es der Schnitt pro Schütze. Einzelwertungen und Mannschaften außer Konkurrenz zählen nicht mit
+- „Ø Team-Ringe“ heißt jetzt „Ø Mannschaft je Durchgang“ und zeigt das mittlere Mannschaftsergebnis pro Durchgang. Bisher war es der Schnitt pro Schütze. Gerechnet wird genau wie in der RWK-Tabelle: doppelte Ergebnisse entfernt, Ersatzschützen berücksichtigt, beste 3 je Durchgang, nur vollständige Durchgänge. Einzelwertungen und Mannschaften außer Konkurrenz zählen nicht mit
 
 **Handy-Darstellung und Leistung**
 - Die App-Hülle gilt jetzt für alle Touch-Geräte (auch iPhone im Querformat und iPad); Einrückungen für Notch und Home-Indikator werden nur noch einmal angewendet; Drucken schneidet nicht mehr nach einer Seite ab
 - Buttons, Links und Eingabefelder werden auf dem Handy nicht mehr pauschal vergrößert (Kalender und Symbol-Buttons passen wieder); Meldungen erscheinen über Dialogen; Eingabefelder werden beim Antippen über die Tastatur geschoben
 - Die App rendert nicht mehr jede Sekunde komplett neu (Abmelde-Countdown), und mehrere Hintergrund-Beobachter, die lange Listen bremsten, sind entfernt oder gedrosselt
 - Die automatische Abmeldung nach 10 Minuten greift jetzt zuverlässig und führt nach dem erneuten Anmelden zur vorherigen Seite zurück
+
+**iPhone und Safari**
+- **⌨ Tastatur**: iOS verschiebt beim Öffnen der Tastatur die ganze Seite und setzt sie nicht immer zurück, dadurch verschwand die Kopfleiste. Die Seite wird jetzt nach jedem Feldwechsel zurückgesetzt, das angetippte Feld wird im Inhaltsbereich über die Tastatur geschoben. Felder in Dialogen behalten das iOS-Verhalten
+- **📐 Homescreen-App**: Beim Kaltstart war die App unten zu kurz, und nach dem ersten Schließen der Tastatur blieb sie manchmal zu kurz. Beides wird jetzt ausgeglichen, auch nach dem Drehen. Dialoge passen sich der sichtbaren Höhe an
+- **↩ Seitenwechsel**: Eine neue Seite beginnt wieder oben (bisher blieb die Scroll-Position der vorigen Seite stehen)
+- **📄 PDF- und Excel-Dateien**: In der Homescreen-App öffnet sich jetzt das Teilen-Menü (Sichern in Dateien, Mail, Drucken). Bisher passierte dort oft nichts oder es öffnete sich eine leere Seite. Betrifft Tabellen-PDFs, Urkunden, Handzettel, Start- und Meldelisten, Startgelder, KM-Ergebnisse und Excel-Exporte. In der Android-App gehen diese Exporte jetzt ebenfalls über das Teilen-Menü
+- **📷 HEIC-Fotos**: Fotos im iPhone-Format HEIC werden vor dem Hochladen in JPEG umgewandelt (Handzettel-Erkennung, Scheiben-Scanner, Ausdruck-Import, KM-Ergebnis-Import). Bisher lehnte der Server sie ab
+- **🔤 Kein Zoomen beim Antippen**: Auch Auswahllisten haben jetzt 16 px Schrift; die Schrift wird beim Drehen nicht mehr automatisch vergrößert
+- Safari-Sonderregeln entfernt, die responsive Ansichten (z. B. „nur auf großen Bildschirmen“) und Drehungen von Pfeilen aushebelten und auf iOS die Schreibmarke in Eingabefeldern versetzen können
+- Installations- und Offline-Hinweise liegen nicht mehr unter Notch oder Home-Indikator; Anmerkungen zu KM-Meldungen lassen sich antippen (bisher nur mit Maus sichtbar)
+
+**Weitere Korrekturen**
+- Ergebniseingabe: Eine gesicherte Zwischenliste wird nicht mehr gelöscht, wenn die Stammdaten nicht geladen werden konnten. Gehört sie zu einer abgeschlossenen Saison, wird sie getrennt aufbewahrt statt bei der nächsten Eingabe überschrieben
+- Mannschaften generieren: In Verein/Disziplin-Kombinationen, in denen Schützen wegen fehlender Daten (Disziplin, Altersklasse) übersprungen wurden, werden keine Mannschaften ersetzt oder neu angelegt
 ---
 ## Version 3.3.11 (23.11.2026)
 - **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben

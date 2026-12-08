@@ -1,4 +1,5 @@
 "use client";
+import { browserDownload } from '@/lib/utils/share-or-download';
 import { useState } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from '@/components/ui/button';
@@ -151,16 +152,8 @@ export function NativePDFButton({
         }
       } else {
         // Fallback für Web
-        const url = URL.createObjectURL(pdfBlob);
         const fileName = `${league.name.replace(/\s+/g, '_')}_${type}_${competitionYear}.pdf`;
-        
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        await browserDownload(pdfBlob, fileName, 'application/pdf');
         
         toast({
           title: 'PDF heruntergeladen',

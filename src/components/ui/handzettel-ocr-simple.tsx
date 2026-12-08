@@ -1,5 +1,6 @@
 "use client"
 
+import { bildFuerUpload } from '@/lib/utils/bild-fuer-upload';
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -168,10 +169,11 @@ export function HandzettelOCR({
       setProgress(10)
       
       // Bild für Mobile komprimieren
-      let processedImage = imageFile
+      // iPhone-HEIC in JPEG umwandeln (Server nimmt nur JPEG/PNG/WebP)
+      let processedImage = await bildFuerUpload(imageFile)
       if (isMobile) {
         setCurrentStep("📱 Komprimiere Bild...")
-        processedImage = await compressImageForMobile(imageFile)
+        processedImage = await compressImageForMobile(processedImage)
         setProgress(20)
       }
       

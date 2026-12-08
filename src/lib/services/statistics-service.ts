@@ -2,7 +2,10 @@ import { db } from '@/lib/firebase/config';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { collection, query, where, orderBy } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
-import { mannschaftsergebnisDurchgang } from '@/lib/utils/statistik-aufbereitung';
+import { TeamCalculationService } from '@/lib/services/team-calculation-service';
+import { SubstitutionService, type SubstitutionInfo } from '@/lib/services/substitution-service';
+import { bestimmeDurchgangszahl } from '@/app/rwk-tabellen/_lib/durchgaenge';
+import type { ScoreEntry } from '@/types/rwk';
 
 export interface ShooterPerformanceData {
   shooterId: string;
@@ -161,7 +164,7 @@ export async function fetchTeamComparisonDataMitWarnungen(
   const teamsSnapshot = await getDocsRobust(teamsQuery);
 
   const warnungen: string[] = [];
-  const teamsMitCollection: { id: string; data: any; collection: string; leagueName: string }[] = [];
+  const teamsMitCollection: { id: string; data: any; collection: string; leagueName: string; leagueType: string }[] = [];
   for (const teamDoc of teamsSnapshot.docs) {
     const teamData = teamDoc.data();
     const teamName = teamData.name || teamDoc.id;
@@ -174,61 +177,60 @@ export async function fetchTeamComparisonDataMitWarnungen(
       warnungen.push(`${teamName}: Liga "${leagueData.name ?? teamData.leagueId}" hat keinen Disziplin-Typ`);
       continue;
     }
+    try {
+      bestimmeDurchgangszahl(leagueData.type);
+    } catch {
+      warnungen.push(`${teamName}: Durchgangszahl für Disziplin "${leagueData.type}" unbekannt`);
+      continue;
+    }
     teamsMitCollection.push({
       id: teamDoc.id,
       data: teamData,
       collection: scoresCollectionFuer(competitionYear, leagueData.type),
-      leagueName: teamData.leagueName || leagueData.name || 'Unbekannte Liga'
+      leagueName: teamData.leagueName || leagueData.name || 'Unbekannte Liga',
+      leagueType: leagueData.type,
     });
   }
 
   // Pro Disziplin-Collection genau eine Abfrage, danach im Speicher nach teamId gruppieren
   const benoetigt = Array.from(new Set(teamsMitCollection.map(t => t.collection)));
-  // Ergebnisse je Mannschaft und Durchgang sammeln
-  const einzelJeTeam = new Map<string, Map<string, Map<number, number[]>>>();
-  await Promise.all(benoetigt.map(async name => {
-    const snap = await getDocsRobust(
-      query(collection(db, name), where('competitionYear', '==', competitionYear))
-    );
-    const proTeam = new Map<string, Map<number, number[]>>();
-    snap.forEach(scoreDoc => {
-      const s = scoreDoc.data();
-      if (!s.teamId || !istRinge(s.totalRinge) || typeof s.durchgang !== 'number') return;
-      const proDg = proTeam.get(s.teamId) ?? new Map<number, number[]>();
-      const liste = proDg.get(s.durchgang) ?? [];
-      liste.push(s.totalRinge);
-      proDg.set(s.durchgang, liste);
-      proTeam.set(s.teamId, proDg);
-    });
-    einzelJeTeam.set(name, proTeam);
-  }));
-
-  // Mannschaftsergebnis je Durchgang = Summe der besten 3 Einzelergebnisse (wie in der Tabelle).
-  // Der Durchschnitt ist damit das mittlere MANNSCHAFTSergebnis pro Durchgang, nicht pro Schütze.
-  const summen = new Map<string, Map<string, { total: number; runden: number }>>();
-  einzelJeTeam.forEach((proTeam, name) => {
-    const ergebnis = new Map<string, { total: number; runden: number }>();
-    proTeam.forEach((proDg, teamId) => {
-      let total = 0;
-      let runden = 0;
-      proDg.forEach(werte => {
-        total += mannschaftsergebnisDurchgang(werte);
-        runden++;
+  const scoresJeCollection = new Map<string, Map<string, ScoreEntry[]>>();
+  const [substitutions] = await Promise.all([
+    SubstitutionService.loadSubstitutionsStrikt(competitionYear),
+    ...benoetigt.map(async name => {
+      const snap = await getDocsRobust(
+        query(collection(db, name), where('competitionYear', '==', competitionYear))
+      );
+      const proTeam = new Map<string, ScoreEntry[]>();
+      snap.forEach(scoreDoc => {
+        const sc = { id: scoreDoc.id, ...scoreDoc.data() } as ScoreEntry;
+        if (!sc.teamId) return;
+        const liste = proTeam.get(sc.teamId) ?? [];
+        liste.push(sc);
+        proTeam.set(sc.teamId, liste);
       });
-      ergebnis.set(teamId, { total, runden });
-    });
-    summen.set(name, ergebnis);
-  });
+      scoresJeCollection.set(name, proTeam);
+    }),
+  ]);
 
+  // Gleiche Berechnung wie die RWK-Tabelle (TeamCalculationService): Duplikate entfernen,
+  // Ersatzschützen berücksichtigen, je Durchgang die besten 3, nur vollständige Durchgänge.
   const teams: TeamComparisonData[] = teamsMitCollection.map(t => {
-    const s = summen.get(t.collection)?.get(t.id) ?? { total: 0, runden: 0 };
+    const teamScores = scoresJeCollection.get(t.collection)?.get(t.id) ?? [];
+    const ergebnis = TeamCalculationService.calculateTeamResults(
+      t.id,
+      teamScores,
+      bestimmeDurchgangszahl(t.leagueType),
+      substitutions as Map<string, SubstitutionInfo>,
+      t.data.name
+    );
     return {
       teamId: t.id,
       teamName: t.data.name || 'Unbekanntes Team',
       leagueName: t.leagueName,
-      totalScore: s.total,
-      roundsShot: s.runden,
-      averageScore: s.runden > 0 ? s.total / s.runden : 0,
+      totalScore: ergebnis.totalScore,
+      roundsShot: ergebnis.numScoredRounds,
+      averageScore: ergebnis.numScoredRounds > 0 ? ergebnis.totalScore / ergebnis.numScoredRounds : 0,
       // Weniger als 3 Schützen = Einzelwertung (außer Wertung), zählt nicht in Mannschafts-Kennzahlen
       anzahlSchuetzen: Array.isArray(t.data.shooterIds) ? t.data.shooterIds.length : undefined,
       ausserKonkurrenz: t.data.outOfCompetition === true,

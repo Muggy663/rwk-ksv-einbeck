@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import { useState, useEffect } from 'react';
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -515,7 +516,7 @@ export default function SeasonTransitionPage() {
     
     // PDF speichern
     const fileName = `RWK_Auf_Abstieg_${sanitizeText(String(selectedSeason?.competitionYear || 'Unbekannt'))}.pdf`;
-    doc.save(fileName);
+    void speicherePdf(doc, fileName);
     
     toast({
       title: 'PDF erstellt',

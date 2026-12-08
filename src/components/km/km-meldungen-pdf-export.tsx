@@ -1,5 +1,6 @@
 "use client";
 
+import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Loader2, FileDown } from 'lucide-react';
@@ -57,14 +58,7 @@ export function KMMeldungenPDFExport({
       
       // PDF herunterladen
       const fileName = `KM_Meldungen_${saisonName.replace(/\s+/g, '_')}_${new Date().toLocaleDateString('de-DE').replace(/\./g, '-')}.pdf`;
-      const url = URL.createObjectURL(pdfBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      await shareOrDownloadBlob(pdfBlob, fileName, 'application/pdf');
       
       setProgress(100);
       

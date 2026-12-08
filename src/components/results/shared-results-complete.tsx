@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { speichereZwischenliste, ladeZwischenliste } from '@/lib/results/zwischenliste-speicher';
+import { speichereZwischenliste, ladeZwischenliste, archiviereZwischenliste } from '@/lib/results/zwischenliste-speicher';
 import { getDisciplineCategory } from '@/types/rwk';
 import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -80,7 +80,6 @@ export default function SharedResultsPage({
   const auswahlRef = useRef({ seasonId: '', leagueId: '' });
   // Zwischenliste nur einmal je Nutzer aus dem Gerät wiederherstellen
   const wiederhergestelltFuerRef = useRef<string | null>(null);
-  const ignoriereLeereSicherungRef = useRef(false);
   const [editMode, setEditMode] = useState(userRole === 'admin');
   const [showOCR, setShowOCR] = useState(false);
   const [handzettelFiles, setHandzettelFiles] = useState<File[]>([]);
@@ -127,6 +126,9 @@ export default function SharedResultsPage({
   // Muss NACH dem Effekt oben stehen: Der leert die Liste bei Saisonwechsel, dieser füllt sie danach.
   useEffect(() => {
     if (!user?.uid || isLoadingMasterData) return;
+    // Ohne Stammdaten lässt sich nicht entscheiden, ob die Saison noch läuft: nichts festlegen,
+    // sonst würde die (leere) Liste die Sicherung überschreiben.
+    if (masterDataFehler || allSeasons.length === 0) return;
     if (wiederhergestelltFuerRef.current === user.uid) return;
     const gespeichert = ladeZwischenliste(user.uid);
     const saisonId = gespeichert[0]?.seasonId;
@@ -135,10 +137,10 @@ export default function SharedResultsPage({
       return;
     }
     if (!availableRunningSeasons.some(s => s.id === saisonId)) {
-      // Saison läuft nicht mehr: Liste NICHT überschreiben (Sicherung bleibt erhalten), nur nicht wiederherstellen.
-      // Die Sicherung wird erst wieder geschrieben, wenn der Nutzer neue Ergebnisse erfasst.
+      // Saison läuft nicht mehr: nicht wiederherstellen, aber ins Archiv verschieben,
+      // damit neue Eingaben die alte Sicherung nicht überschreiben.
+      archiviereZwischenliste(user.uid);
       wiederhergestelltFuerRef.current = user.uid;
-      ignoriereLeereSicherungRef.current = true;
       toast({
         title: 'Nicht gespeicherte Ergebnisse gefunden',
         description: 'Sie gehören zu einer Saison, die nicht mehr läuft. Bitte den RWK-Leiter informieren.',
@@ -157,14 +159,11 @@ export default function SharedResultsPage({
       title: `${passend.length} noch nicht gespeicherte Ergebnisse wiederhergestellt`,
       description: 'Bitte prüfen und mit „Ergebnisse speichern“ übertragen.',
     });
-  }, [user?.uid, isLoadingMasterData, selectedSeasonId, availableRunningSeasons, toast]);
+  }, [user?.uid, isLoadingMasterData, masterDataFehler, allSeasons.length, selectedSeasonId, availableRunningSeasons, toast]);
 
   // Zwischenliste bei jeder Änderung im Gerät sichern (erst nach der Wiederherstellung)
   useEffect(() => {
     if (!user?.uid || wiederhergestelltFuerRef.current !== user.uid) return;
-    // Eine leere Liste darf eine nicht wiederhergestellte Sicherung nicht löschen
-    if (pendingScores.length === 0 && ignoriereLeereSicherungRef.current) return;
-    ignoriereLeereSicherungRef.current = false;
     speichereZwischenliste(user.uid, pendingScores);
   }, [pendingScores, user?.uid]);
 

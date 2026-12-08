@@ -1,4 +1,5 @@
 // src/lib/utils/gesamtliste-export.ts
+import { browserDownload } from '@/lib/utils/share-or-download';
 import { logError } from '@/lib/utils/secure-logger';
 
 // Export der RWK-Gesamtergebnisliste als Excel (mit echten Formeln) und als PDF (leere Vorlage).
@@ -331,14 +332,7 @@ async function triggerDownload(blob: Blob, filename: string, mimeType: string): 
     }
   }
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await browserDownload(blob, filename, mimeType);
 }
 
 /**

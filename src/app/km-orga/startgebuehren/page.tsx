@@ -1,5 +1,6 @@
 "use client";
 
+import { speichereExcel } from '@/lib/utils/share-or-download';
 import React, { useState, useEffect } from 'react';
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -230,7 +231,7 @@ export default function StartgebührenPage() {
       XLSX.utils.book_append_sheet(workbook, detailSheet, 'Detail nach Disziplinen');
       
       const fileName = `Startgebuehren_KM_${saisons.find(s => s.id === selectedSaison)?.name || selectedSaison}.xlsx`;
-      XLSX.writeFile(workbook, fileName);
+      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName);
       
       toast({ 
         title: 'Excel erstellt', 

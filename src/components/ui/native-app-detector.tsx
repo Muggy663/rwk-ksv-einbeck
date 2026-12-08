@@ -24,6 +24,8 @@ export function NativeAppProvider({ children }: { children: ReactNode }) {
   const [isMobile, setIsMobile] = useState(false);
   
   useEffect(() => {
+    // Speicher kann voll oder gesperrt sein (Safari): dann nur nicht merken, Klassen trotzdem setzen
+    const merke = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignorieren */ } };
     const checkAppType = () => {
       // Native App Check (Capacitor)
       const isNative = window.Capacitor && window.Capacitor.isNativePlatform();
@@ -45,11 +47,11 @@ export function NativeAppProvider({ children }: { children: ReactNode }) {
       
       // CSS Classes hinzufügen
       if (isNative) {
-        localStorage.setItem('is_native_app', 'true');
+        merke('is_native_app', 'true');
         document.body.classList.add('native-app');
       }
       if (isPWAMode) {
-        localStorage.setItem('is_pwa', 'true');
+        merke('is_pwa', 'true');
         document.body.classList.add('pwa-app');
       }
       if (isMobileDevice) {
@@ -57,7 +59,7 @@ export function NativeAppProvider({ children }: { children: ReactNode }) {
       }
       if (isSafari) {
         document.body.classList.add('safari-browser');
-        localStorage.setItem('is_safari', 'true');
+        merke('is_safari', 'true');
       }
     };
     

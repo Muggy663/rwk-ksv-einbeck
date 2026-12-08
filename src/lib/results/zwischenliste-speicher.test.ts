@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { speichereZwischenliste, ladeZwischenliste, loescheZwischenliste } from './zwischenliste-speicher';
+import { speichereZwischenliste, ladeZwischenliste, loescheZwischenliste, archiviereZwischenliste, ladeArchivierteZwischenliste } from './zwischenliste-speicher';
 
 class SpeicherAttrappe {
   private daten = new Map<string, string>();
@@ -18,6 +18,16 @@ describe('zwischenliste-speicher', () => {
     speichereZwischenliste('u1', [eintrag('1'), eintrag('2')], speicher);
     expect(ladeZwischenliste('u1', speicher)).toHaveLength(2);
     expect(ladeZwischenliste('u2', speicher)).toEqual([]);
+  });
+
+  it('Archiv: neue Eingaben überschreiben die alte Sicherung nicht, mehrfaches Archivieren ergänzt', () => {
+    speichereZwischenliste('u1', [eintrag('1')], speicher);
+    archiviereZwischenliste('u1', speicher);
+    expect(ladeZwischenliste('u1', speicher)).toEqual([]);
+    speichereZwischenliste('u1', [eintrag('2')], speicher);
+    expect(ladeArchivierteZwischenliste('u1', speicher)).toHaveLength(1);
+    archiviereZwischenliste('u1', speicher);
+    expect(ladeArchivierteZwischenliste('u1', speicher).map(e => e.tempId)).toEqual(['1', '2']);
   });
 
   it('leere Liste entfernt den Eintrag', () => {

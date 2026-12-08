@@ -1,5 +1,6 @@
 'use client';
 
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { collection, query, orderBy, addDoc } from 'firebase/firestore';
@@ -1615,7 +1616,7 @@ export function StartlistenToolV2Content() {
                       
                       const veranstaltungsDatum = datum ? new Date(datum).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
                       const fileName = `Startliste_KM_${veranstaltungsDatum}.pdf`;
-                      doc.save(fileName);
+                      void speicherePdf(doc, fileName);
                     } catch (error) {
                       logError('PDF-Export Fehler:', error);
                     }

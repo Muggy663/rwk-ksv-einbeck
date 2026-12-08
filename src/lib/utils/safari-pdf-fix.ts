@@ -4,6 +4,7 @@
  */
 
 import { logWarn, logError } from '@/lib/utils/secure-logger';
+import { browserDownload, istIosHomescreenApp } from '@/lib/utils/share-or-download';
 
 export function isSafari(): boolean {
   if (typeof window === 'undefined') return false;
@@ -21,6 +22,11 @@ export function isIOS(): boolean {
  * Safari-optimierte PDF-Download-Funktion
  */
 export async function downloadPDFSafari(blob: Blob, fileName: string): Promise<void> {
+  // Homescreen-App: neue Tabs mit blob:-Adressen bleiben dort oft leer -> Teilen-Menü
+  if (istIosHomescreenApp()) {
+    await browserDownload(blob, fileName, 'application/pdf');
+    return;
+  }
   try {
     // Erstelle Blob URL
     const url = URL.createObjectURL(blob);

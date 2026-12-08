@@ -1,5 +1,6 @@
 "use client";
 
+import { speichereExcel } from '@/lib/utils/share-or-download';
 import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -236,7 +237,7 @@ export default function VMUebersichtPage() {
       XLSX.utils.book_append_sheet(workbook, worksheet, 'VM-Übersicht');
       
       const fileName = `VM_Uebersicht_${new Date().toISOString().split('T')[0]}.xlsx`;
-      XLSX.writeFile(workbook, fileName);
+      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName);
       
       toast({ title: 'Export erstellt', description: `${fileName} wurde heruntergeladen.` });
     } catch (error) {

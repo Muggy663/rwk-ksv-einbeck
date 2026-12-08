@@ -5,6 +5,7 @@
 import type { PendingScoreEntry } from '@/types/rwk';
 
 const PREFIX = 'rwk:zwischenliste:';
+const ARCHIV_PREFIX = 'rwk:zwischenliste-archiv:';
 const MAX_ALTER_MS = 24 * 60 * 60 * 1000;
 
 type Speicher = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -59,5 +60,41 @@ export function loescheZwischenliste(uid: string, speicher: Speicher | null = st
     speicher.removeItem(PREFIX + uid);
   } catch {
     // ignorieren
+  }
+}
+
+/**
+ * Verschiebt die Sicherung unter einen eigenen Archiv-Schlüssel (z. B. wenn die Saison nicht mehr läuft),
+ * damit neue Eingaben sie nicht überschreiben. Ein vorhandenes Archiv wird nicht ersetzt, sondern ergänzt.
+ */
+export function archiviereZwischenliste(
+  uid: string,
+  speicher: Speicher | null = standardSpeicher(),
+  jetzt: number = Date.now()
+): void {
+  if (!speicher || !uid) return;
+  try {
+    const roh = speicher.getItem(PREFIX + uid);
+    if (!roh) return;
+    const daten = JSON.parse(roh) as { eintraege?: PendingScoreEntry[] };
+    const archivRoh = speicher.getItem(ARCHIV_PREFIX + uid);
+    const archiv = archivRoh ? (JSON.parse(archivRoh) as { eintraege?: PendingScoreEntry[] }) : {};
+    const eintraege = [...(archiv.eintraege ?? []), ...(daten.eintraege ?? [])];
+    speicher.setItem(ARCHIV_PREFIX + uid, JSON.stringify({ archiviertAm: jetzt, eintraege }));
+    speicher.removeItem(PREFIX + uid);
+  } catch {
+    // Speicher gesperrt oder Inhalt defekt: Sicherung bleibt unverändert liegen
+  }
+}
+
+export function ladeArchivierteZwischenliste(uid: string, speicher: Speicher | null = standardSpeicher()): PendingScoreEntry[] {
+  if (!speicher || !uid) return [];
+  try {
+    const roh = speicher.getItem(ARCHIV_PREFIX + uid);
+    if (!roh) return [];
+    const daten = JSON.parse(roh) as { eintraege?: PendingScoreEntry[] };
+    return Array.isArray(daten.eintraege) ? daten.eintraege : [];
+  } catch {
+    return [];
   }
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { bildFuerUpload } from '@/lib/utils/bild-fuer-upload';
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import { useState, useEffect } from 'react';
 import { logError, logWarn, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
 import { getShooterClubId, ermittleEinzelklasse } from '@/lib/utils/altersklassen';
@@ -655,7 +657,7 @@ export default function KMErgebnissePage() {
       });
       
       const fileName = `Ergebnisliste_KM_${sanitizeText(currentSaison?.name?.replace(/\s+/g, '_') || 'KM')}_${new Date().toISOString().split('T')[0]}.pdf`;
-      doc.save(fileName);
+      void speicherePdf(doc, fileName);
       
       toast({ title: 'PDF erstellt', description: `${fileName} wurde heruntergeladen.` });
     } catch (error) {
@@ -801,7 +803,8 @@ export default function KMErgebnissePage() {
                         
                         const file = files[i];
                         const formData = new FormData();
-                        formData.append('files', file);
+                        // iPhone-HEIC in JPEG umwandeln; klappt das nicht, entscheidet der Server
+                        formData.append('files', await bildFuerUpload(file).catch(() => file));
                         formData.append('saisonId', selectedJahr);
                         
                         try {

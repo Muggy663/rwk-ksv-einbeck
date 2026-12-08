@@ -1,3 +1,4 @@
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import { jsPDF } from 'jspdf';
 import { logError } from '@/lib/utils/secure-logger';
 import 'jspdf-autotable';
@@ -316,7 +317,7 @@ export class CertificateGenerator {
   save(filename?: string): string | Blob {
     try {
       if (filename) {
-        this.doc.save(filename);
+        void speicherePdf(this.doc, filename);
         return filename;
       } else {
         return this.doc.output('blob');

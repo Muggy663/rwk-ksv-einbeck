@@ -713,16 +713,14 @@
 }
 
 /* Safari iOS spezifische Fixes */
-.safari-browser input, .safari-browser textarea {
-  /* Verhindert Zoom beim Fokus */
+.safari-browser input, .safari-browser textarea, .safari-browser select {
+  /* Verhindert Zoom beim Fokus. Kein transform an Eingabefeldern: verschiebt auf iOS die Schreibmarke. */
   font-size: 16px !important;
-  transform: translateZ(0) !important;
 }
 
 .safari-browser button {
   /* Safari Button Rendering Fix */
   -webkit-appearance: none !important;
-  transform: translateZ(0) !important;
 }
 
 /* Safari Sticky Position Fix */
@@ -743,28 +741,8 @@
   }
 }
 
-/* Safari Flexbox Fixes */
-.safari-browser .flex {
-  display: -webkit-flex !important;
-  display: flex !important;
-}
-
-.safari-browser .flex-col {
-  -webkit-flex-direction: column !important;
-  flex-direction: column !important;
-}
-
-/* Safari Grid Fixes */
-.safari-browser .grid {
-  display: -webkit-grid !important;
-  display: grid !important;
-}
-
-/* Safari Transform Fixes für Animationen */
-.safari-browser .transform {
-  -webkit-transform: translateZ(0) !important;
-  transform: translateZ(0) !important;
-}
+/* Keine erzwungenen display-/transform-Regeln für Safari: sie hebelten responsive Klassen
+   (z. B. lg:hidden, md:flex-row) und Drehungen (rotate-180) aus. */
 
 /* Safari Backdrop Filter Support */
 .safari-browser .backdrop-blur {
@@ -1076,9 +1054,15 @@
    immer höher als der Bildschirm. Die sticky Kopfleiste (Login, Burger-Menü,
    Hell/Dunkel) scrollte dann mit weg und kam erst nach dem Drehen zurück.
    ===================================================================== */
+/* Schrift beim Drehen nicht automatisch vergroessern (iOS) */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 .app-shell {
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-hoehe, 100dvh);
 }
 
 @media (max-width: 768px), (pointer: coarse) {
@@ -1086,12 +1070,16 @@
     height: 100%;
     padding: 0 !important;
     overflow: hidden !important;
+    /* kein Gummiband-Effekt am Dokument (der Inhaltsbereich scrollt normal) */
+    overscroll-behavior: none;
   }
   :root body.app-container {
     box-sizing: border-box;
     height: 100vh !important;
-    height: 100dvh !important;
+    /* Homescreen-App: 100vh (100dvh ist dort beim Kaltstart zu klein), Browser: 100dvh. Gesetzt von FokusSichtbarMachen */
+    height: var(--app-hoehe, 100dvh) !important;
     min-height: 0 !important;
+    overscroll-behavior: none;
     overflow: hidden !important;
     display: flex;
     flex-direction: column;

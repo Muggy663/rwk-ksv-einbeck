@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherePdf } from '@/lib/utils/share-or-download';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -116,7 +117,7 @@ export function UrkundenGenerator({ jubilare }: UrkundenGeneratorProps) {
       const imgData = canvas.toDataURL('image/png');
       pdf.addImage(imgData, 'PNG', 0, 0, 210, 297);
       const sanitizedFileName = jubilar.name.replace(/[<>"'&\/\\]/g, '').replace(/\s+/g, '_');
-      pdf.save(`Urkunde_${sanitizedFileName}_${jubilar.jahre}Jahre.pdf`);
+      void speicherePdf(pdf, `Urkunde_${sanitizedFileName}_${jubilar.jahre}Jahre.pdf`);
     } finally {
       document.body.removeChild(urkundeDiv);
     }

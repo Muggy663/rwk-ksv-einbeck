@@ -29,6 +29,7 @@ export default function KMAdminMeldungen() {
   const [clubs, setClubs] = useState<any[]>([]);
   const [altersklassenListe, setAltersklassenListe] = useState<KmAltersklasse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [offeneAnmerkung, setOffeneAnmerkung] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [selectedSaison, setSelectedSaison] = useState('');
   const [saisons, setSaisons] = useState<any[]>([]);
@@ -847,8 +848,15 @@ export default function KMAdminMeldungen() {
                           }
                           {meldung.anmerkung && (
                             <div className="relative group">
-                              <span className="text-blue-500 cursor-help text-sm">ℹ️</span>
-                              <div className="absolute bottom-full right-0 mb-2 px-2 py-1 bg-black text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity z-10 max-w-xs">
+                              {/* Antippen zeigt die Anmerkung (Touch-Geräte kennen kein Hover) */}
+                              <button
+                                type="button"
+                                aria-label="Anmerkung anzeigen"
+                                aria-expanded={offeneAnmerkung === meldung.id}
+                                onClick={() => setOffeneAnmerkung(v => (v === meldung.id ? null : meldung.id))}
+                                className="text-blue-500 cursor-help text-sm px-1"
+                              >ℹ️</button>
+                              <div className={`absolute bottom-full right-0 mb-2 px-2 py-1 bg-black text-white text-xs rounded transition-opacity z-10 w-max max-w-[16rem] whitespace-normal ${offeneAnmerkung === meldung.id ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100'}`}>
                                 {meldung.anmerkung}
                               </div>
                             </div>

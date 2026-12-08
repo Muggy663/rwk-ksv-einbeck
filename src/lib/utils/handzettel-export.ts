@@ -1,3 +1,4 @@
+import { browserDownload } from '@/lib/utils/share-or-download';
 import { logError } from '@/lib/utils/secure-logger';
 
 // PDF-Export für den Durchgangs-Meldebogen (Handzettel).
@@ -59,14 +60,7 @@ async function deliver(blob: Blob, filename: string, mimeType: string): Promise<
       logError('Native Share des Meldebogens fehlgeschlagen, Fallback:', error);
     }
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await browserDownload(blob, filename, mimeType);
 }
 
 export async function exportHandzettelPdf(data: HandzettelExportData): Promise<void> {

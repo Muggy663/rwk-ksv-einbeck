@@ -1,5 +1,6 @@
 "use client";
 
+import { bildFuerUpload, istHeic } from '@/lib/utils/bild-fuer-upload';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useRef } from "react";
 import { logError } from '@/lib/utils/secure-logger';
@@ -24,7 +25,7 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleFile = async (file: File) => {
-    if (!file || !file.type.startsWith('image/')) {
+    if (!file || !(file.type.startsWith('image/') || istHeic(file))) {
       toast({ title: "Ungültiger Dateityp", description: "Bitte ein Bild auswählen.", variant: "destructive" });
       return;
     }
@@ -37,7 +38,7 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
     setIsProcessing(true);
     try {
       const formData = new FormData();
-      formData.append('image', file);
+      formData.append('image', await bildFuerUpload(file));
       formData.append('disziplin', disziplin);
 
       const response = await authFetch('/api/schiessnachweis-ocr', { timeoutMs: 90000,
@@ -68,7 +69,8 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
       }
     } catch (error) {
       logError('Digital-Import Fehler:', error);
-      toast({ title: "Fehler", description: "Ausdruck konnte nicht analysiert werden.", variant: "destructive" });
+      const meldung = (error as Error)?.message ?? '';
+      toast({ title: "Fehler", description: meldung.includes('HEIC') ? meldung : "Ausdruck konnte nicht analysiert werden.", variant: "destructive" });
     } finally {
       setIsProcessing(false);
       if (cameraRef.current) cameraRef.current.value = '';

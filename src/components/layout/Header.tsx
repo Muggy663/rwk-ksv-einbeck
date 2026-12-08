@@ -16,7 +16,7 @@ export function Header() {
   // des Headers. Das erledigen die CSS-Regeln in globals.css; der Beobachter bremste nur.
   
   return (
-    <header className="glass-header sticky top-0 z-40 w-full">
+    <header id="app-header" className="glass-header sticky top-0 z-40 w-full">
       <div className="container mx-auto flex h-16 items-center justify-between px-2 sm:px-4 lg:px-6 max-w-7xl overflow-hidden">
         <div className="flex-1"></div>
         

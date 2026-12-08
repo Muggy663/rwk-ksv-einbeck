@@ -1,5 +1,6 @@
 "use client";
 
+import { bildFuerUpload } from '@/lib/utils/bild-fuer-upload';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -49,7 +50,7 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
 
     try {
       const formData = new FormData();
-      formData.append('image', file);
+      formData.append('image', await bildFuerUpload(file));
       formData.append('discipline', discipline);
       formData.append('shotCount', shotCount.toString());
 
