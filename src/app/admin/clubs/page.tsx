@@ -36,7 +36,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Club } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
-import { collection, addDoc, getDocs, doc, updateDoc, deleteDoc, query, orderBy, where, documentId } from 'firebase/firestore';
+import { collection, addDoc, doc, updateDoc, deleteDoc, query, orderBy, where, documentId } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 
@@ -61,7 +62,7 @@ export default function AdminClubsPage() {
     try {
       const clubsCollectionRef = collection(db, CLUBS_COLLECTION);
       const q = query(clubsCollectionRef, orderBy("clubNumber", "asc"), orderBy("name", "asc"));
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocsRobust(q);
       const fetchedClubs: ClubWithNumber[] = [];
       querySnapshot.forEach((doc) => {
         fetchedClubs.push({ id: doc.id, ...doc.data() } as ClubWithNumber);
@@ -241,7 +242,7 @@ export default function AdminClubsPage() {
         );
       }
 
-      const duplicateSnapshot = await getDocs(duplicateQuery);
+      const duplicateSnapshot = await getDocsRobust(duplicateQuery);
 
       if (!duplicateSnapshot.empty) {
         toast({

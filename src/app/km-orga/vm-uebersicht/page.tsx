@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 
 interface VMMeldung {
   id: string;
@@ -34,6 +35,7 @@ export default function VMUebersichtPage() {
   const [meldungen, setMeldungen] = useState<VMMeldung[]>([]);
   const [filteredMeldungen, setFilteredMeldungen] = useState<VMMeldung[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [selectedSaison, setSelectedSaison] = useState('');
   const [saisons, setSaisons] = useState<any[]>([]);
   const [selectedDisziplin, setSelectedDisziplin] = useState<string>('');
@@ -104,22 +106,27 @@ export default function VMUebersichtPage() {
   };
 
   const loadVMMeldungen = async () => {
+    setLadeFehler(null);
     try {
       setLoading(true);
       // Lade Meldungen, Schützen und Disziplinen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const { collection, query, orderBy } = await import('firebase/firestore');
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
       const { db } = await import('@/lib/firebase/config');
       
       const [meldungenRes, shootersSnapshot, disziplinenRes, clubsRes] = await Promise.all([
         authFetch(`/api/km/meldungen?saison=${selectedSaison}`),
-        getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
+        getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
         fetch('/api/km/disziplinen'),
         fetch('/api/clubs')
       ]);
       
       const schuetzenData = { data: shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) };
       
-      if (meldungenRes.ok && disziplinenRes.ok && clubsRes.ok) {
+      if (!meldungenRes.ok || !disziplinenRes.ok || !clubsRes.ok) {
+        throw new Error('Antwort der API unvollständig');
+      }
+      {
         const [meldungenData, disziplinenData, clubsData] = await Promise.all([
           meldungenRes.json(),
           disziplinenRes.json(),
@@ -166,7 +173,7 @@ export default function VMUebersichtPage() {
       }
     } catch (error) {
       logError('Fehler beim Laden:', error);
-      toast({ title: 'Fehler', description: 'VM-Meldungen konnten nicht geladen werden.', variant: 'destructive' });
+      setLadeFehler('VM-Meldungen konnten nicht geladen werden.');
     } finally {
       setLoading(false);
     }
@@ -269,6 +276,13 @@ export default function VMUebersichtPage() {
     probleme: meldungen.filter(m => m.qualifikationStatus !== 'ok').length
   };
 
+  if (ladeFehler) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={loadVMMeldungen} />
+      </div>
+    );
+  }
   return (
     <div className="container py-8 max-w-6xl mx-auto">
       <div className="flex items-center gap-4 mb-6">

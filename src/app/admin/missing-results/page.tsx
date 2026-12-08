@@ -9,10 +9,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Loader2, AlertTriangle, CheckCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy } from 'firebase/firestore';
 import Link from 'next/link';
 import { isLeagueRoundComplete } from '@/lib/services/result-validation';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
 
 export default function MissingResultsPage() {
   const { toast } = useToast();
@@ -24,18 +26,21 @@ export default function MissingResultsPage() {
   const [selectedSeason, setSelectedSeason] = useState<string>('');
   const [selectedLeague, setSelectedLeague] = useState<string>('');
   const [missingResults, setMissingResults] = useState<any[]>([]);
-  const [numRounds, setNumRounds] = useState<number>(5);
+  const [, setNumRounds] = useState<number>(5);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Lade Saisons
   useEffect(() => {
     const loadSeasons = async () => {
+      setLoadError(null);
       try {
         const seasonsQuery = query(
           collection(db, 'seasons'),
           where('status', '==', 'Laufend'),
           orderBy('competitionYear', 'desc')
         );
-        const snapshot = await getDocs(seasonsQuery);
+        const snapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = snapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -43,6 +48,7 @@ export default function MissingResultsPage() {
         setSeasons(seasonsData);
       } catch (error) {
         logError('Fehler beim Laden der Saisons:', error);
+        setLoadError(ladeFehlerText(error));
         toast({
           title: 'Fehler',
           description: 'Saisons konnten nicht geladen werden.',
@@ -52,7 +58,7 @@ export default function MissingResultsPage() {
     };
 
     loadSeasons();
-  }, [toast]);
+  }, [toast, reloadKey]);
 
   // Lade Ligen für ausgewählte Saison
   useEffect(() => {
@@ -62,13 +68,14 @@ export default function MissingResultsPage() {
     }
 
     const loadLeagues = async () => {
+      setLoadError(null);
       try {
         const leaguesQuery = query(
           collection(db, 'rwk_leagues'),
           where('seasonId', '==', selectedSeason),
           orderBy('order', 'asc')
         );
-        const snapshot = await getDocs(leaguesQuery);
+        const snapshot = await getDocsRobust(leaguesQuery);
         const leaguesData = snapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -76,6 +83,7 @@ export default function MissingResultsPage() {
         setLeagues(leaguesData);
       } catch (error) {
         logError('Fehler beim Laden der Ligen:', error);
+        setLoadError(ladeFehlerText(error));
         toast({
           title: 'Fehler',
           description: 'Ligen konnten nicht geladen werden.',
@@ -85,7 +93,7 @@ export default function MissingResultsPage() {
     };
 
     loadLeagues();
-  }, [selectedSeason, toast]);
+  }, [selectedSeason, toast, reloadKey]);
 
   // Lade Teams und Scores für ausgewählte Liga
   const loadTeamsAndScores = async () => {
@@ -97,46 +105,42 @@ export default function MissingResultsPage() {
     }
 
     setLoading(true);
+    setLoadError(null);
     try {
       // Lade Teams
       const teamsQuery = query(
         collection(db, 'rwk_teams'),
         where('leagueId', '==', selectedLeague)
       );
-      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsSnapshot = await getDocsRobust(teamsQuery);
       const teamsData = teamsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       })) as Array<{ id: string; competitionYear?: number; [key: string]: any }>;
       setTeams(teamsData);
 
-      // Lade Scores - verwende saison-spezifische Collection falls vorhanden
-      let scoresQuery;
-      try {
-        const selectedLeagueData = leagues.find(league => league.id === selectedLeague);
-        if (selectedLeagueData && teamsData[0]?.competitionYear) {
-          const seasonSpecificCollection = getSeasonSpecificScoresCollection(
-            teamsData[0].competitionYear, 
-            selectedLeagueData.type
-          );
-          
-          logDebug(`🔍 Missing Results: Versuche saison-spezifische Collection: ${seasonSpecificCollection}`);
-          
-          scoresQuery = query(
-            collection(db, seasonSpecificCollection),
-            where('leagueId', '==', selectedLeague)
-          );
-        } else {
-          throw new Error('Liga-Daten nicht gefunden');
-        }
-      } catch (error) {
-        logDebug(`⚠️ Missing Results: Saison-spezifische Collection nicht gefunden, verwende rwk_scores`);
-        scoresQuery = query(
-          collection(db, 'rwk_scores'),
-          where('leagueId', '==', selectedLeague)
-        );
+      // Liga-Daten und Rundenzahl lokal ermitteln (setNumRounds wirkt erst im nächsten Render)
+      const selectedLeagueData = leagues.find(league => league.id === selectedLeague);
+      if (!selectedLeagueData) {
+        throw new Error('Liga-Daten nicht gefunden');
       }
-      const scoresSnapshot = await getDocs(scoresQuery);
+      const fourRoundDisciplines = ['LG', 'LGA', 'LP', 'LPA'];
+      const rounds = fourRoundDisciplines.includes(selectedLeagueData.type) ? 4 : 5;
+      setNumRounds(rounds);
+
+      // Scores aus der saison-spezifischen Collection; kein stiller Rückfall auf rwk_scores
+      const competitionYear = teamsData[0]?.competitionYear
+        ?? seasons.find(s => s.id === selectedSeason)?.competitionYear;
+      if (!competitionYear) {
+        throw new Error('Wettkampfjahr nicht ermittelbar');
+      }
+      const seasonSpecificCollection = getSeasonSpecificScoresCollection(competitionYear, selectedLeagueData.type);
+      logDebug(`Missing Results: Verwende Collection ${seasonSpecificCollection}`);
+      const scoresQuery = query(
+        collection(db, seasonSpecificCollection),
+        where('leagueId', '==', selectedLeague)
+      );
+      const scoresSnapshot = await getDocsRobust(scoresQuery);
       const scoresData = scoresSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -145,25 +149,19 @@ export default function MissingResultsPage() {
       
       // Lade alle Schützen für Namen-Auflösung
       const shootersQuery = query(collection(db, 'shooters'));
-      const shootersSnapshot = await getDocs(shootersQuery);
+      const shootersSnapshot = await getDocsRobust(shootersQuery);
       const shootersData = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       }));
       const shootersMap = new Map(shootersData.map(s => [s.id, s]));
 
-      // Bestimme Anzahl der Durchgänge basierend auf der Liga-Disziplin
-      const selectedLeagueData = leagues.find(league => league.id === selectedLeague);
-      if (selectedLeagueData) {
-        const leagueType = selectedLeagueData.type;
-        const fourRoundDisciplines = ['LG', 'LGA', 'LP', 'LPA'];
-        setNumRounds(fourRoundDisciplines.includes(leagueType) ? 4 : 5);
-      }
-
       // Analysiere fehlende Ergebnisse
-      analyzeResults(teamsData, scoresData, shootersMap);
+      analyzeResults(teamsData, scoresData, shootersMap, rounds);
     } catch (error) {
       logError('Fehler beim Laden der Teams und Scores:', error);
+      setLoadError(ladeFehlerText(error));
+      setMissingResults([]);
       toast({
         title: 'Fehler',
         description: 'Teams und Ergebnisse konnten nicht geladen werden.',
@@ -175,7 +173,7 @@ export default function MissingResultsPage() {
   };
 
   // Analysiere Ergebnisse und finde fehlende
-  const analyzeResults = (teamsData: any[], scoresData: any[], shootersMap: Map<string, any>) => {
+  const analyzeResults = (teamsData: any[], scoresData: any[], shootersMap: Map<string, any>, numRounds: number) => {
     const missing: any[] = [];
     
     // Für jeden Durchgang prüfen
@@ -214,8 +212,7 @@ export default function MissingResultsPage() {
         const hasResult = allScores.some(score => 
           score.shooterId === shooterId && 
           score.durchgang === durchgang && 
-          typeof score.totalRinge === 'number' && 
-          score.totalRinge > 0
+          typeof score.totalRinge === 'number'
         );
         
         if (!hasResult) {
@@ -311,7 +308,8 @@ export default function MissingResultsPage() {
         </div>
       ) : (
         <>
-          {selectedLeague && missingResults.length === 0 && (
+          {loadError && <AdminLadeFehler meldung={loadError} onRetry={() => { setReloadKey(k => k + 1); if (selectedLeague) loadTeamsAndScores(); }} />}
+          {selectedLeague && !loadError && missingResults.length === 0 && (
             <Card className="bg-green-50 border-green-200">
               <CardHeader>
                 <CardTitle className="text-green-800 flex items-center">

@@ -11,7 +11,6 @@ import { Label } from '@/components/ui/label';
 import { auditLogService } from '@/lib/services/audit-service';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useToast } from '@/hooks/use-toast';
-import Link from 'next/link';
 
 export default function AuditPage() {
   const { toast } = useToast();
@@ -86,9 +85,6 @@ export default function AuditPage() {
             Protokollierung aller Änderungen an Ergebnissen und anderen Daten.
           </p>
         </div>
-        <Button asChild variant="outline">
-          <Link href="/admin/audit/create-samples">Beispiel-Einträge erstellen</Link>
-        </Button>
       </div>
       
       {/* Statistiken */}

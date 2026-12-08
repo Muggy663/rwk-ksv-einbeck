@@ -13,7 +13,8 @@ export async function loadShooterData(
   try {
     return await fetchShooterDataForCompetition(config, numRounds, leagueFilter);
   } catch (error) {
+    // Kein leeres Ergebnis bei Fehlern: Aufrufer müssen den Fehler erkennen
     logError('Fehler beim Laden der Einzelschützendaten:', error);
-    return [];
+    throw error;
   }
 }

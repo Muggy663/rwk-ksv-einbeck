@@ -1,12 +1,14 @@
 // src/components/auth/AuthProvider.tsx
 "use client";
-import { useEffect, useState, useCallback, useRef, ReactNode } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo, ReactNode } from 'react';
 import { logError, logWarn } from '@/lib/utils/secure-logger';
 import { onAuthStateChanged, signInWithEmail, signOutUser, updateUserPassword } from '@/lib/firebase/auth';
-import { AuthContext, FirebaseUser, UserPermission } from './AuthContext';
+import { AuthContext, InaktivitaetsContext, FirebaseUser, UserPermission } from './AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { mitWiederholung, istWiederholbar } from '@/lib/utils/retry';
+import { loginUrlMitRueckkehr } from '@/lib/auth/login-redirect';
 
 const ADMIN_EMAIL = "admin@rwk-einbeck.de";
 const INACTIVITY_TIMEOUT = 10 * 60 * 1000; // 10 Minuten in Millisekunden
@@ -31,8 +33,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   // Ablaufberechnung – funktioniert auch, wenn Timer im Hintergrund pausiert
   // wurden (z. B. native App minimiert oder Bildschirm gesperrt).
   const lastActivityRef = useRef<number>(Date.now());
-  // Ref auf signOut, damit Timer-Callbacks immer die aktuelle Funktion nutzen
-  const signOutRef = useRef<() => Promise<void>>(async () => {});
+  // Ref auf die Abmeldung wegen Inaktivität, damit Timer-Callbacks immer die aktuelle Funktion nutzen
+  const automatischeAbmeldungRef = useRef<() => Promise<void>>(async () => {});
+  const [appPermissionsNetworkError, setAppPermissionsNetworkError] = useState(false);
 
   // Setzt nur den Aktivitäts-Zeitstempel zurück (kein vollständiger Timer-Neuaufbau).
   // Der laufende Countdown-Interval berechnet die Restzeit selbst aus diesem Wert.
@@ -49,15 +52,17 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const remainingMs = INACTIVITY_TIMEOUT - elapsed;
 
     if (remainingMs <= 0) {
-      signOutRef.current();
+      automatischeAbmeldungRef.current();
       toast({
         title: "Automatische Abmeldung",
-        description: "Sie wurden aufgrund von Inaktivität automatisch abgemeldet.",
+        description: "Du wurdest wegen Inaktivität abgemeldet. Noch nicht gespeicherte Ergebnisse bleiben auf diesem Gerät erhalten.",
         variant: "default"
       });
       return;
     }
-    setTimeLeft(Math.max(0, Math.ceil(remainingMs / 1000)));
+    // Nur bei Änderung setzen (der Wert steckt in einem eigenen Kontext, s. u.)
+    const neu = Math.max(0, Math.ceil(remainingMs / 1000));
+    setTimeLeft(prev => (prev === neu ? prev : neu));
   }, [toast]);
 
   // Event-Listener für Benutzeraktivität + Ablaufprüfung
@@ -81,12 +86,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       window.addEventListener(event, handleUserActivity, true);
     });
 
-    // API-Calls als Aktivität werten
-    const originalFetch = window.fetch;
-    window.fetch = function(...args) {
-      lastActivityRef.current = Date.now();
-      return originalFetch.apply(this, args);
-    };
+    // Hinweis: API-Aufrufe zählen bewusst NICHT mehr als Aktivität. Der Versionscheck
+    // (alle 5 Minuten) hat sonst die automatische Abmeldung dauerhaft verhindert.
 
     // Periodische Ablaufprüfung (jede Sekunde) – berechnet Restzeit aus echtem
     // Zeitstempel, nicht durch stures Runterzählen.
@@ -125,7 +126,6 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       });
       document.removeEventListener('visibilitychange', handleVisibility);
       if (removeAppListener) removeAppListener();
-      window.fetch = originalFetch;
     };
   }, [user, checkInactivity]);
 
@@ -149,11 +149,14 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       // Für normale Benutzer, lade Berechtigungen
       setLoadingAppPermissions(true);
       setAppPermissionsError(null);
+      setAppPermissionsNetworkError(false);
       setUserAppPermissions(null); // Reset für neuen Benutzer
       try {
 
         const permDocRef = doc(db, "user_permissions", firebaseUser.uid);
-        const docSnap = await getDoc(permDocRef);
+        // Direkt vom Server mit Wiederholung: Aus dem Cache käme bei schlechtem Netz evtl. ein
+        // veralteter oder gar kein Stand, und "keine Berechtigung" wäre die falsche Meldung.
+        const docSnap = await mitWiederholung(() => getDocFromServer(permDocRef), { versuche: 4, wartezeitenMs: [1500, 4000, 8000], zeitlimitMs: 20000 });
         if (docSnap.exists()) {
           const permissionData = docSnap.data() as UserPermission;
 
@@ -182,7 +185,12 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         }
       } catch (err) {
         logError("AuthProvider DEBUG: Error fetching user permissions:", err);
-        setAppPermissionsError("Fehler beim Laden der Benutzerberechtigungen.");
+        if (istWiederholbar(err)) {
+          setAppPermissionsNetworkError(true);
+          setAppPermissionsError("Deine Berechtigungen konnten wegen einer schlechten Verbindung nicht geladen werden. Bitte Verbindung prüfen und erneut versuchen.");
+        } else {
+          setAppPermissionsError("Fehler beim Laden der Benutzerberechtigungen.");
+        }
       } finally {
         setLoadingAppPermissions(false);
       }
@@ -270,11 +278,29 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   };
 
-  // signOutRef stets aktuell halten, damit die Inaktivitätsprüfung die
-  // korrekte signOut-Funktion aufruft (vermeidet stale closures).
+  // Abmeldung wegen Inaktivität: danach zurück zur aktuellen Seite (nach erneutem Login)
+  const automatischeAbmeldung = async () => {
+    try {
+      if (countdownTimerRef.current) {
+        clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      const rueckkehr = window.location.pathname + window.location.search;
+      await signOutUser();
+      window.location.href = loginUrlMitRueckkehr(rueckkehr);
+    } catch (err: any) {
+      setError(err);
+    }
+  };
+
+  // Ref stets aktuell halten, damit die Inaktivitätsprüfung die aktuelle Funktion aufruft
   useEffect(() => {
-    signOutRef.current = signOut;
+    automatischeAbmeldungRef.current = automatischeAbmeldung;
   });
+
+  const reloadAppPermissions = useCallback(() => {
+    fetchUserAppPermissions(user);
+  }, [fetchUserAppPermissions, user]);
 
   // Neue Funktion zum Ändern des Passworts
   const changePassword = async (currentPassword: string, newPassword: string) => {
@@ -314,19 +340,33 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   };
 
-  const value = {
+  // Funktionen über Refs stabil halten, damit der Kontextwert nur bei echten Änderungen neu entsteht
+  const funktionenRef = useRef({ signIn, signOut, changePassword });
+  funktionenRef.current = { signIn, signOut, changePassword };
+  const stabileFunktionen = useMemo(() => ({
+    signIn: (email: string, password: string) => funktionenRef.current.signIn(email, password),
+    signOut: () => funktionenRef.current.signOut(),
+    changePassword: (alt: string, neu: string) => funktionenRef.current.changePassword(alt, neu),
+  }), []);
+
+  // Die Restzeit (ändert sich jede Sekunde) steckt bewusst NICHT im Auth-Kontext: Sonst würde
+  // jede Seite, die useAuth nutzt, jede Sekunde neu rendern (auf dem iPhone bei langen Tabellen spürbar).
+  const value = useMemo(() => ({
     user,
     loading, // Auth loading state
     error,
-    signIn,
-    signOut,
-    changePassword, // Neue Funktion zum Ändern des Passworts
+    ...stabileFunktionen,
     userAppPermissions,
     loadingAppPermissions, // Permissions loading state
     appPermissionsError,
+    appPermissionsNetworkError,
+    reloadAppPermissions,
     resetInactivityTimer, // Exportiere die Funktion zum Zurücksetzen des Timers
-    timeLeft, // Expose timeLeft for InactivityTimer
-  };
+  }), [user, loading, error, stabileFunktionen, userAppPermissions, loadingAppPermissions, appPermissionsError, appPermissionsNetworkError, reloadAppPermissions, resetInactivityTimer]);
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      <InaktivitaetsContext.Provider value={timeLeft}>{children}</InaktivitaetsContext.Provider>
+    </AuthContext.Provider>
+  );
 };

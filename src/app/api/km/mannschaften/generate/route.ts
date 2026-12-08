@@ -32,6 +32,9 @@ export async function POST(request: NextRequest) {
     // Lade Meldungen aus der korrekten Collection
     const saisonSnapshot = await db.collection('km_saisons').doc(saison).get();
     const saisonData = saisonSnapshot.data();
+    if (!saisonSnapshot.exists || !saisonData?.jahr) {
+      return NextResponse.json({ success: false, error: 'Saison nicht gefunden oder ohne Jahr' }, { status: 400 });
+    }
     
     // Bestimme Collection Name basierend auf Saison-Daten
     let collectionName = 'km_meldungen';
@@ -40,7 +43,7 @@ export async function POST(request: NextRequest) {
     } else if (saisonData?.name) {
       // Generiere Collection Name aus Saison-Name und Jahr
       const name = saisonData.name.toLowerCase();
-      const jahr = saisonData.jahr || 2027;
+      const jahr = saisonData.jahr;
       
       if (name.includes('luftdruck') || name.includes('luftgewehr') || name.includes('luftpistole')) {
         collectionName = `km_meldungen_${jahr}_ld`;
@@ -105,11 +108,15 @@ export async function POST(request: NextRequest) {
     logInfo('Alle Regel-Keys:', { data: Object.keys(mannschaftsregeln) });
     
     // Mannschaftsregeln - Gruppiere nach echten Altersklassen
+    const uebersprungen: { schuetzeId: string; name: string; grund: string }[] = [];
+    const ueberspringe = (schuetze: any, schuetzeId: string, grund: string) => {
+      uebersprungen.push({ schuetzeId, name: schuetze?.name || [schuetze?.firstName, schuetze?.lastName].filter(Boolean).join(' ') || schuetzeId, grund });
+    };
     const gruppiert: Record<string, { vereinId: string; disziplin: any; gruppenKey: string; schuetzen: any[]; club: any }> = {};
 
     // Saison-Jahr (maßgeblich für die Altersklasse) aus den Saison-Daten,
     // nicht mehr aus einer Sportjahr-Heuristik.
-    const sportjahr = saisonData?.jahr || new Date().getFullYear();
+    const sportjahr = Number(saisonData.jahr);
     
     logInfo('Starte Gruppierung von', { data: meldungen.length, meldungen: true });
     logInfo('Sportjahr (Saison):', { data: sportjahr });
@@ -129,10 +136,15 @@ export async function POST(request: NextRequest) {
       const schuetze = schuetzen.find(s => s.id === meldung.schuetzeId);
       const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
       
-      if (!schuetze || !disziplin) continue;
-      
+      if (!schuetze || !disziplin) {
+        ueberspringe(schuetze, String(meldung.schuetzeId), !schuetze ? 'Schütze nicht gefunden' : 'Disziplin nicht gefunden');
+        continue;
+      }
       const vereinId = getShooterClubId(schuetze);
-      if (!vereinId) continue;
+      if (!vereinId) {
+        ueberspringe(schuetze, schuetze.id, 'Kein Verein hinterlegt');
+        continue;
+      }
 
       // Sportleiter erzeugen (und ersetzen) nur Mannschaften des eigenen Vereins.
       if (!auth.isOrga && !auth.clubIds.includes(vereinId)) continue;
@@ -143,6 +155,7 @@ export async function POST(request: NextRequest) {
 
       // Lichtgewehr (11.x) 6-11 Jahre: keine Mannschaftswertung → überspringen
       if (spoNummer.startsWith('11.') && age >= 6 && age <= 11) {
+        ueberspringe(schuetze, schuetze.id, 'Lichtgewehr 6-11 Jahre: keine Mannschaftswertung');
         continue;
       }
 
@@ -158,13 +171,19 @@ export async function POST(request: NextRequest) {
       });
 
       // Keine startberechtigte Klasse → kein Team
-      if (!altersklasse) continue;
+      if (!altersklasse) {
+        ueberspringe(schuetze, schuetze.id, 'Keine startberechtigte Altersklasse (Geburtsjahr, Geschlecht oder Klassen fehlen)');
+        continue;
+      }
 
       // --- MANNSCHAFTS-GRUPPIERUNG (aus system_config/mannschaftsregeln) ---
       // Maßgeblich sind die Mannschaftsregeln (Seite /km-orga/mannschaftsregeln).
       // Disziplin ohne hinterlegte Regel: Nur Schützen derselben Einzelklasse bilden eine Mannschaft (keine Mischung).
       const regel = ermittleRegelGruppe(spoNummer, altersklasse);
-      if (regel.art === 'keineMannschaft' || regel.art === 'nichtErlaubt') continue;
+      if (regel.art === 'keineMannschaft' || regel.art === 'nichtErlaubt') {
+        ueberspringe(schuetze, schuetze.id, regel.art === 'keineMannschaft' ? 'Für diese Disziplin/Klasse gibt es keine Mannschaft' : 'Mannschaftswertung für diese Klasse nicht erlaubt');
+        continue;
+      }
       const gruppenKey = regel.art === 'gruppe' ? regel.name : altersklasse;
       
       const key = `${vereinId}_${disziplin.id}_${gruppenKey}`;
@@ -236,30 +255,28 @@ export async function POST(request: NextRequest) {
       }
     }
     
-    // Lösche nur bestehende Teams für die generierten Disziplinen
-    const generatedDisziplinIds = [...new Set(teams.map(t => t.disziplinId))];
-    
-    if (generatedDisziplinIds.length > 0) {
-      const existingTeamsSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION)
-        .where('saison', '==', saison)
-        .get();
-      
-      const batch = db.batch();
-      existingTeamsSnapshot.docs.forEach(doc => {
-        const teamData = doc.data();
-        // Sportleiter löschen nur bestehende Mannschaften des eigenen Vereins, nie die anderer Vereine.
-        const teamVerein = teamData.vereinId || teamData.clubId;
-        if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
-        if (teamData.fixiert === true) return;
-        if (generatedDisziplinIds.includes(teamData.disziplinId)) {
-          batch.delete(doc.ref);
-        }
-      });
-      
-      // Speichere neue Teams
-      for (const team of teams) {
-        const docRef = db.collection(KM_MANNSCHAFTEN_COLLECTION).doc();
-        batch.set(docRef, {
+    // Ersetze bestehende (nicht fixierte) Mannschaften aller betrachteten Disziplinen,
+    // auch wenn diesmal keine neuen entstehen. Sportleiter nur im eigenen Verein.
+    const betrachteteDisziplinIds = new Set<string>(meldungen.map(m => String(m.disziplinId)));
+    const existingTeamsSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION)
+      .where('saison', '==', saison)
+      .get();
+    type Op = { art: 'delete'; ref: FirebaseFirestore.DocumentReference } | { art: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> };
+    const ops: Op[] = [];
+    existingTeamsSnapshot.docs.forEach(doc => {
+      const teamData = doc.data();
+      const teamVerein = teamData.vereinId || teamData.clubId;
+      if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
+      if (teamData.fixiert === true) return;
+      if (betrachteteDisziplinIds.has(String(teamData.disziplinId))) {
+        ops.push({ art: 'delete', ref: doc.ref });
+      }
+    });
+    for (const team of teams) {
+      ops.push({
+        art: 'set',
+        ref: db.collection(KM_MANNSCHAFTEN_COLLECTION).doc(),
+        data: {
           name: team.name,
           vereinId: team.vereinId,
           clubId: team.vereinId,
@@ -268,15 +285,23 @@ export async function POST(request: NextRequest) {
           wettkampfklassen: [team.wettkampfklasse],
           saison,
           createdAt: FieldValue.serverTimestamp()
-        });
+        }
+      });
+    }
+    // Firestore erlaubt max. 500 Operationen pro Batch: in Blöcken zu 400 schreiben.
+    const BLOCK = 400;
+    for (let i = 0; i < ops.length; i += BLOCK) {
+      const batch = db.batch();
+      for (const op of ops.slice(i, i + BLOCK)) {
+        if (op.art === 'delete') batch.delete(op.ref);
+        else batch.set(op.ref, op.data);
       }
-      
       await batch.commit();
     }
-    
     return NextResponse.json({
       success: true,
       data: teams,
+      uebersprungen,
       message: `${teams.length} Mannschaften automatisch generiert`
     });
     

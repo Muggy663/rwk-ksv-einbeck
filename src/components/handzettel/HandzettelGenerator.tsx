@@ -11,7 +11,8 @@ import { FileText, Printer, BarChart3, ArrowLeft, FileDown, Loader2 } from 'luci
 import { BackButton } from '@/components/ui/back-button';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { exportHandzettelPdf } from '@/lib/utils/handzettel-export';
 import type { Season, League, Team } from '@/types/rwk';
@@ -59,16 +60,20 @@ export function HandzettelGenerator({
   const [loadResults, setLoadResults] = useState(false);
   const [results, setResults] = useState<any>({});
   const [isExporting, setIsExporting] = useState(false);
+  // Ladefehler: Es wird nie mit leerer Schützenliste oder ohne Ergebnisse gedruckt
+  const [datenFehler, setDatenFehler] = useState<string | null>(null);
+  const [neuLadenZaehler, setNeuLadenZaehler] = useState(0);
 
   useEffect(() => {
     const loadData = async () => {
       try {
+        setDatenFehler(null);
         const seasonsQuery = query(
           collection(db, 'seasons'),
           where('status', '==', 'Laufend'),
           orderBy('competitionYear', 'desc')
         );
-        const seasonsSnapshot = await getDocs(seasonsQuery);
+        const seasonsSnapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = seasonsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -79,7 +84,7 @@ export function HandzettelGenerator({
           collection(db, 'rwk_leagues'),
           orderBy('order', 'asc')
         );
-        const leaguesSnapshot = await getDocs(leaguesQuery);
+        const leaguesSnapshot = await getDocsRobust(leaguesQuery);
         const leaguesData = leaguesSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -91,6 +96,7 @@ export function HandzettelGenerator({
         }
       } catch (error) {
         logError('Fehler beim Laden der Daten:', error);
+        setDatenFehler('Saisons und Ligen konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Daten konnten nicht geladen werden.',
@@ -100,13 +106,16 @@ export function HandzettelGenerator({
     };
 
     loadData();
-  }, [toast]);
+  }, [toast, neuLadenZaehler]);
 
   useEffect(() => {
+    // Veraltete Antworten bei schnellem Wechsel von Saison/Liga verwerfen
+    let abgebrochen = false;
     const loadTeams = async () => {
       if (!selectedSeasonId || !selectedLeagueId) return;
       
       setIsLoadingTeams(true);
+      setDatenFehler(null);
       try {
         const teamsQuery = query(
           collection(db, 'rwk_teams'),
@@ -115,7 +124,7 @@ export function HandzettelGenerator({
           orderBy('name', 'asc')
         );
         
-        const teamsSnapshot = await getDocs(teamsQuery);
+        const teamsSnapshot = await getDocsRobust(teamsQuery);
         const teamsData = teamsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -125,7 +134,8 @@ export function HandzettelGenerator({
           collection(db, 'shooters'),
           orderBy('name', 'asc')
         );
-        const shootersSnapshot = await getDocs(shootersQuery);
+        const shootersSnapshot = await getDocsRobust(shootersQuery);
+        if (abgebrochen) return;
         const shootersData = shootersSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -154,24 +164,30 @@ export function HandzettelGenerator({
         setTeams(teamsWithShooters);
         
       } catch (error) {
+        if (abgebrochen) return;
         logError('Fehler beim Laden der Teams:', error);
+        // Keine leere Schützenliste drucken: Liste leeren und Drucken sperren
+        setTeams([]);
+        setDatenFehler('Mannschaften und Schützen konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Teams konnten nicht geladen werden.',
           variant: 'destructive'
         });
       } finally {
-        setIsLoadingTeams(false);
+        if (!abgebrochen) setIsLoadingTeams(false);
       }
     };
     
     loadTeams();
-  }, [selectedSeasonId, selectedLeagueId, darfKontaktZeigen, toast]);
+    return () => { abgebrochen = true; };
+  }, [selectedSeasonId, selectedLeagueId, darfKontaktZeigen, toast, neuLadenZaehler]);
 
   const loadExistingResults = async () => {
     if (!selectedSeasonId || !selectedLeagueId) return;
     
     try {
+      setDatenFehler(null);
       // Bestimme die Disziplin aus der Liga
       const selectedLeague = leagues.find(l => l.id === selectedLeagueId);
       const discipline = selectedLeague?.type || 'KKG';
@@ -185,18 +201,20 @@ export function HandzettelGenerator({
         where('leagueId', '==', selectedLeagueId)
       );
       
-      const resultsSnapshot = await getDocs(resultsQuery);
+      const resultsSnapshot = await getDocsRobust(resultsQuery);
       const resultsData: Record<string, string | number> = {};
       
       resultsSnapshot.docs.forEach(doc => {
         const data = doc.data();
         const key = `${data.teamId}-${data.shooterId}-${data.durchgang}`;
-        resultsData[key] = data.totalRinge || '';
+        // 0 Ringe ist ein gültiges Ergebnis und darf nicht verloren gehen
+        resultsData[key] = typeof data.totalRinge === 'number' ? data.totalRinge : '';
       });
       
       setResults(resultsData);
     } catch (error) {
       logError('Fehler beim Laden der Ergebnisse:', error);
+      setDatenFehler('Ergebnisse konnten nicht geladen werden.');
     }
   };
 
@@ -620,14 +638,22 @@ export function HandzettelGenerator({
             </Card>
           </div>
 
+          {datenFehler && (
+            <Card className="border-destructive">
+              <CardContent className="pt-6 space-y-3">
+                <p className="text-sm text-destructive">{datenFehler} Drucken und PDF sind gesperrt, bis alles geladen ist (keine Ausgabe mit leeren Listen).</p>
+                <Button type="button" onClick={() => setNeuLadenZaehler(z => z + 1)}>Erneut versuchen</Button>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent className="pt-6">
               <div className="flex flex-wrap gap-3">
-                <Button variant="outline" onClick={handlePrintClick} disabled={!selectedSeasonId || !selectedLeagueId}>
+                <Button variant="outline" onClick={handlePrintClick} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams}>
                   <Printer className="mr-2 h-4 w-4" />
                   Drucken
                 </Button>
-                <Button onClick={exportPdf} disabled={!selectedSeasonId || !selectedLeagueId || isExporting}>
+                <Button onClick={exportPdf} disabled={!selectedSeasonId || !selectedLeagueId || isExporting || !!datenFehler || isLoadingTeams}>
                   {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
                   Als PDF {typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.() ? 'teilen' : 'speichern'}
                 </Button>
@@ -804,7 +830,7 @@ export function HandzettelGenerator({
                       }, 1000);
                     }, 500);
                   }
-                }} disabled={!selectedSeasonId || !selectedLeagueId} size="sm">
+                }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams} size="sm">
                   <Printer className="mr-2 h-4 w-4" />
                   Drucken
                 </Button>
@@ -897,18 +923,18 @@ export function HandzettelGenerator({
                                   {[1, 2, 3, 4, 5].map(round => {
                                     const shooterId = team.shooters?.[shooterIndex]?.id;
                                     const resultKey = `${team.id}-${shooterId}-${round}`;
-                                    const rings = results[resultKey] || '';
+                                    const rings = results[resultKey] ?? ''; // 0 Ringe ist ein gültiges Ergebnis
                                     
                                     // Berechne Gesamt nur wenn Ringe vorhanden
                                     let gesamt: number | string = '';
-                                    if (rings) {
+                                    if (rings !== '') {
                                       let sum = 0;
                                       for (let r = 1; r <= round; r++) {
                                         const key = `${team.id}-${shooterId}-${r}`;
                                         const value = parseInt(results[key]) || 0;
                                         if (value > 0) sum += value;
                                       }
-                                      gesamt = sum > 0 ? sum : '';
+                                      gesamt = sum;
                                     }
                                     
                                     return (
@@ -934,7 +960,11 @@ export function HandzettelGenerator({
                                   
                                   // Berechne Team-Gesamt nur wenn Team-Ringe vorhanden
                                   let teamGesamt: number | string = '';
-                                  if (teamRoundTotal > 0) {
+                                  const hatTeamErgebnis = team.shooters?.some(shooter => {
+                                    const wert = results[`${team.id}-${shooter.id}-${round}`];
+                                    return wert !== undefined && wert !== '';
+                                  });
+                                  if (hatTeamErgebnis || teamRoundTotal > 0) {
                                     let sum = 0;
                                     for (let r = 1; r <= round; r++) {
                                       const roundSum = team.shooters?.reduce((teamSum, shooter) => {
@@ -944,7 +974,7 @@ export function HandzettelGenerator({
                                       }, 0) || 0;
                                       sum += roundSum;
                                     }
-                                    teamGesamt = sum > 0 ? sum : '';
+                                    teamGesamt = sum;
                                   }
                                   
                                   return (

@@ -7,7 +7,7 @@ import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger'
 import { useToast } from '@/hooks/use-toast';
 import { useNativeApp } from '@/components/ui/native-app-detector';
 import { db } from '@/lib/firebase/config';
-import { collection, doc, getDocsFromServer, getDocFromServer, query, where, orderBy, limit, documentId, setDoc } from 'firebase/firestore';
+import { collection, getDocsFromServer, query, where, orderBy, limit, documentId } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { SubstitutionService } from '@/lib/services/substitution-service';
 import { TeamCalculationService } from '@/lib/services/team-calculation-service';
@@ -19,6 +19,7 @@ import type {
 } from '@/types/rwk';
 import { EXCLUDED_TEAM_NAME_PART, determineLeagueCompleteRound, buildDisplayName, sortTeamsAndAssignRanks, sortShootersAndAssignRanks } from '../_lib/rwk-zones';
 import { applySubstitutionInheritance } from '../_lib/substitution-inheritance';
+import { bestimmeDurchgangszahl } from '../_lib/durchgaenge';
 import { mitWiederholung } from '@/lib/utils/retry';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { neueSchritte, setzeSchritt, type LadeSchritt, type SchrittKey } from '../_lib/lade-schritte';
@@ -228,41 +229,16 @@ export function useRwkTabellenData() {
   }, []);
 
   const calculateNumRounds = useCallback(async (year: number, uiDiscipline: UIDisciplineSelection): Promise<number> => {
-    if (!year || !uiDiscipline) return 5;
+    // Fehler mit code 'not-found' werden nicht wiederholt (Wiederholen ändert daran nichts)
+    const nichtGefunden = (text: string) => Object.assign(new Error(text), { code: 'not-found' });
+    if (!year || !uiDiscipline) throw nichtGefunden('Wettkampf unvollständig: Jahr oder Disziplin fehlt.');
 
-    // Kein stiller Ersatzwert mehr: Bei Verbindungsproblemen wird wiederholt, danach gibt es einen
+    // Kein stiller Ersatzwert: Bei Verbindungsproblemen wird wiederholt, danach gibt es einen
     // Fehler. Eine geratene Rundenzahl (5 statt 4 bei Luftgewehr/Luftpistole) würde die Tabelle verfälschen.
-    return fuehreSchrittAus(`${year}-${uiDiscipline}`, 'runden', async () => {
-      const seasonsQuery = query(
-        collection(db, "seasons"),
-        where("competitionYear", "==", year),
-        where("type", "in", [uiDiscipline, uiDiscipline.toUpperCase(), uiDiscipline.toLowerCase()]),
-        where("status", "in", ["Laufend", "Abgeschlossen"]),
-        limit(1)
-      );
-      const seasonsSnapForRounds = await getDocsFromServer(seasonsQuery);
-
-      if (!seasonsSnapForRounds.empty) {
-        const firstSeasonDoc = seasonsSnapForRounds.docs[0];
-        if (firstSeasonDoc && firstSeasonDoc.id) {
-          const leagueForRoundsQuery = query(
-            collection(db, "rwk_leagues"),
-            where("seasonId", "==", firstSeasonDoc.id),
-            limit(1)
-          );
-          const leagueSnap = await getDocsFromServer(leagueForRoundsQuery);
-          if (!leagueSnap.empty) {
-            const leagueData = leagueSnap.docs[0].data() as League;
-            const specificType = leagueData.type;
-            const fourHundredPointDisciplines: FirestoreLeagueSpecificDiscipline[] = ['LG', 'LGA', 'LP', 'LPA'];
-            if (fourHundredPointDisciplines.includes(specificType)) {
-              return 4;
-            }
-          }
-        }
-      }
-      return 5;
-    });
+    // Die Durchgangszahl folgt aus der Disziplingruppe des Wettkampfs (Luftdruck 'LG' = 4,
+    // Kleinkaliber 'KK' = 5), siehe _lib/durchgaenge.ts. Eine Datenbankabfrage ist dafür nicht nötig.
+    // (Früher wurde eine Saison mit type == 'LG' gesucht, die es nicht gibt, die Saisons heißen LGA, LP ...)
+    return fuehreSchrittAus(`${year}-${uiDiscipline}`, 'runden', async () => bestimmeDurchgangszahl(uiDiscipline));
   }, [fuehreSchrittAus]);
 
   const fetchCompetitionTeamData = useCallback(async (config: CompetitionDisplayConfig, numRoundsInput: number | Promise<number>): Promise<AggregatedCompetitionData | null> => {
@@ -468,11 +444,10 @@ export function useRwkTabellenData() {
       return { id: `${config.year}-${config.discipline}`, config, leagues: fetchedLeaguesData };
     } catch (err: any) {
       logError('RWK DEBUG: Error fetching team data:', err);
-      toast({ title: "Fehler Mannschaftsdaten", description: `Fehler beim Laden der Mannschaftsdaten: ${err.message}`, variant: "destructive" });
-      setError((err as Error).message || 'Unbekannter Fehler beim Laden der Mannschaftsdaten.');
-      return null;
+      // Die Fehlermeldung zeigt loadData (dort werden Fehler veralteter Anforderungen verworfen)
+      throw err;
     }
-  }, [toast, fuehreSchrittAus]); // Removed uiDisciplineFilterOptions, MAX_SHOOTERS_PER_TEAM if they are stable constants
+  }, [fuehreSchrittAus]); // Removed uiDisciplineFilterOptions, MAX_SHOOTERS_PER_TEAM if they are stable constants
 
   const fetchIndividualShooterData = useCallback(async (config: CompetitionDisplayConfig, numRoundsForCompetition: number, filterByLeagueId?: string | null): Promise<IndividualShooterDisplayData[]> => {
     if (!config || !config.year || !config.discipline) return [];
@@ -602,17 +577,17 @@ export function useRwkTabellenData() {
         ];
       }
       
-      // Versuche saison-spezifische Collections zu verwenden
+      // Ergebnisse aus den saison-spezifischen Collections. Fehler werden weitergegeben (kein stiller
+      // Rückfall auf die alte Collection rwk_scores, kein leeres Ergebnis).
       const allScores: ScoreEntry[] = [];
-      let scoresQuery;
-      try {
+      {
         // Bestimme alle einzigartigen Collections für die Disziplin
         const selectedUIDiscOption = uiDisciplineFilterOptions.find(opt => opt.value === config.discipline);
         const allTypes = selectedUIDiscOption ? selectedUIDiscOption.firestoreTypes : [config.discipline as any];
         const collectionsToQuery = [...new Set(
           allTypes.map(type => getSeasonSpecificScoresCollection(config.year, type as any))
         )];
-        
+
         // Lade aus allen Collections parallel und kombiniere
         const snapshots = await Promise.all(
           collectionsToQuery.map(collectionName =>
@@ -621,38 +596,19 @@ export function useRwkTabellenData() {
         );
         const allDocs = snapshots.flatMap(snap => snap.docs);
         allDocs.forEach(d => { allScores.push({ ...d.data() as ScoreEntry, id: d.id }); });
-      } catch (error) {
-        scoresQuery = query(collection(db, "rwk_scores"), ...scoresQueryConstraints);
-        const scoresSnapshot = await getDocsRobust(scoresQuery);
-        scoresSnapshot.docs.forEach(d => { allScores.push({ ...d.data() as ScoreEntry, id: d.id }); });
       }
       
-      // Lade Substitutions-Daten für diese Liga
-      let substitutionsMap = new Map();
-      try {
-        const substitutionsQuery = query(
-          collection(db, 'team_substitutions'),
-          where('competitionYear', '==', config.year)
-        );
-        const substitutionsSnapshot = await getDocsRobust(substitutionsQuery);
-        logInfo('Substitutions gefunden:', { data: substitutionsSnapshot.docs.length });
-        substitutionsSnapshot.docs.forEach(doc => {
-          const data = doc.data();
-          const key = `${data.teamId}|${data.originalShooterId}`;
-          substitutionsMap.set(key, {
-            teamId: data.teamId,
-            originalShooterId: data.originalShooterId,
-            replacementShooterId: data.replacementShooterId,
-            originalShooterName: data.originalShooterName,
-            replacementShooterName: data.replacementShooterName,
-            fromRound: data.fromRound,
-            reason: data.reason,
-            type: data.type,
-            leagueId: data.leagueId || null,
-          });
+      // Ersatzschützen: Fehler werden weitergegeben. Eine leere Liste bei Verbindungsproblemen würde
+      // ersetzte Schützen wieder anzeigen und Ersatzschützen ohne übernommene Ergebnisse lassen.
+      // Je Team und ersetztem Schützen ein Eintrag (Schlüssel teamId|originalShooterId).
+      const substitutionsMap = new Map<string, any>();
+      {
+        const strikteSubstitutions = await SubstitutionService.loadSubstitutionsStrikt(config.year);
+        logInfo('Substitutions gefunden:', { data: strikteSubstitutions.size });
+        strikteSubstitutions.forEach(sub => {
+          if (sub.type !== 'replaced_shooter') return;
+          substitutionsMap.set(`${sub.teamId}|${sub.originalShooterId}`, { ...sub, leagueId: sub.leagueId || null });
         });
-      } catch (error) {
-        // Substitutions sind optional
       }
       
 
@@ -667,7 +623,8 @@ export function useRwkTabellenData() {
       
       // Batch-lade Schützen-Infos für bessere Namen (mit IN-Limit Handling)
       if (allShooterIds.length > 0) {
-        try {
+        {
+          // Fehler werden weitergegeben: Ohne Namen und Geschlecht wären Anzeige und Bestenlisten falsch.
           // Firebase IN-Limit: Max 30 IDs pro Query
           const batchSize = 30;
           for (let i = 0; i < allShooterIds.length; i += batchSize) {
@@ -682,10 +639,6 @@ export function useRwkTabellenData() {
                 gender: shooterData.gender || 'unknown'
               });
             });
-          }
-        } catch (error) {
-          if (process.env.NODE_ENV === 'development') {
-            logWarn('RWK DEBUG: Fehler beim Laden der Schützen-Namen:', (error as any)?.message || 'Unknown error');
           }
         }
       }
@@ -871,23 +824,25 @@ export function useRwkTabellenData() {
       return rankedShooters;
     } catch (err: any) {
       logError("RWK DEBUG: Error fetching individual shooter data:", err);
-      toast({ title: "Fehler Einzelergebnisse", description: `Fehler beim Laden der Einzelschützendaten: ${err.message}`, variant: "destructive" });
-      setError((err as Error).message || "Unbekannter Fehler beim Laden der Einzelschützendaten.");
-      return [];
+      // Kein leeres Ergebnis bei Fehlern: Aufrufer (Tabelle, PDF) müssen den Fehler erkennen.
+      throw err;
     }
-  }, [toast]); // Removed uiDisciplineFilterOptions if it's a stable constant
+  }, []); // Removed uiDisciplineFilterOptions if it's a stable constant
+
+  // Jede Ladeanforderung bekommt eine fortlaufende ID. Wechselt die Auswahl (Wettkampf, Tab, Liga) während
+  // des Ladens, startet sofort eine neue Anforderung. Antworten und Fehler älterer Anforderungen werden
+  // verworfen und überschreiben nichts.
+  const loadRequestIdRef = useRef(0);
 
   const loadData = useCallback(async () => {
     if (!selectedCompetition) {
       setLoadingData(false);
       return;
     }
-    
-    // Prevent multiple simultaneous loads
-    if (loadingData) {
-      return;
-    }
-    
+
+    const requestId = ++loadRequestIdRef.current;
+    const istVeraltet = () => requestId !== loadRequestIdRef.current;
+
     setLoadingData(true); 
     setError(null); 
     
@@ -911,20 +866,23 @@ export function useRwkTabellenData() {
 
       // Rundenzahl startet sofort und läuft parallel zu den Tabellendaten
       const numRoundsPromise = calculateNumRounds(selectedCompetition.year, selectedCompetition.discipline);
-      numRoundsPromise.then(n => setCurrentNumRoundsState(n)).catch(() => {});
+      numRoundsPromise.then(n => { if (!istVeraltet()) setCurrentNumRoundsState(n); }).catch(() => {});
 
       // Only fetch team data if not already loaded or competition changed
       let fetchedTeamData = teamData;
       if (mussTeamDatenLaden) {
         fetchedTeamData = await fetchCompetitionTeamData(selectedCompetition, numRoundsPromise);
+        if (istVeraltet()) return;
         setTeamData(fetchedTeamData);
       }
       const numRounds = await numRoundsPromise;
+      if (istVeraltet()) return;
       
       // Lazy load individual data only when needed (on tab switch) and only with league filter
       if (activeTab === 'einzelschützen' && selectedIndividualLeagueFilter) {
         // Lade nur Schützen für die ausgewählte Liga
         const individualsInLeague = await fetchIndividualShooterData(selectedCompetition, numRounds, selectedIndividualLeagueFilter);
+        if (istVeraltet()) return;
         setFilteredIndividualData(individualsInLeague);
 
         if (individualsInLeague.length > 0) {
@@ -936,6 +894,9 @@ export function useRwkTabellenData() {
           
           const females = shootersInCompetition.filter(s => s.shooterGender && (s.shooterGender.toLowerCase() === 'female' || s.shooterGender.toLowerCase() === 'w'));
           setTopFemaleShooter(females.length > 0 ? females[0] : null);
+        } else {
+          setTopMaleShooter(null);
+          setTopFemaleShooter(null);
         }
       } else if (activeTab === 'einzelschützen' && !selectedIndividualLeagueFilter) {
         // Keine Liga ausgewählt - leere Daten setzen
@@ -945,13 +906,14 @@ export function useRwkTabellenData() {
       }
       
     } catch (err: any) {
+      if (istVeraltet()) return;
       logError('RWK DEBUG: Failed to load RWK data in loadData:', err);
       toast({ title: "Fehler Datenladen", description: `Fehler beim Laden der Wettkampfdaten: ${err.message}`, variant: "destructive" });
       setError((err as Error).message || 'Unbekannter Fehler beim Laden der Daten.');
     } finally {
-      setLoadingData(false);
+      if (!istVeraltet()) setLoadingData(false);
     }
-  }, [selectedCompetition, activeTab, selectedIndividualLeagueFilter, loadingData, teamData, calculateNumRounds, fetchCompetitionTeamData, fetchIndividualShooterData, toast]);
+  }, [selectedCompetition, activeTab, selectedIndividualLeagueFilter, teamData, calculateNumRounds, fetchCompetitionTeamData, fetchIndividualShooterData, toast]);
 
   // "Erneut versuchen": bereits geladene Teile bleiben erhalten, nur Fehlendes wird nachgeladen
   const retryLoad = useCallback(() => {
@@ -1015,7 +977,7 @@ export function useRwkTabellenData() {
 
   // Effect to load data when selectedCompetition, activeTab, or league filter changes
   useEffect(() => {
-    if (selectedCompetition && !isLoadingInitialCompetitions && !loadingData) { 
+    if (selectedCompetition && !isLoadingInitialCompetitions) { 
       // Debounce the loadData call to prevent rapid successive calls
       const timeoutId = setTimeout(() => {
         loadData();
@@ -1073,7 +1035,7 @@ export function useRwkTabellenData() {
       `${comp.year}-${comp.discipline}` === competitionKey
     );
     
-    if (!competition || loadingData) return;
+    if (!competition) return;
 
     // Update state immediately
     setSelectedCompetition(competition);
@@ -1082,7 +1044,7 @@ export function useRwkTabellenData() {
     
     // Update URL
     router.replace(`/rwk-tabellen?year=${competition.year}&discipline=${competition.discipline}`, { scroll: false });
-  }, [availableCompetitions, router, loadingData]);
+  }, [availableCompetitions, router]);
 
 
   const handleAccordionValueChange = useCallback((value: string[]) => {
@@ -1184,7 +1146,7 @@ export function useRwkTabellenData() {
         }));
       }
 
-      // Fallback nur fuer NICHT gefundene Schuetzen: Namen aus Scores holen, ggf. Schuetzen-Doc anlegen
+      // Fallback nur fuer NICHT gefundene Schuetzen: Namen aus den Ergebnissen holen (nur Anzeige, nichts schreiben)
       const missingShooterIds = allShooterIdsForTeam.filter(id => !foundShooterIds.has(id));
       for (const shooterId of missingShooterIds) {
         logWarn(`❌ Schütze ${shooterId} nicht in shooters gefunden - suche in Scores...`);
@@ -1200,29 +1162,14 @@ export function useRwkTabellenData() {
             const scoreData = scoresSnapshot.docs[0].data();
             const nameFromScore = scoreData.shooterName;
 
-            // Erstelle shooters Eintrag NUR wenn nicht vorhanden - gender niemals überschreiben!
-            try {
-              // Nie einen vorhandenen Schützen überschreiben: vorher beim Server nachsehen
-              const bestehend = await getDocFromServer(doc(db, "shooters", shooterId));
-              if (bestehend.exists()) throw new Error('Schütze existiert bereits, nicht neu angelegt');
-              const nameParts = nameFromScore.split(' ');
-              await setDoc(doc(db, "shooters", shooterId), {
-                name: nameFromScore,
-                firstName: nameParts[0] || '',
-                lastName: nameParts.slice(1).join(' ') || '',
-                gender: scoreData.shooterGender || 'unknown',
-                createdAt: new Date(),
-                createdBy: 'auto-from-scores'
-              });
-            } catch (createError) {
-              logError(`Fehler beim Erstellen von Schütze ${shooterId}:`, createError);
-            }
+            // Der Name wird nur aus den Ergebnissen angezeigt. Diese öffentliche, lesende Seite legt
+            // NICHTS in 'shooters' an (kein Schreibzugriff, keine falschen Stammdaten).
 
             shooterInfos.set(shooterId, {
               name: nameFromScore,
               displayName: nameFromScore,
               gender: scoreData.shooterGender || 'unknown',
-              isTemporary: false
+              isTemporary: true
             });
           } else {
             shooterInfos.set(shooterId, {

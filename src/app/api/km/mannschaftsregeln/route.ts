@@ -1,7 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
-import { requireKMOrga } from '@/lib/auth/api-auth';
 
 export async function GET() {
   try {
@@ -11,7 +10,7 @@ export async function GET() {
     if (docSnap.exists) {
       return NextResponse.json({ regeln: docSnap.data() });
     } else {
-      // Erstelle Standard-Regeln und speichere sie
+      // Standard-Regeln nur als Antwort liefern (GET schreibt nichts in die Datenbank)
       const defaultRegeln = {
         version: "1.0",
         lastUpdated: new Date().toISOString(),
@@ -26,33 +25,11 @@ export async function GET() {
         }
       };
       
-      // Speichere die Standard-Regeln
-      await docRef.set(defaultRegeln);
       
       return NextResponse.json({ regeln: defaultRegeln });
     }
   } catch (error) {
     logError('Fehler beim Laden der Mannschaftsregeln:', error);
     return NextResponse.json({ error: 'Fehler beim Laden' }, { status: 500 });
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const auth = await requireKMOrga(request);
-    if (!auth.ok) {
-      return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
-    }
-    const { regeln } = await request.json();
-    
-    regeln.lastUpdated = new Date().toISOString();
-    
-    const docRef = adminDb.collection('system_config').doc('mannschaftsregeln');
-    await docRef.set(regeln);
-    
-    return NextResponse.json({ success: true, message: 'Mannschaftsregeln gespeichert' });
-  } catch (error) {
-    logError('Fehler beim Speichern der Mannschaftsregeln:', error);
-    return NextResponse.json({ error: 'Fehler beim Speichern' }, { status: 500 });
   }
 }

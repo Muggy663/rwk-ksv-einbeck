@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { validateImageUpload } from '@/lib/utils/input-validator';
 import { logError } from '@/lib/utils/secure-logger';
+import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { cleanText } from '@/lib/utils/text-clean';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -10,6 +13,14 @@ const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export async function POST(request: NextRequest) {
+  // Anmeldung erforderlich (Aufrufer: Schießnachweis, nur für angemeldete Nutzer)
+  const authUser = await verifyApiAuth(request);
+  if (!authUser) {
+    return NextResponse.json({ error: 'Anmeldung erforderlich' }, { status: 401 });
+  }
+  const rl = checkRateLimit(`gemini-analyze-target:${authUser.uid}`, 20, 10 * 60_000);
+  if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
+
   try {
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json({ error: 'Gemini API nicht konfiguriert' }, { status: 500 });
@@ -17,8 +28,10 @@ export async function POST(request: NextRequest) {
 
     const formData = await request.formData();
     const image = formData.get('image') as File;
-    const discipline = formData.get('discipline') as string || 'LG'; // LG, LP, KK
-    const shotCount = parseInt(formData.get('shotCount') as string || '10');
+    const disciplineRaw = cleanText(formData.get('discipline'), 10) || 'LG'; // LG, LP, KK
+    const discipline = ['LG', 'LP', 'KK'].includes(disciplineRaw) ? disciplineRaw : 'LG';
+    const shotCountRaw = parseInt(cleanText(formData.get('shotCount'), 5) || '10');
+    const shotCount = Number.isFinite(shotCountRaw) ? Math.min(Math.max(shotCountRaw, 1), 100) : 10;
     
     if (!image) {
       return NextResponse.json({ error: 'Kein Bild hochgeladen' }, { status: 400 });

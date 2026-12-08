@@ -1,18 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logWarn } from '@/lib/utils/secure-logger';
 import { Resend } from 'resend';
-import { sanitizeInput, validateEmail } from '@/lib/utils/input-validator';
+import { validateEmail } from '@/lib/utils/input-validator';
+import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { cleanText, escapeHtml } from '@/lib/utils/text-clean';
+import { isAllowedVerificationLink } from '@/lib/utils/verification-link';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 export async function POST(request: NextRequest) {
   try {
+    // Anmeldung erforderlich; Zieladresse muss zur Adresse im Token passen.
+    const user = await verifyApiAuth(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Anmeldung erforderlich' }, { status: 401 });
+    }
+
+    // Rate-Limit: 3 pro 10 Minuten je Nutzer
+    const rl = checkRateLimit(`verification-email:${user.uid}`, 3, 10 * 60_000);
+    if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
+
     const body = await request.json();
 
-    // Input-Validierung und Sanitisierung
-    const email = sanitizeInput(body.email || '');
-    const verificationLink = sanitizeInput(body.verificationLink || '');
-    const displayName = sanitizeInput(body.displayName || '');
+    // Input-Validierung (Namen unverändert, HTML wird erst bei der Ausgabe maskiert)
+    const email = cleanText(body.email, 254).toLowerCase();
+    const verificationLink = cleanText(body.verificationLink, 2048);
+    const displayName = cleanText(body.displayName, 100);
 
     if (!email || !verificationLink) {
       return NextResponse.json(
@@ -30,8 +44,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Verification-Link muss eine HTTPS-URL sein
-    if (!verificationLink.startsWith('https://')) {
+    if (!user.email || user.email.toLowerCase() !== email) {
+      logWarn('Verification email target does not match token email', 'verification-email-api');
+      return NextResponse.json(
+        { error: 'Die Zieladresse passt nicht zum angemeldeten Konto' },
+        { status: 403 }
+      );
+    }
+
+    // Link nur auf eigene bzw. Firebase-Domains
+    if (!isAllowedVerificationLink(verificationLink)) {
       logWarn('Invalid verification link in send-verification-email', 'verification-email-api');
       return NextResponse.json(
         { error: 'Ungültiger Bestätigungslink' },
@@ -39,7 +61,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const safeDisplayName = displayName || 'beim Schießnachweis';
+    const safeDisplayName = escapeHtml(displayName) || 'beim Schießnachweis';
+    const safeLink = escapeHtml(verificationLink);
 
     const emailHtml = `
       <!DOCTYPE html>
@@ -60,7 +83,7 @@ export async function POST(request: NextRequest) {
             <p>Um Ihr Konto zu aktivieren, bestätigen Sie bitte Ihre E-Mail-Adresse:</p>
             
             <div style="text-align: center; margin: 30px 0;">
-              <a href="${verificationLink}" 
+              <a href="${safeLink}" 
                  style="background: #3b82f6; color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
                 E-Mail bestätigen
               </a>
@@ -68,7 +91,7 @@ export async function POST(request: NextRequest) {
             
             <p style="font-size: 14px; color: #6b7280;">
               Falls der Button nicht funktioniert, kopieren Sie diesen Link in Ihren Browser:<br>
-              <a href="${verificationLink}" style="color: #3b82f6; word-break: break-all;">${verificationLink}</a>
+              <a href="${safeLink}" style="color: #3b82f6; word-break: break-all;">${safeLink}</a>
             </p>
           </div>
           

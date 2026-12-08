@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useRef } from "react";
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
       formData.append('image', file);
       formData.append('disziplin', disziplin);
 
-      const response = await fetch('/api/schiessnachweis-ocr', {
+      const response = await authFetch('/api/schiessnachweis-ocr', { timeoutMs: 90000,
         method: 'POST',
         body: formData
       });

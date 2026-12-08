@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 
 interface StartgebührData {
   verein: string;
@@ -33,6 +34,7 @@ export default function StartgebührenPage() {
   const [saisons, setSaisons] = useState<{id: string, name: string}[]>([]);
   const [startgebühren, setStartgebühren] = useState<StartgebührData[]>([]);
   const [loading, setLoading] = useState(false);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [showAbgesagte, setShowAbgesagte] = useState(false);
 
   useEffect(() => {
@@ -60,17 +62,19 @@ export default function StartgebührenPage() {
   }, [selectedSaison, hasKMAccess, authLoading]);
 
   const loadData = async () => {
+    setLadeFehler(null);
     setLoading(true);
     try {
       // Lade Schützen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const { collection, query, orderBy } = await import('firebase/firestore');
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
       const { db } = await import('@/lib/firebase/config');
       
       const [clubsRes, disziplinenRes, meldungenRes, shootersSnapshot] = await Promise.all([
         fetch('/api/clubs'),
         fetch('/api/km/disziplinen'),
         authFetch(`/api/km/meldungen?saison=${selectedSaison}`),
-        getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc')))
+        getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')))
       ]);
 
       const schuetzenData = { data: shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) };
@@ -153,7 +157,7 @@ export default function StartgebührenPage() {
       setStartgebühren(startgebührenArray);
     } catch (error) {
       logError('Fehler beim Laden:', error);
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden.', variant: 'destructive' });
+      setLadeFehler('Schützen, Meldungen oder Disziplinen konnten nicht geladen werden.');
     } finally {
       setLoading(false);
     }
@@ -262,6 +266,13 @@ export default function StartgebührenPage() {
     );
   }
 
+  if (ladeFehler) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={loadData} />
+      </div>
+    );
+  }
   return (
     <div className="container py-8 max-w-6xl mx-auto">
       <div className="flex items-center gap-4 mb-6">

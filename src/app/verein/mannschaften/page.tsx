@@ -1,7 +1,7 @@
 
 // /app/verein/mannschaften/page.tsx
 "use client";
-import React, { useState, useEffect, FormEvent, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, FormEvent, useMemo, useCallback, useRef } from 'react';
 import { logError, logWarn, getErrorMessage } from '@/lib/utils/secure-logger';
 import { formatGender } from '@/lib/utils/altersklassen';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -41,11 +41,13 @@ import type { Season, League, Club, Team, Shooter, TeamValidationInfo, Firestore
 import { MAX_SHOOTERS_PER_TEAM, getDisciplineCategory } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
 import {
-  collection, getDocs, doc, updateDoc, query,
-  where, orderBy, documentId, writeBatch, getDoc as getFirestoreDoc, arrayUnion, arrayRemove, setDoc
+  collection, doc, updateDoc, query,
+  where, orderBy, documentId, writeBatch, getDoc as getFirestoreDoc, arrayUnion, arrayRemove
 } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
+import { authFetch } from '@/lib/auth/authFetch';
 
 const SEASONS_COLLECTION = "seasons";
 const LEAGUES_COLLECTION = "rwk_leagues";
@@ -86,8 +88,16 @@ export default function VereinMannschaftenPage() {
   const [isLoadingPageData, setIsLoadingPageData] = useState(true);
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
   const [isLoadingDialogData, setIsLoadingDialogData] = useState(false);
+  // Fehler beim Laden der Dialogdaten: Speichern bleibt gesperrt, bis erneut geladen wurde
+  const [dialogLoadError, setDialogLoadError] = useState<string | null>(null);
+  // Fehler beim Prüfen der Ergebnisse: Bearbeiten/Löschen bleibt im Zweifel gesperrt
+  const [resultsCheckFailed, setResultsCheckFailed] = useState(false);
+  const [teamsLoadError, setTeamsLoadError] = useState<string | null>(null);
+  const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
   const [isDeletingTeam, setIsDeletingTeam] = useState(false);
+  const teamsRequestIdRef = useRef(0);
+  const dialogRequestIdRef = useRef(0);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [currentTeam, setCurrentTeam] = useState<Partial<Team> & { id?: string } | null>(null);
@@ -143,10 +153,11 @@ export default function VereinMannschaftenPage() {
   const fetchInitialData = useCallback(async () => {
 
     setIsLoadingPageData(true);
+    setInitialLoadError(null);
     try {
-      const seasonsSnapshotPromise = getDocs(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc")));
-      const leaguesSnapshotPromise = getDocs(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc")));
-      const clubsSnapshotPromise = getDocs(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
+      const seasonsSnapshotPromise = getDocsRobust(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc")));
+      const leaguesSnapshotPromise = getDocsRobust(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc")));
+      const clubsSnapshotPromise = getDocsRobust(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
 
       const [seasonsSnapshot, leaguesSnapshot, clubsSnapshot] = await Promise.all([
         seasonsSnapshotPromise, leaguesSnapshotPromise, clubsSnapshotPromise
@@ -170,6 +181,7 @@ export default function VereinMannschaftenPage() {
 
     } catch (error) {
       logError("VMP DEBUG: fetchInitialData - Error fetching initial page data:", error);
+      setInitialLoadError((error as Error).message || 'Unbekannter Fehler');
       toast({ title: "Fehler Basisdaten", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsLoadingPageData(false);
@@ -223,7 +235,9 @@ export default function VereinMannschaftenPage() {
       return;
     }
 
+    const requestId = ++teamsRequestIdRef.current;
     setIsLoadingTeams(true);
+    setTeamsLoadError(null);
     try {
       const selectedSeasonData = allSeasons.find(s => s.id === selectedSeasonId);
       if (!selectedSeasonData?.competitionYear) {
@@ -244,7 +258,8 @@ export default function VereinMannschaftenPage() {
 
 
       const teamsQuery = query(collection(db, TEAMS_COLLECTION), ...teamsQueryConstraints, orderBy("name", "asc"));
-      const querySnapshot = await getDocs(teamsQuery);
+      const querySnapshot = await getDocsRobust(teamsQuery);
+      if (requestId !== teamsRequestIdRef.current) return; // veraltete Antwort verwerfen
       let fetchedTeams = querySnapshot.docs.map(d => ({ id: d.id, ...d.data(), shooterIds: (d.data().shooterIds || []) as string[] } as Team));
       
       // Client-seitiger Filter: Nur Teams anzeigen, die zur Disziplin der Saison passen
@@ -271,11 +286,13 @@ export default function VereinMannschaftenPage() {
       setTeamsOfActiveClub(fetchedTeams);
 
     } catch (error) {
+      if (requestId !== teamsRequestIdRef.current) return;
       logError("VMP DEBUG: fetchTeamsForClubAndSeason - Error:", error);
       toast({ title: "Fehler Mannschaftsladung", description: (error as Error).message, variant: "destructive" });
       setTeamsOfActiveClub([]);
+      setTeamsLoadError((error as Error).message || 'Unbekannter Fehler');
     } finally {
-      setIsLoadingTeams(false);
+      if (requestId === teamsRequestIdRef.current) setIsLoadingTeams(false);
     }
   }, [activeClubId, selectedSeasonId, selectedLeagueIdFilter, allSeasons, toast]);
 
@@ -297,8 +314,8 @@ export default function VereinMannschaftenPage() {
     try {
       // Vereinszuordnung: clubId (aktuell) + kmClubId (Altdaten). rwkClubId existiert real nicht.
       const [s1, s3] = await Promise.all([
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', activeClubId))),
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', activeClubId)))
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', activeClubId))),
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', activeClubId)))
       ]);
 
       const uniqueShooters = new Map<string, Shooter>();
@@ -312,7 +329,9 @@ export default function VereinMannschaftenPage() {
 
       setAllClubShootersForDisplay(Array.from(uniqueShooters.values()));
     } catch (error) {
+      // Bestehende Anzeige bleibt unverändert (keine leere Liste als Ersatz)
       logError('Fehler beim Laden der Schützen für Anzeige:', error);
+      toast({ title: "Schützen konnten nicht geladen werden", description: "Die Schützenanzeige ist möglicherweise unvollständig. Bitte Seite neu laden.", variant: "destructive" });
     }
   };
 
@@ -352,7 +371,7 @@ export default function VereinMannschaftenPage() {
             where('teamId', 'in', block),
             where('competitionYear', '==', currentSeason.competitionYear)
           );
-          const scoresSnapshot = await getDocs(scoresQuery);
+          const scoresSnapshot = await getDocsRobust(scoresQuery);
           scoresSnapshot.docs.forEach(d => {
             const data = d.data();
             if (data.teamId) teamsWithResultsSet.add(data.teamId);
@@ -361,8 +380,12 @@ export default function VereinMannschaftenPage() {
       }
 
       setTeamsWithResults(teamsWithResultsSet);
+      setResultsCheckFailed(false);
     } catch (error) {
+      // Im Zweifel sperren: alle Mannschaften gelten als "hat Ergebnisse", bis die Prüfung gelingt
       logError('Fehler beim Prüfen der Ergebnisse:', error);
+      setTeamsWithResults(new Set(teamsOfActiveClub.map(t => t.id).filter(Boolean) as string[]));
+      setResultsCheckFailed(true);
     }
   }, [selectedSeasonId, teamsOfActiveClub, allSeasons]);
 
@@ -380,20 +403,24 @@ export default function VereinMannschaftenPage() {
     if (!isFormOpen || !clubIdForDialog || compYearForDialog === undefined) {
       setAllClubShootersForDialog([]);
       setAllTeamsForValidation([]);
+      setDialogLoadError(null);
       setIsLoadingDialogData(false);
       return;
     }
 
+    const requestId = ++dialogRequestIdRef.current;
     setIsLoadingDialogData(true);
+    setDialogLoadError(null);
     try {
       const teamsForYearQuery = query(collection(db, TEAMS_COLLECTION), where("competitionYear", "==", compYearForDialog));
 
       // Vereinszuordnung: clubId (aktuell) + kmClubId (Altdaten). rwkClubId existiert real nicht.
       const [s1, s3, teamsForYearSnapshot] = await Promise.all([
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', clubIdForDialog))),
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', clubIdForDialog))),
-        getDocs(teamsForYearQuery)
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', clubIdForDialog))),
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', clubIdForDialog))),
+        getDocsRobust(teamsForYearQuery)
       ]);
+      if (requestId !== dialogRequestIdRef.current) return; // veraltete Antwort verwerfen
 
       const uniqueShooters = new Map<string, Shooter>();
       [s1, s3].forEach(snapshot => {
@@ -422,10 +449,15 @@ export default function VereinMannschaftenPage() {
       setAllTeamsForValidation(teamsForValidationData);
 
     } catch (error) {
+      if (requestId !== dialogRequestIdRef.current) return;
       logError("VMP DIALOG DEBUG: Error fetching dialog data:", error);
+      // Keine leere Liste als Ersatz: Formular bleibt gesperrt, bis erneut geladen wurde
+      setAllClubShootersForDialog([]);
+      setAllTeamsForValidation([]);
+      setDialogLoadError((error as Error).message || 'Unbekannter Fehler');
       toast({title: "Fehler Dialogdaten", description: (error as Error).message, variant: "destructive"});
     } finally {
-      setIsLoadingDialogData(false);
+      if (requestId === dialogRequestIdRef.current) setIsLoadingDialogData(false);
     }
   }, [isFormOpen, activeClubId, selectedSeasonId, allSeasons, allLeagues, toast]);
 
@@ -442,11 +474,10 @@ export default function VereinMannschaftenPage() {
         const persistedIds = teamBeingEdited?.shooterIds || currentTeam?.shooterIds || [];
         setPersistedShooterIdsForTeam(persistedIds);
 
-        // Filter persisted IDs to only include those available in allClubShootersForDialog
-        const validInitialShooterIds = persistedIds.filter(shooterId =>
-            allClubShootersForDialog.some(shooter => shooter.id === shooterId)
-        );
-        setSelectedShooterIdsInForm(validInitialShooterIds);
+        // Alle gespeicherten Schützen bleiben ausgewählt, auch wenn sie nicht zu den geladenen
+        // Vereinsschützen gehören (sie werden im Formular als "nicht im Verein gefunden" angezeigt
+        // und nur entfernt, wenn der Nutzer sie ausdrücklich entfernt).
+        setSelectedShooterIdsInForm(persistedIds);
 
     } else if (isFormOpen && formMode === 'new') {
         setSelectedShooterIdsInForm([]);
@@ -584,6 +615,8 @@ export default function VereinMannschaftenPage() {
   
   const handleSubmitTeamForm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmittingForm) return; // Doppelklick verhindern
+    setIsSubmittingForm(true);
     
     if (!isVereinsvertreter) { 
       toast({ title: "Keine Berechtigung", variant: "destructive" }); 
@@ -599,19 +632,29 @@ export default function VereinMannschaftenPage() {
 
     // Bei laufender Saison: Speichert nur Kontaktdaten
     if (isReadOnly && !isAdmin) {
-      const teamDocRef = doc(db, TEAMS_COLLECTION, currentTeam.id!);
-      updateDoc(teamDocRef, {
-        captainName: currentTeam.captainName?.trim() || '',
-        captainEmail: currentTeam.captainEmail?.trim() || '',
-        captainPhone: currentTeam.captainPhone?.trim() || '',
-      }).then(() => {
+      try {
+        const teamDocRef = doc(db, TEAMS_COLLECTION, currentTeam.id!);
+        await updateDoc(teamDocRef, {
+          captainName: currentTeam.captainName?.trim() || '',
+          captainEmail: currentTeam.captainEmail?.trim() || '',
+          captainPhone: currentTeam.captainPhone?.trim() || '',
+        });
         toast({ title: "✅ Kontaktdaten gespeichert", description: "Mannschaftsführer-Daten wurden aktualisiert.", duration: 4000 });
         setIsFormOpen(false);
         setCurrentTeam(null);
         fetchTeamsForClubAndSeason();
-      }).catch((error) => {
+      } catch (error: any) {
         toast({ title: "Fehler", description: error.message, variant: "destructive" });
-      });
+      } finally {
+        setIsSubmittingForm(false);
+      }
+      return;
+    }
+
+    // Ohne vollständig geladene Vereinsschützen und Mannschaften nicht speichern (sonst Datenverlust)
+    if (isLoadingDialogData || dialogLoadError) {
+      toast({ title: "Daten nicht vollständig geladen", description: "Die Schützen- und Mannschaftsdaten fehlen noch. Bitte zuerst erneut laden.", variant: "destructive" });
+      setIsSubmittingForm(false);
       return;
     }
 
@@ -693,7 +736,8 @@ export default function VereinMannschaftenPage() {
       } else {
         duplicateQuery = query(teamsCollectionRef, ...baseDuplicateConditions);
       }
-      const duplicateSnapshot = await getDocs(duplicateQuery);
+      // Schlägt die Prüfung fehl, wird nicht gespeichert (Fehler landet im catch unten)
+      const duplicateSnapshot = await getDocsRobust(duplicateQuery);
       if (!duplicateSnapshot.empty) {
         toast({ title: "Doppelter Mannschaftsname", description: `Eine Mannschaft mit diesem Namen existiert bereits für diesen Verein und dieses Wettkampfjahr.`, variant: "destructive", duration: 8000});
         setIsSubmittingForm(false); 
@@ -705,7 +749,12 @@ export default function VereinMannschaftenPage() {
       const originalShooterIds = formMode === 'edit' ? persistedShooterIdsForTeam : [];
       
       const shootersToAdd = selectedShooterIdsInForm.filter(id => !originalShooterIds.includes(id));
-      const shootersToRemove = originalShooterIds.filter(id => !selectedShooterIdsInForm.includes(id) && allClubShootersForDialog.some(s => s.id === id));
+      // Nur ausdrücklich abgewählte Schützen entfernen (nicht alle, die in der Liste fehlen)
+      const shootersToRemove = originalShooterIds.filter(id => !selectedShooterIdsInForm.includes(id));
+
+      // Team und Schützen-Zuordnung in EINEM Batch (atomar, Dokument-ID vorab erzeugt)
+      const speicherBatch = writeBatch(db);
+      let emailNachSpeichern: (() => Promise<void>) | null = null;
       
       // SCHRITT 1: Team erstellen/aktualisieren
       if (formMode === 'new') {
@@ -713,9 +762,10 @@ export default function VereinMannschaftenPage() {
         teamIdForShooterUpdates = newTeamRef.id;
         const { id, ...dataForNewTeam } = teamDataToSave; 
         const teamData = {...dataForNewTeam, shooterIds: selectedShooterIdsInForm, leagueId: null, leagueType: currentTeam.leagueType || null };
-        await setDoc(newTeamRef, teamData);
+        speicherBatch.set(newTeamRef, teamData);
         
-        // E-Mail-Benachrichtigung senden
+        // E-Mail-Benachrichtigung: erst nach erfolgreichem Speichern, im Hintergrund mit Zeitlimit
+        emailNachSpeichern = async () => {
         try {
           const clubName = allClubsGlobal.find(c => c.id === activeClubId)?.name || 'Unbekannter Verein';
           const seasonName = allSeasons.find(s => s.id === selectedSeasonId)?.name || 'Unbekannte Saison';
@@ -755,56 +805,68 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
           }
           emailData.append('recipients', JSON.stringify(recipients));
           
-          await fetch('/api/send-email', {
+          await authFetch('/api/send-email', {
             method: 'POST',
-            body: emailData
+            body: emailData,
+            signal: AbortSignal.timeout(10000)
           });
         } catch (emailError) {
           logWarn('E-Mail-Benachrichtigung fehlgeschlagen:', getErrorMessage(emailError));
         }
-        
-        toast({ 
-          title: "✅ Mannschaft erfolgreich erstellt!", 
-          description: `"${dataForNewTeam.name}" wurde angelegt und ist jetzt in der Liste sichtbar.`,
-          duration: 5000,
-          className: "border-green-500 bg-green-50"
-        });
+        };
       } else if (formMode === 'edit' && currentTeam.id) {
         teamIdForShooterUpdates = currentTeam.id;
         const teamDocRef = doc(db, TEAMS_COLLECTION, teamIdForShooterUpdates);
         const { id, ...dataForTeamUpdate } = teamDataToSave; 
-        await updateDoc(teamDocRef, {...dataForTeamUpdate, shooterIds: selectedShooterIdsInForm} as Partial<Team>);
-        toast({ 
-          title: "✅ Mannschaft erfolgreich gespeichert!", 
-          description: `"${dataForTeamUpdate.name}" wurde aktualisiert und Änderungen sind sofort sichtbar.`,
-          duration: 5000,
-          className: "border-green-500 bg-green-50"
-        });
+        // shooterIds nur über arrayUnion/arrayRemove ändern (keine komplette Liste überschreiben).
+        // Beide Operationen auf demselben Feld gehen nicht in einem update, daher zwei Schreibvorgänge im Batch.
+        const { shooterIds: _ignoriert, ...felderOhneSchuetzen } = dataForTeamUpdate;
+        speicherBatch.update(teamDocRef, {
+          ...felderOhneSchuetzen,
+          ...(shootersToAdd.length > 0 ? { shooterIds: arrayUnion(...shootersToAdd) } : {}),
+        } as any);
+        if (shootersToRemove.length > 0) {
+          speicherBatch.update(teamDocRef, { shooterIds: arrayRemove(...shootersToRemove) });
+        }
       } else {
-        setIsSubmittingForm(false);
         throw new Error("Invalid form mode or missing team ID for edit.");
       }
       
-      // SCHRITT 2: Schützen-Zuordnung aktualisieren.
-      // Validierung über die bereits geladenen Vereinsschützen (keine Einzel-Reads).
-      // Updates gebündelt in einem writeBatch (atomar, ein Round-Trip statt N).
+      // SCHRITT 2: Schützen-Zuordnung (teamIds) im selben Batch.
+      // Nur Schützen, die zu den geladenen Vereinsschützen gehören, werden angefasst.
       const bekannteShooterIds = new Set(allClubShootersForDialog.map(s => s.id));
       const validShootersToAdd = shootersToAdd.filter(id => bekannteShooterIds.has(id));
       const validShootersToRemove = shootersToRemove.filter(id => bekannteShooterIds.has(id));
 
-      if (validShootersToAdd.length > 0 || validShootersToRemove.length > 0) {
-        const shooterBatch = writeBatch(db);
-        for (const shooterId of validShootersToAdd) {
-          shooterBatch.update(doc(db, SHOOTERS_COLLECTION, shooterId), {
-            teamIds: arrayUnion(teamIdForShooterUpdates),
-          });
-        }
-        for (const shooterId of validShootersToRemove) {
-          shooterBatch.update(doc(db, SHOOTERS_COLLECTION, shooterId), {
-            teamIds: arrayRemove(teamIdForShooterUpdates),
-          });
-        }
-        await shooterBatch.commit();
+      for (const shooterId of validShootersToAdd) {
+        speicherBatch.update(doc(db, SHOOTERS_COLLECTION, shooterId), {
+          teamIds: arrayUnion(teamIdForShooterUpdates),
+        });
+      }
+      for (const shooterId of validShootersToRemove) {
+        speicherBatch.update(doc(db, SHOOTERS_COLLECTION, shooterId), {
+          teamIds: arrayRemove(teamIdForShooterUpdates),
+        });
+      }
+      await speicherBatch.commit();
+
+      // Erfolgsmeldung erst nach dem Commit
+      if (formMode === 'new') {
+        toast({ 
+          title: "✅ Mannschaft erfolgreich erstellt!", 
+          description: `"${teamDataToSave.name}" wurde angelegt und ist jetzt in der Liste sichtbar.`,
+          duration: 5000,
+          className: "border-green-500 bg-green-50"
+        });
+        // E-Mail im Hintergrund, Dialog und Speichern hängen nicht davon ab
+        if (emailNachSpeichern) void emailNachSpeichern();
+      } else {
+        toast({ 
+          title: "✅ Mannschaft erfolgreich gespeichert!", 
+          description: `"${teamDataToSave.name}" wurde aktualisiert und Änderungen sind sofort sichtbar.`,
+          duration: 5000,
+          className: "border-green-500 bg-green-50"
+        });
       }
       setIsFormOpen(false);
       setCurrentTeam(null);
@@ -1041,6 +1103,20 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
     );
   }
 
+  if (initialLoadError) {
+    return (
+      <div className="p-6">
+        <Card className="border-destructive bg-destructive/5">
+          <CardHeader><CardTitle className="text-destructive flex items-center"><AlertTriangle className="mr-2 h-5 w-5" /> Basisdaten konnten nicht geladen werden</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm">Bitte Internetverbindung prüfen und erneut versuchen. ({initialLoadError})</p>
+            <Button type="button" onClick={() => fetchInitialData()}>Erneut versuchen</Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   if (contextPermissionError) {
     return (
         <div className="p-6">
@@ -1203,7 +1279,25 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
         </CardHeader>
         <CardContent>
           {isLoadingTeams && activeClubId && selectedSeasonId && <div className="flex justify-center py-8"><Loader2 className="h-8 w-8 animate-spin text-primary" /><p className="ml-2">Lade Mannschaften...</p></div>}
-          {!isLoadingTeams && teamsOfActiveClub.length === 0 && activeClubId && selectedSeasonId && (
+          {resultsCheckFailed && !isAdmin && activeClubId && selectedSeasonId && (
+        <Alert variant="destructive" className="my-4">
+          <AlertTriangle className="h-4 w-4" />
+          <UiAlertDescription className="flex flex-col gap-2">
+            <span>Die Prüfung, ob Ergebnisse vorliegen, ist fehlgeschlagen. Bearbeiten und Löschen ist vorsichtshalber gesperrt.</span>
+            <Button type="button" size="sm" className="w-fit" onClick={() => checkTeamsWithResults()}>Erneut prüfen</Button>
+          </UiAlertDescription>
+        </Alert>
+      )}
+      {!isLoadingTeams && teamsLoadError && activeClubId && selectedSeasonId && (
+        <Alert variant="destructive" className="my-4">
+          <AlertTriangle className="h-4 w-4" />
+          <UiAlertDescription className="flex flex-col gap-2">
+            <span>Die Mannschaften konnten nicht geladen werden ({teamsLoadError}). Es handelt sich nicht um eine leere Liste.</span>
+            <Button type="button" size="sm" className="w-fit" onClick={() => fetchTeamsForClubAndSeason()}>Erneut versuchen</Button>
+          </UiAlertDescription>
+        </Alert>
+      )}
+      {!isLoadingTeams && !teamsLoadError && teamsOfActiveClub.length === 0 && activeClubId && selectedSeasonId && (
             <div className="p-4 text-center text-muted-foreground bg-secondary/30 rounded-md">
               <AlertTriangle className="mx-auto h-8 w-8 text-primary/70 mb-2" />
               <p>{`Keine Mannschaften für die aktuelle Auswahl gefunden.`}</p>
@@ -1432,7 +1526,7 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                     const form = document.getElementById('team-form') as HTMLFormElement;
                     if (form) form.requestSubmit();
                   }}
-                  disabled={isSubmittingForm || isLoadingDialogData}
+                  disabled={isSubmittingForm || isLoadingDialogData || (!!dialogLoadError && !(isReadOnly && !isAdmin))}
                   className="flex-1 sm:flex-none"
                 >
                   {isSubmittingForm && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1596,10 +1690,13 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                       <div className="flex flex-wrap gap-2">
                         {selectedShooterIdsInForm.map(shooterId => {
                           const shooter = allClubShootersForDialog.find(s => s.id === shooterId);
-                          if (!shooter) return null;
                           return (
                             <div key={shooterId} className="flex items-center gap-1 bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs">
-                              <span>{shooter.firstName && shooter.lastName ? `${shooter.firstName} ${shooter.lastName}` : shooter.name}</span>
+                              <span>{shooter
+                                ? (shooter.firstName && shooter.lastName ? `${shooter.firstName} ${shooter.lastName}` : shooter.name)
+                                : (isLoadingDialogData || dialogLoadError
+                                    ? 'Schütze (wird geladen)'
+                                    : `Schütze nicht im Verein gefunden (${shooterId.slice(0, 6)}…)`)}</span>
                               <button
                                 type="button"
                                 onClick={() => handleShooterSelectionChange(shooterId, false)}
@@ -1625,7 +1722,12 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                     />
                   </div>
                   
-                  {isLoadingDialogData ? (
+                  {dialogLoadError && !isLoadingDialogData ? (
+                     <div className="flex flex-col items-center justify-center gap-2 p-4 h-40 border border-destructive rounded-md bg-destructive/5 text-sm text-center">
+                       <p className="text-destructive">Schützen und Mannschaften konnten nicht geladen werden. Speichern ist gesperrt.</p>
+                       <Button type="button" size="sm" onClick={() => fetchDialogData()}>Erneut laden</Button>
+                     </div>
+                  ) : isLoadingDialogData ? (
                      <div className="flex items-center justify-center p-4 h-40 border rounded-md bg-muted/30">
                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
                        <p className="ml-2">Lade Schützen...</p>

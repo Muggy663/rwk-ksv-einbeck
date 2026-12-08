@@ -12,6 +12,7 @@ import { ArrowLeft, Download, Upload, FileText, Settings } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { David21Service } from '@/lib/services/david21-service';
 import { authFetch } from '@/lib/auth/authFetch';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 
 export default function David21Page() {
   const router = useRouter();
@@ -32,15 +33,19 @@ export default function David21Page() {
   const [loading, setLoading] = useState(false);
   const [startlisten, setStartlisten] = useState<any[]>([]);
   const [selectedStartliste, setSelectedStartliste] = useState<any>(null);
+  const [startlistenFehler, setStartlistenFehler] = useState<string | null>(null);
+  const [startlistenVersuch, setStartlistenVersuch] = useState(0);
 
   React.useEffect(() => {
     const loadStartlisten = async () => {
+      setStartlistenFehler(null);
       try {
         // Lade direkt aus Firebase km_startlisten_v2
-        const { getDocs, collection } = await import('firebase/firestore');
+        const { collection } = await import('firebase/firestore');
+        const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
         const { db } = await import('@/lib/firebase/config');
         
-        const startlistenSnapshot = await getDocs(collection(db, 'km_startlisten_v2'));
+        const startlistenSnapshot = await getDocsRobust(collection(db, 'km_startlisten_v2'));
         const startlistenData = startlistenSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -49,6 +54,7 @@ export default function David21Page() {
         setStartlisten(startlistenData.sort((a, b) => (new Date(b.erstellt?.toDate?.() || b.erstellt) as any) - (new Date(a.erstellt?.toDate?.() || a.erstellt) as any)));
       } catch (error) {
         logError('Fehler beim Laden der Startlisten:', error);
+        setStartlistenFehler('Die gespeicherten Startlisten konnten nicht geladen werden.');
       }
     };
     
@@ -79,7 +85,7 @@ export default function David21Page() {
     loadStartlisten();
     loadSaisons();
     loadDisziplinen();
-  }, []);
+  }, [startlistenVersuch]);
 
   React.useEffect(() => {
     if (exportData.startlisteId) {
@@ -136,7 +142,9 @@ export default function David21Page() {
         
         alert(`Export erfolgreich! ${result.teilnehmerAnzahl} Teilnehmer exportiert.`);
       } else {
-        alert('Export fehlgeschlagen: ' + result.error);
+        const probleme: { name: string; fehlt: string[] }[] = Array.isArray(result.probleme) ? result.probleme : [];
+        const liste = probleme.map(p => `- ${p.name}: ${p.fehlt.join(', ')}`).join('\n');
+        alert('Export fehlgeschlagen: ' + (result.error || 'Unbekannter Fehler') + (liste ? '\n\n' + liste : ''));
       }
     } catch (error) {
       logError('Export Error:', error);
@@ -182,6 +190,11 @@ export default function David21Page() {
 
   return (
     <div className="container py-8 max-w-7xl mx-auto">
+      {startlistenFehler && (
+        <div className="mb-4">
+          <FehlerKarte meldung={startlistenFehler} onRetry={() => setStartlistenVersuch(v => v + 1)} />
+        </div>
+      )}
       <div className="flex items-center gap-4 mb-6">
         <Button variant="outline" onClick={() => router.back()}>
           <ArrowLeft className="h-4 w-4" />

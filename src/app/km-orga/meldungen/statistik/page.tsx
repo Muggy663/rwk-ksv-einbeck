@@ -4,20 +4,20 @@ import { useState, useEffect } from 'react';
 import { logWarn } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 
 export default function KMMeldungenStatistik() {
-  const { toast } = useToast();
   const { hasFullAccess, loading: authLoading } = useKMAuth();
   const [meldungen, setMeldungen] = useState<any[]>([]);
   const [schuetzen, setSchuetzen] = useState<any[]>([]);
   const [disziplinen, setDisziplinen] = useState<any[]>([]);
   const [clubs, setClubs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [selectedYear, setSelectedYear] = useState(2026);
 
   useEffect(() => {
@@ -27,18 +27,23 @@ export default function KMMeldungenStatistik() {
   }, [hasFullAccess, authLoading, selectedYear]);
 
   const loadData = async () => {
+    setLadeFehler(null);
     try {
       // Lade Schützen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const { collection, query, orderBy } = await import('firebase/firestore');
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
       const { db } = await import('@/lib/firebase/config');
       
       const [meldungenRes, shootersSnapshot, disziplinenRes, clubsRes] = await Promise.all([
         authFetch(`/api/km/meldungen?jahr=${selectedYear}`),
-        getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
+        getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
         fetch('/api/km/disziplinen'),
         fetch('/api/clubs')
       ]);
       
+      if (!meldungenRes.ok || !disziplinenRes.ok || !clubsRes.ok) {
+        throw new Error('Antwort der API unvollständig');
+      }
       const schuetzenData = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -61,7 +66,7 @@ export default function KMMeldungenStatistik() {
         setClubs(data.data || []);
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden', variant: 'destructive' });
+      setLadeFehler('Schützen oder Meldungen konnten nicht geladen werden.');
     } finally {
       setLoading(false);
     }
@@ -125,6 +130,13 @@ export default function KMMeldungenStatistik() {
     return stats;
   };
 
+  if (ladeFehler) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={loadData} />
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="container py-8 max-w-6xl mx-auto">

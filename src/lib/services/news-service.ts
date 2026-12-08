@@ -1,6 +1,7 @@
 import { db } from '@/lib/firebase/config';
 import { logError } from '@/lib/utils/secure-logger';
-import { collection, addDoc, updateDoc, deleteDoc, doc, getDocs, query, where, orderBy, limit, Timestamp } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, limit, Timestamp } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { auditLogService } from './audit-service';
 
 export interface NewsArticle {
@@ -98,7 +99,7 @@ class NewsService {
         orderBy('createdAt', 'desc')
       );
       
-      const snapshot = await getDocs(articlesQuery);
+      const snapshot = await getDocsRobust(articlesQuery);
       
       return this.mapArticles(snapshot);
     } catch (error) {
@@ -119,13 +120,12 @@ class NewsService {
         limit(limitCount)
       );
       
-      const snapshot = await getDocs(articlesQuery);
+      const snapshot = await getDocsRobust(articlesQuery);
       
       return this.mapArticles(snapshot);
     } catch (error) {
       logError('Fehler beim Laden der veröffentlichten News-Artikel:', error);
-      // Leeres Array zurückgeben statt Fehler zu werfen
-      return [];
+      throw error;
     }
   }
 
@@ -141,7 +141,7 @@ class NewsService {
         orderBy('publishedAt', 'desc')
       );
       
-      const snapshot = await getDocs(articlesQuery);
+      const snapshot = await getDocsRobust(articlesQuery);
       
       return this.mapArticles(snapshot);
     } catch (error) {
@@ -163,7 +163,7 @@ class NewsService {
         limit(limitCount)
       );
       
-      const snapshot = await getDocs(articlesQuery);
+      const snapshot = await getDocsRobust(articlesQuery);
       
       return this.mapArticles(snapshot);
     } catch (error) {
@@ -225,7 +225,7 @@ class NewsService {
         where('__name__', '==', id)
       );
       
-      const snapshot = await getDocs(articlesQuery);
+      const snapshot = await getDocsRobust(articlesQuery);
       
       if (!snapshot.empty) {
         const currentViews = snapshot.docs[0].data().views || 0;

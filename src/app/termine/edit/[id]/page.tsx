@@ -13,7 +13,10 @@ import { ArrowLeft, Save } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase/config';
-import { doc, getDoc, updateDoc, Timestamp, collection, query, getDocs, orderBy } from 'firebase/firestore';
+import { doc, getDocFromServer, updateDoc, Timestamp, collection, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler, istNichtGefunden } from '@/lib/utils/verbindung';
 
 export default function EditEventPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -31,6 +34,8 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
   const [locations, setLocations] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [versuch, setVersuch] = useState(0);
 
   useEffect(() => {
     if (!id) {
@@ -40,9 +45,10 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
 
     const loadEvent = async () => {
       setIsLoading(true);
+      setLadeFehler(null);
       try {
         const eventRef = doc(db, 'events', id);
-        const eventDoc = await getDoc(eventRef);
+        const eventDoc = await getDocFromServer(eventRef);
 
         if (eventDoc.exists()) {
           const data = eventDoc.data();
@@ -59,7 +65,7 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
           setIsKreisverband(data.isKreisverband || false);
 
           const clubsQuery = query(collection(db, 'clubs'), orderBy('name', 'asc'));
-          const clubsSnapshot = await getDocs(clubsQuery);
+          const clubsSnapshot = await getDocsRobust(clubsQuery);
           const clubLocations = clubsSnapshot.docs
             .filter(d => {
               const cd = d.data();
@@ -70,10 +76,7 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
               return cd.shortName ? `${cd.name} (${cd.shortName})` : cd.name;
             });
 
-          const allLocations = clubLocations.length > 0 ? clubLocations : [
-            'Schützenhaus Einbeck', 'Schützenhaus Markoldendorf', 'Schützenhaus Dassel',
-            'Schützenhaus Kreiensen', 'Schützenhaus Salzderhelden'
-          ];
+          const allLocations = clubLocations;
           setLocations(allLocations);
 
           const savedLocation = data.location || '';
@@ -89,17 +92,23 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
         }
       } catch (error) {
         logError('Fehler beim Laden des Termins:', error);
-        toast({ title: 'Fehler', description: 'Termin konnte nicht geladen werden.', variant: 'destructive' });
-        router.push('/termine/verwaltung');
+        if (istNichtGefunden(error)) {
+          toast({ title: 'Fehler', description: 'Termin nicht gefunden.', variant: 'destructive' });
+          router.push('/termine/verwaltung');
+        } else {
+          // Kein Weiterleiten und kein Formular mit leeren Feldern: Fehlerkarte mit "Erneut versuchen"
+          setLadeFehler(behandleLadefehler(error));
+        }
       } finally {
         setIsLoading(false);
       }
     };
 
     loadEvent();
-  }, [id, toast, router]);
+  }, [id, toast, router, versuch]);
 
   const handleSave = async () => {
+    if (ladeFehler) return; // Grunddaten fehlen: nicht speichern
     const finalLocation = location === 'other' ? customLocation : location;
     if (!title || !date || !time || !finalLocation) {
       toast({ title: 'Fehler', description: 'Bitte alle Pflichtfelder ausfüllen.', variant: 'destructive' });
@@ -135,6 +144,21 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
     return (
       <div className="container py-8 max-w-3xl mx-auto space-y-4">
         {[1,2,3].map(i => <div key={i} className="h-10 bg-gray-200 rounded animate-pulse" />)}
+      </div>
+    );
+  }
+
+  if (ladeFehler) {
+    return (
+      <div className="container py-8 max-w-3xl mx-auto space-y-4">
+        <FehlerKarte
+          titel="Termin konnte nicht geladen werden"
+          meldung={ladeFehler}
+          onRetry={() => setVersuch((v) => v + 1)}
+        />
+        <Link href="/termine/verwaltung">
+          <Button variant="outline"><ArrowLeft className="mr-2 h-4 w-4" />Zurück</Button>
+        </Link>
       </div>
     );
   }

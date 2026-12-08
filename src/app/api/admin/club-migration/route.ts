@@ -1,8 +1,11 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { ClubMigrationService } from '@/lib/services/club-migration-service';
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     const body = await request.json();
     const { clubId, action } = body;

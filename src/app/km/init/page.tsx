@@ -262,9 +262,6 @@ export default function KMInit() {
                 <Link href="/km/meldungen">
                   <Button>Erste Meldung erstellen</Button>
                 </Link>
-                <Link href="/km/admin">
-                  <Button variant="outline">Admin-Bereich</Button>
-                </Link>
               </div>
             </div>
           </CardContent>

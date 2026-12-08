@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from 'react';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useToast } from '@/hooks/use-toast';
@@ -44,7 +45,7 @@ export default function AccessRequestsPage() {
   const laden = useCallback(async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(query(collection(db, 'access_requests'), orderBy('createdAt', 'desc')));
+      const snap = await getDocsRobust(query(collection(db, 'access_requests'), orderBy('createdAt', 'desc')));
       setRequests(snap.docs.map((d) => ({ id: d.id, ...d.data() } as AccessRequest)));
     } catch (error) {
       logError('Fehler beim Laden der Zugangs-Anträge:', error);

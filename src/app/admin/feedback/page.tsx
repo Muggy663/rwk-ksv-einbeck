@@ -3,7 +3,8 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase/config';
-import { collection, query, orderBy, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { collection, query, orderBy, deleteDoc, doc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Loader2, Trash2, Star, MessageSquare } from 'lucide-react';
@@ -28,7 +29,7 @@ export default function AdminFeedbackPage() {
   const loadFeedbacks = async () => {
     try {
       const q = query(collection(db, 'feedback'), orderBy('timestamp', 'desc'));
-      const snapshot = await getDocs(q);
+      const snapshot = await getDocsRobust(q);
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setFeedbacks(data);
     } catch (error) {

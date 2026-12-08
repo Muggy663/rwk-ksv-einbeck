@@ -13,7 +13,12 @@ import {
 import { Upload, FileSpreadsheet, AlertCircle, CheckCircle2, Info, Loader2, Users, Building } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, doc, getDoc, setDoc, updateDoc, query, where, orderBy } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, writeBatch, query, where } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { inBloecke } from '@/lib/utils/batch-chunks';
+import { buildShooterIndex, matchMember } from '@/lib/utils/mitglieder-import-match';
 import type { Club } from '@/types/rwk';
 import * as XLSX from 'xlsx';
 
@@ -52,7 +57,7 @@ interface ParsedMember {
   email: string;
   telefon: string;
   matchedShooterId?: string;
-  matchType?: 'mitgliedsnummer' | 'name' | 'neu';
+  matchType?: 'mitgliedsnummer' | 'name' | 'unklar' | 'neu';
   action?: 'update' | 'create' | 'skip';
   skipReason?: string;
 }
@@ -61,7 +66,16 @@ interface ImportResult {
   updated: number;
   created: number;
   skipped: number;
+  /** Fehler je Mitglied: "Name: Meldung" */
   errors: string[];
+}
+
+// Geplante Schreibaktion je Mitglied (Dokument-ID vorab bestimmt, damit Wiederholungen keine Duplikate erzeugen)
+interface PlannedWrite {
+  member: ParsedMember;
+  kind: 'update' | 'create';
+  ref: ReturnType<typeof doc>;
+  data: Record<string, any>;
 }
 
 export default function AdminMitgliederImportPage() {
@@ -70,6 +84,11 @@ export default function AdminMitgliederImportPage() {
   const [selectedClubId, setSelectedClubId] = useState<string>('');
   const [loadingClubs, setLoadingClubs] = useState(true);
   const [clubLoadError, setClubLoadError] = useState<string | null>(null);
+  const [clubsReloadKey, setClubsReloadKey] = useState(0);
+  // Fehler beim Laden der bestehenden Daten vom Server: Import ist dann gesperrt
+  const [datenLadeFehler, setDatenLadeFehler] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const lastFileRef = useRef<File | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -82,14 +101,11 @@ export default function AdminMitgliederImportPage() {
 
   useEffect(() => {
     const fetchClubs = async () => {
+      setLoadingClubs(true);
+      setClubLoadError(null);
       try {
-        // Erst mit orderBy versuchen, Fallback ohne
-        let snap;
-        try {
-          snap = await getDocs(query(collection(db, 'clubs'), orderBy('name', 'asc')));
-        } catch {
-          snap = await getDocs(collection(db, 'clubs'));
-        }
+        // Sortiert wird clientseitig (kein Fallback, der Fehler verschleiern könnte)
+        const snap = await getDocsRobust(collection(db, 'clubs'));
         const loaded = snap.docs
           .map(d => ({ id: d.id, ...d.data() } as Club))
           .filter(c => c.id && c.name)
@@ -101,25 +117,39 @@ export default function AdminMitgliederImportPage() {
         }
       } catch (err) {
         logError('Clubs laden fehlgeschlagen:', err);
-        setClubLoadError(`Fehler: ${err}`);
+        setClubLoadError(ladeFehlerText(err));
         toast({ title: 'Fehler', description: 'Vereine konnten nicht geladen werden.', variant: 'destructive' });
       } finally {
         setLoadingClubs(false);
       }
     };
     fetchClubs();
-  }, [toast]);
+  }, [toast, clubsReloadKey]);
 
   const parseExcel = useCallback(async (file: File) => {
     if (!selectedClubId) {
       toast({ title: 'Verein auswählen', description: 'Bitte zuerst einen Verein auswählen.', variant: 'destructive' });
       return;
     }
+    lastFileRef.current = file;
     setIsParsing(true);
     setImportResult(null);
+    setDatenLadeFehler(null);
     try {
-      // Vereinsnummer des gewählten Vereins laden (z.B. "08-017")
-      const clubSnap = await getDoc(doc(db, 'clubs', selectedClubId));
+      // Bestehende Daten vom SERVER laden; bei Fehler ist der Import gesperrt (kein Abgleich gegen leeren Cache)
+      let clubSnap;
+      let shootersSnap;
+      try {
+        clubSnap = await getDocFromServer(doc(db, 'clubs', selectedClubId));
+        shootersSnap = await getDocsRobust(
+          query(collection(db, 'shooters'), where('clubId', '==', selectedClubId))
+        );
+      } catch (loadErr) {
+        logError('Import: Serverdaten konnten nicht geladen werden:', loadErr);
+        setDatenLadeFehler(ladeFehlerText(loadErr));
+        return;
+      }
+      // Vereinsnummer des gewählten Vereins (z.B. "08-017")
       const clubNumber: string = clubSnap.exists() ? (clubSnap.data().clubNumber || '') : '';
       // Vereinsnummer extrahieren: "08-017" → "017"
       const vereinsnummer = clubNumber ? clubNumber.split('-')[1] || '' : '';
@@ -165,19 +195,17 @@ export default function AdminMitgliederImportPage() {
         return;
       }
 
-      // Schützen des gewählten Vereins laden
-      const shootersSnap = await getDocs(
-        query(collection(db, 'shooters'), where('clubId', '==', selectedClubId))
-      );
-      const shootersByMitgliedsnummer = new Map<string, string>();
-      const shootersByName = new Map<string, string>();
-
-      shootersSnap.docs.forEach(d => {
+      // Index der bestehenden Schützen (Verbandsnummer, Name mit Geburtsjahr)
+      const shooterIndex = buildShooterIndex(shootersSnap.docs.map(d => {
         const data = d.data();
-        if (data.mitgliedsnummer) shootersByMitgliedsnummer.set(data.mitgliedsnummer.trim(), d.id);
-        const fullName = `${(data.firstName || '').trim()} ${(data.lastName || '').trim()}`.toLowerCase().trim();
-        if (fullName.length > 1) shootersByName.set(fullName, d.id);
-      });
+        return {
+          id: d.id,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          mitgliedsnummer: data.mitgliedsnummer ? String(data.mitgliedsnummer) : undefined,
+          birthYear: typeof data.birthYear === 'number' ? data.birthYear : (data.birthYear ? Number(data.birthYear) : null),
+        };
+      }));
 
       const members: ParsedMember[] = [];
 
@@ -213,19 +241,9 @@ export default function AdminMitgliederImportPage() {
           }
         }
 
-        let matchedShooterId: string | undefined;
-        let matchType: ParsedMember['matchType'] = 'neu';
-
-        if (mitgliedsnummer && shootersByMitgliedsnummer.has(mitgliedsnummer)) {
-          matchedShooterId = shootersByMitgliedsnummer.get(mitgliedsnummer);
-          matchType = 'mitgliedsnummer';
-        } else {
-          const nameKey = `${vorname} ${nachname}`.toLowerCase();
-          if (shootersByName.has(nameKey)) {
-            matchedShooterId = shootersByName.get(nameKey);
-            matchType = 'name';
-          }
-        }
+        const match = matchMember({ vorname, nachname, mitgliedsnummer, geburtsjahr }, shooterIndex);
+        const matchedShooterId = match.matchedShooterId;
+        const matchType: ParsedMember['matchType'] = match.matchType;
 
         let action: ParsedMember['action'] = 'create';
         let skipReason: string | undefined;
@@ -233,6 +251,10 @@ export default function AdminMitgliederImportPage() {
         if (status.toLowerCase() !== 'aktiv') {
           action = 'skip';
           skipReason = 'Inaktiv';
+        } else if (match.matchType === 'unklar') {
+          // Unklare Treffer werden weder überschrieben noch neu angelegt (sonst Duplikat)
+          action = 'skip';
+          skipReason = `Unklar: ${match.hinweis}. Bitte manuell prüfen`;
         } else if (matchedShooterId) {
           action = 'update';
         } else {
@@ -283,32 +305,33 @@ export default function AdminMitgliederImportPage() {
   };
 
   const runImport = async () => {
-    if (!selectedClubId) return;
+    if (!selectedClubId || datenLadeFehler) return;
     setIsImporting(true);
+    setConfirmOpen(false);
     const result: ImportResult = { updated: 0, created: 0, skipped: 0, errors: [] };
 
-    for (const member of parsedMembers) {
-      try {
+    try {
+      // 1. Schreibaktionen planen; Dokument-IDs vorab bestimmen (idempotent)
+      const geplant: PlannedWrite[] = [];
+      for (const member of parsedMembers) {
         if (member.action === 'skip') {
           result.skipped++;
           continue;
         }
 
         if (member.action === 'update' && member.matchedShooterId) {
-          const updatePayload: any = { updatedAt: new Date(), source: 'mitcom_import_admin' };
+          const updatePayload: Record<string, any> = { updatedAt: new Date(), source: 'mitcom_import_admin' };
           if (member.geschlecht !== 'unknown') updatePayload.gender = member.geschlecht;
           if (member.geburtsjahr) updatePayload.birthYear = member.geburtsjahr;
           if (member.verbandsnummer) updatePayload.mitgliedsnummer = member.verbandsnummer;
           if (member.email) updatePayload.email = member.email;
-          if (member.telefon) updatePayload.phone = member.telefon;
+          if (member.telefon) updatePayload.telefon = member.telefon; // einheitliches Feld (wie API)
           updatePayload.firstName = member.vorname;
           updatePayload.lastName = member.nachname;
           updatePayload.name = `${member.vorname} ${member.nachname}`;
-
-          await updateDoc(doc(db, 'shooters', member.matchedShooterId), updatePayload);
-          result.updated++;
+          geplant.push({ member, kind: 'update', ref: doc(db, 'shooters', member.matchedShooterId), data: updatePayload });
         } else if (member.action === 'create') {
-          const shooterData: any = {
+          const shooterData: Record<string, any> = {
             firstName: member.vorname,
             lastName: member.nachname,
             name: `${member.vorname} ${member.nachname}`,
@@ -323,35 +346,68 @@ export default function AdminMitgliederImportPage() {
           if (member.geburtsjahr) shooterData.birthYear = member.geburtsjahr;
           if (member.verbandsnummer) shooterData.mitgliedsnummer = member.verbandsnummer;
           if (member.email) shooterData.email = member.email;
-          if (member.telefon) shooterData.phone = member.telefon;
-
-          const newRef = doc(collection(db, 'shooters'));
-          await setDoc(newRef, shooterData);
-          result.created++;
+          if (member.telefon) shooterData.telefon = member.telefon;
+          // Mit Verbandsnummer: feste ID (Wiederholung überschreibt dasselbe Dokument statt ein Duplikat anzulegen)
+          const ref = member.verbandsnummer
+            ? doc(db, 'shooters', `mitcom_${selectedClubId}_${member.verbandsnummer}`)
+            : doc(collection(db, 'shooters'));
+          geplant.push({ member, kind: 'create', ref, data: shooterData });
         }
-      } catch (err) {
-        logError(`Import-Fehler ${member.vorname} ${member.nachname}:`, err);
-        result.errors.push(`${member.vorname} ${member.nachname}`);
       }
+
+      const schreibe = (batch: ReturnType<typeof writeBatch>, w: PlannedWrite) => {
+        if (w.kind === 'update') batch.update(w.ref, w.data);
+        else batch.set(w.ref, w.data, { merge: true });
+      };
+      const zaehle = (w: PlannedWrite) => { if (w.kind === 'update') result.updated++; else result.created++; };
+
+      // 2. In Blöcken zu 400 schreiben; schlägt ein Block fehl, wird jeder Datensatz einzeln wiederholt,
+      //    damit der Fehler dem betroffenen Mitglied zugeordnet werden kann
+      for (const block of inBloecke(geplant)) {
+        try {
+          const batch = writeBatch(db);
+          block.forEach(w => schreibe(batch, w));
+          await batch.commit();
+          block.forEach(zaehle);
+        } catch (blockErr) {
+          logError('Import-Block fehlgeschlagen, Einzelschreibung:', blockErr);
+          for (const w of block) {
+            try {
+              const einzel = writeBatch(db);
+              schreibe(einzel, w);
+              await einzel.commit();
+              zaehle(w);
+            } catch (err) {
+              logError(`Import-Fehler ${w.member.vorname} ${w.member.nachname}:`, err);
+              result.errors.push(`${w.member.vorname} ${w.member.nachname}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      logError('Import abgebrochen:', err);
+      result.errors.push(`Import abgebrochen: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setImportResult(result);
+      // Ergebnis immer anzeigen. Eine Wiederholung erfolgt über "Neuen Import starten" (gleicht neu gegen den Server ab, keine Duplikate)
+      setStep('done');
+      setIsImporting(false);
     }
-
-    setImportResult(result);
-    setStep('done');
-    setIsImporting(false);
-    logInfo(`Admin Mitcom-Import: ${result.updated} aktualisiert, ${result.created} neu, ${result.skipped} übersprungen`);
+    logInfo(`Admin Mitcom-Import: ${result.updated} aktualisiert, ${result.created} neu, ${result.skipped} übersprungen, ${result.errors.length} Fehler`);
   };
-
   const reset = () => {
     setStep('upload');
     setFileName(null);
     setParsedMembers([]);
     setImportResult(null);
+    setDatenLadeFehler(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const toUpdate = parsedMembers.filter(m => m.action === 'update').length;
   const toCreate = parsedMembers.filter(m => m.action === 'create').length;
   const toSkip = parsedMembers.filter(m => m.action === 'skip').length;
+  const toUnclear = parsedMembers.filter(m => m.matchType === 'unklar' && m.action === 'skip').length;
   const selectedClubName = clubs.find(c => c.id === selectedClubId)?.name || '';
 
   return (
@@ -381,9 +437,7 @@ export default function AdminMitgliederImportPage() {
                 <Loader2 className="h-4 w-4 animate-spin" /> Vereine werden geladen...
               </div>
             ) : clubLoadError ? (
-              <div className="text-sm text-red-600 p-2 bg-red-50 rounded border border-red-200">
-                {clubLoadError}
-              </div>
+              <AdminLadeFehler titel="Vereine konnten nicht geladen werden" meldung={clubLoadError} onRetry={() => setClubsReloadKey(k => k + 1)} />
             ) : (
               <select
                 value={selectedClubId}
@@ -407,12 +461,20 @@ export default function AdminMitgliederImportPage() {
                   <p className="font-medium">Import für: <span className="text-primary">{selectedClubName}</span></p>
                   <ul className="list-disc list-inside space-y-0.5 text-blue-700 dark:text-blue-300">
                     <li>Nur <strong>Excel-Dateien (.xls oder .xlsx)</strong> — kein PDF, kein CSV</li>
-                    <li>Matching per Verbandsnummer (bevorzugt) oder Name</li>
+                    <li>Matching per Verbandsnummer (bevorzugt) oder Name + Geburtsjahr; alles andere gilt als unklar und wird nicht überschrieben</li>
                     <li>Bestehende Schützen werden nur ergänzt, nicht überschrieben</li>
                     <li>Inaktive Mitglieder werden übersprungen</li>
                   </ul>
                 </div>
               </div>
+
+              {datenLadeFehler && (
+                <AdminLadeFehler
+                  titel="Bestehende Schützen konnten nicht vom Server geladen werden"
+                  meldung={datenLadeFehler}
+                  onRetry={() => { if (lastFileRef.current) parseExcel(lastFileRef.current); }}
+                />
+              )}
 
               {/* Schritt 1: Upload */}
               {step === 'upload' && (
@@ -458,8 +520,13 @@ export default function AdminMitgliederImportPage() {
                         {toCreate} werden neu angelegt
                       </Badge>
                       <Badge variant="outline" className="bg-gray-50 text-gray-600 border-gray-200">
-                        {toSkip} übersprungen (inaktiv)
+                        {toSkip - toUnclear} übersprungen (inaktiv/anderer Verein)
                       </Badge>
+                      {toUnclear > 0 && (
+                        <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
+                          {toUnclear} unklar (nicht überschrieben)
+                        </Badge>
+                      )}
                     </div>
                     <Button variant="outline" size="sm" onClick={reset}>Andere Datei</Button>
                   </div>
@@ -503,7 +570,8 @@ export default function AdminMitgliederImportPage() {
                               </TableCell>
                               <TableCell className="text-xs text-muted-foreground">
                                 {m.matchType === 'mitgliedsnummer' && '✓ Verbandsnr.'}
-                                {m.matchType === 'name' && '✓ Name'}
+                                {m.matchType === 'name' && '✓ Name + Geburtsjahr'}
+                                {m.matchType === 'unklar' && '? Unklar '}
                                 {m.matchType === 'neu' && '— Neu'}
                                 {m.skipReason && m.skipReason}
                               </TableCell>
@@ -516,7 +584,7 @@ export default function AdminMitgliederImportPage() {
 
                   <div className="flex gap-3 justify-end">
                     <Button variant="outline" onClick={reset} disabled={isImporting}>Abbrechen</Button>
-                    <Button onClick={runImport} disabled={isImporting || (toUpdate + toCreate === 0)}>
+                    <Button onClick={() => setConfirmOpen(true)} disabled={isImporting || !!datenLadeFehler || (toUpdate + toCreate === 0)}>
                       {isImporting ? (
                         <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Importiere...</>
                       ) : (
@@ -527,13 +595,26 @@ export default function AdminMitgliederImportPage() {
                 </div>
               )}
 
+              <ConfirmDialog
+                open={confirmOpen}
+                onOpenChange={setConfirmOpen}
+                onConfirm={runImport}
+                title="Import starten?"
+                description={`Für ${selectedClubName}: ${toUpdate} Schützen werden aktualisiert, ${toCreate} neu angelegt. ${toSkip} werden übersprungen${toUnclear > 0 ? ` (davon ${toUnclear} unklar)` : ''}.`}
+                confirmText="Import starten"
+              />
+
               {/* Schritt 3: Ergebnis */}
               {step === 'done' && importResult && (
                 <div className="space-y-4">
-                  <div className="flex items-center gap-3 p-4 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-lg">
-                    <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />
+                  <div className={`flex items-center gap-3 p-4 border rounded-lg ${importResult.errors.length === 0 ? 'bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800' : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300'}`}>
+                    {importResult.errors.length === 0
+                      ? <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />
+                      : <AlertCircle className="h-6 w-6 text-amber-600 shrink-0" />}
                     <div>
-                      <p className="font-medium text-green-800 dark:text-green-200">Import abgeschlossen für {selectedClubName}</p>
+                      <p className="font-medium text-green-800 dark:text-green-200">
+                        {importResult.errors.length === 0 ? 'Import abgeschlossen' : 'Import mit Fehlern beendet'} für {selectedClubName}
+                      </p>
                       <p className="text-sm text-green-700 dark:text-green-300">
                         {importResult.updated} aktualisiert · {importResult.created} neu angelegt · {importResult.skipped} übersprungen
                       </p>

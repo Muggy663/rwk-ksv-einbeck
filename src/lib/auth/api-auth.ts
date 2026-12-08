@@ -161,3 +161,39 @@ export async function requireAdmin(request: Request): Promise<AdminAuthResult> {
   }
   return { ok: true, uid: user.uid, email };
 }
+
+/**
+ * Optionale Anmeldung für öffentliche Listen (z. B. Dokumente): ohne oder mit ungültigem Token
+ * ist der Aufrufer anonym. Admin sieht alles, "berechtigt" (Vereinsvertreter, Mannschaftsführer,
+ * Vorstand, KM-Orga, Rollen im Verein/KV) sieht zusätzlich eingeschränkte Einträge.
+ */
+export async function getOptionalAccess(request: Request): Promise<{
+  uid: string | null;
+  isAdmin: boolean;
+  isAuthorized: boolean;
+}> {
+  const user = await verifyApiAuth(request);
+  if (!user) return { uid: null, isAdmin: false, isAuthorized: false };
+  const email = (user.email || '').toLowerCase();
+  let isAdmin = ADMIN_EMAILS.includes(email);
+  let isAuthorized = isAdmin;
+  try {
+    const snap = await admin.firestore().collection('user_permissions').doc(user.uid).get();
+    const data = snap.exists ? (snap.data() as any) : null;
+    if (data) {
+      if (data.platformRole === 'SUPER_ADMIN') isAdmin = true;
+      if (
+        isAdmin ||
+        ['vereinsvertreter', 'mannschaftsfuehrer', 'vereinsvorstand', 'km_organisator'].includes(data.role) ||
+        (typeof data.kvRole === 'string' && data.kvRole.length > 0) ||
+        (data.kvRoles && Object.keys(data.kvRoles).length > 0) ||
+        (data.clubRoles && Object.keys(data.clubRoles).length > 0)
+      ) {
+        isAuthorized = true;
+      }
+    }
+  } catch {
+    // Bei Fehler gilt der Aufrufer als nicht berechtigt (Fehler führt nie zu mehr Rechten).
+  }
+  return { uid: user.uid, isAdmin, isAuthorized };
+}

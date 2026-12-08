@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -52,7 +53,7 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
       formData.append('discipline', discipline);
       formData.append('shotCount', shotCount.toString());
 
-      const response = await fetch('/api/gemini/analyze-target', {
+      const response = await authFetch('/api/gemini/analyze-target', { timeoutMs: 90000,
         method: 'POST',
         body: formData,
       });

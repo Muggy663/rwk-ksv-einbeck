@@ -16,9 +16,13 @@ import {
   fetchLeagues, 
   fetchClubs, 
   fetchShooterPerformanceData, 
-  fetchTeamComparisonData, 
+  fetchTeamComparisonDataMitWarnungen, 
   fetchGenderDistributionData
 } from '@/lib/services/statistics-service';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
+import { mitZeitlimit } from '@/lib/utils/retry';
+import { durchgangsNummern, liniendiagrammDaten, teamKennzahlen, type TeamKennzahlen } from '@/lib/utils/statistik-aufbereitung';
 {/* CrossSeasonStats-Import entfernt */}
 import { TrendAnalysis } from '@/components/statistics/TrendAnalysis';
 import { IntelligentInsights } from '@/components/ui/intelligent-insights';
@@ -40,155 +44,138 @@ export default function StatistikDashboardPage() {
   
   // Daten-States
   const [shooterData, setShooterData] = useState<any[]>([]);
+  const [shooterReihen, setShooterReihen] = useState<{ key: string; name: string }[]>([]);
   const [teamData, setTeamData] = useState<any[]>([]);
+  const [teamKpi, setTeamKpi] = useState<TeamKennzahlen>({ anzahlGewertet: 0, durchschnitt: null, besteMannschaft: null });
+  const [teamWarnungen, setTeamWarnungen] = useState<string[]>([]);
   const [genderData, setGenderData] = useState<any[]>([]);
   
-  // Loading-States
+  // Loading- und Fehler-States
   const [isLoadingShooterData, setIsLoadingShooterData] = useState<boolean>(false);
   const [isLoadingTeamData, setIsLoadingTeamData] = useState<boolean>(false);
   const [isLoadingGenderData, setIsLoadingGenderData] = useState<boolean>(false);
+  const [shooterFehler, setShooterFehler] = useState<string | null>(null);
+  const [teamFehler, setTeamFehler] = useState<string | null>(null);
+  const [genderFehler, setGenderFehler] = useState<string | null>(null);
+  const [filterFehler, setFilterFehler] = useState<string | null>(null);
+  const [filterVersuch, setFilterVersuch] = useState(0);
+  const [datenVersuch, setDatenVersuch] = useState(0);
   
-  // Lade Saisons beim ersten Rendern
+  // Lade Saisons und Vereine (wiederholbar über filterVersuch)
   useEffect(() => {
-    const loadSeasons = async () => {
-      try {
-        const seasonsData = await fetchSeasons();
+    let aktuell = true;
+    setFilterFehler(null);
+    Promise.all([mitZeitlimit(fetchSeasons(), 60000), mitZeitlimit(fetchClubs(), 60000)])
+      .then(([seasonsData, clubsData]) => {
+        if (!aktuell) return;
         setSeasons(seasonsData);
-        
+        setClubs(clubsData);
         if (seasonsData.length > 0) {
-          setSelectedSeason(seasonsData[0].id);
+          setSelectedSeason(prev => prev || seasonsData[0].id);
         }
-      } catch (error) {
-        logError("Fehler beim Laden der Saisons:", error);
-      }
-    };
-    
-    loadSeasons();
-  }, []);
+      })
+      .catch(error => {
+        if (!aktuell) return;
+        logError("Fehler beim Laden der Saisons/Vereine:", error);
+        setFilterFehler(behandleLadefehler(error));
+      });
+    return () => { aktuell = false; };
+  }, [filterVersuch]);
   
   // Lade Ligen, wenn sich die Saison ändert
   useEffect(() => {
-    const loadLeagues = async () => {
-      if (!selectedSeason) return;
-      
-      try {
-        const leaguesData = await fetchLeagues(selectedSeason);
+    if (!selectedSeason) return;
+    let aktuell = true;
+    mitZeitlimit(fetchLeagues(selectedSeason), 60000)
+      .then(leaguesData => {
+        if (!aktuell) return;
         setLeagues(leaguesData);
         setSelectedLeague('all');
-      } catch (error) {
+      })
+      .catch(error => {
+        if (!aktuell) return;
         logError("Fehler beim Laden der Ligen:", error);
-      }
-    };
-    
-    loadLeagues();
-  }, [selectedSeason]);
+        setFilterFehler(behandleLadefehler(error));
+      });
+    return () => { aktuell = false; };
+  }, [selectedSeason, filterVersuch]);
   
-  // Lade Vereine beim ersten Rendern
-  useEffect(() => {
-    const loadClubs = async () => {
-      try {
-        const clubsData = await fetchClubs();
-        setClubs(clubsData);
-      } catch (error) {
-        logError("Fehler beim Laden der Vereine:", error);
-      }
-    };
-    
-    loadClubs();
-  }, []);
-  
-  // Lade Daten, wenn sich die Filter ändern
+  // Lade Daten, wenn sich die Filter ändern. Veraltete Antworten werden verworfen (aktuell = false).
   useEffect(() => {
     if (!selectedSeason) return;
-    
-    const loadData = async () => {
-      try {
-        // Schützenleistungsdaten laden
-        setIsLoadingShooterData(true);
-        const shooterPerformanceData = await fetchShooterPerformanceData(
-          selectedSeason,
-          selectedLeague !== 'all' ? selectedLeague : undefined,
-          selectedClub !== 'all' ? selectedClub : undefined
-        );
-        
-        // Nur die Top 6 Schützen für das Diagramm verwenden
+    let aktuell = true;
+    const liga = selectedLeague !== 'all' ? selectedLeague : undefined;
+    const verein = selectedClub !== 'all' ? selectedClub : undefined;
+    const GESAMT_ZEITLIMIT = 90000;
+
+    setIsLoadingShooterData(true);
+    setShooterFehler(null);
+    mitZeitlimit(fetchShooterPerformanceData(selectedSeason, liga, verein), GESAMT_ZEITLIMIT)
+      .then(shooterPerformanceData => {
+        if (!aktuell) return;
+        // Nur die Top 6 Schützen (mit mindestens einem Ergebnis) für das Diagramm
         const topShooters = [...shooterPerformanceData]
+          .filter(s => s.roundsShot > 0)
           .sort((a, b) => b.averageScore - a.averageScore)
           .slice(0, 6);
-        
-        // Daten für das Liniendiagramm aufbereiten
-        const formattedShooterData = [];
-        const maxDurchgang = 5; // Maximal 5 Durchgänge
-        
-        for (let dg = 1; dg <= maxDurchgang; dg++) {
-          const dataPoint: any = { name: `DG ${dg}` };
-          
-          topShooters.forEach(shooter => {
-            const key = `dg${dg}`;
-            dataPoint[shooter.shooterId] = shooter.results[key] || null;
-            dataPoint[`${shooter.shooterId}_name`] = shooter.shooterName;
-          });
-          
-          formattedShooterData.push(dataPoint);
-        }
-        
-        setShooterData(formattedShooterData);
-        setIsLoadingShooterData(false);
-      } catch (error) {
+        const { punkte, reihen } = liniendiagrammDaten(topShooters, durchgangsNummern(topShooters));
+        setShooterData(punkte);
+        setShooterReihen(reihen);
+      })
+      .catch(error => {
+        if (!aktuell) return;
         logError("Fehler beim Laden der Schützenleistungsdaten:", error);
-        setIsLoadingShooterData(false);
-      }
-      
-      try {
-        // Mannschaftsvergleichsdaten laden
-        setIsLoadingTeamData(true);
-        const teamComparisonData = await fetchTeamComparisonData(
-          selectedSeason,
-          selectedLeague !== 'all' ? selectedLeague : undefined
+        setShooterFehler(behandleLadefehler(error));
+      })
+      .finally(() => { if (aktuell) setIsLoadingShooterData(false); });
+
+    setIsLoadingTeamData(true);
+    setTeamFehler(null);
+    mitZeitlimit(fetchTeamComparisonDataMitWarnungen(selectedSeason, liga), GESAMT_ZEITLIMIT)
+      .then(({ teams, warnungen }) => {
+        if (!aktuell) return;
+        // Kennzahlen aus der ungekürzten Liste, nur das Diagramm wird auf 8 Teams gekürzt
+        setTeamKpi(teamKennzahlen(teams));
+        setTeamWarnungen(warnungen);
+        setTeamData(
+          teams
+            .filter(team => team.roundsShot > 0)
+            .sort((a, b) => b.averageScore - a.averageScore)
+            .slice(0, 8)
+            .map(team => ({
+              name: team.teamName,
+              durchschnitt: parseFloat(team.averageScore.toFixed(1))
+            }))
         );
-        
-        // Daten für das Balkendiagramm aufbereiten
-        const formattedTeamData = teamComparisonData
-          .filter(team => team.roundsShot > 0) // Nur Teams mit Ergebnissen anzeigen
-          .sort((a, b) => b.averageScore - a.averageScore)
-          .slice(0, 8) // Maximal 8 Teams anzeigen
-          .map(team => ({
-            name: team.teamName,
-            durchschnitt: parseFloat(team.averageScore.toFixed(1))
-          }));
-        
-        setTeamData(formattedTeamData);
-        setIsLoadingTeamData(false);
-      } catch (error) {
+      })
+      .catch(error => {
+        if (!aktuell) return;
         logError("Fehler beim Laden der Mannschaftsvergleichsdaten:", error);
-        setIsLoadingTeamData(false);
-      }
-      
-      try {
-        // Geschlechterverteilungsdaten laden
-        setIsLoadingGenderData(true);
-        const genderDistributionData = await fetchGenderDistributionData(
-          selectedSeason,
-          selectedLeague !== 'all' ? selectedLeague : undefined,
-          selectedClub !== 'all' ? selectedClub : undefined
-        );
-        
-        // Daten für das Kreisdiagramm aufbereiten
-        const formattedGenderData = [
-          { name: 'Männlich', value: genderDistributionData.male },
-          { name: 'Weiblich', value: genderDistributionData.female }
+        setTeamFehler(behandleLadefehler(error));
+      })
+      .finally(() => { if (aktuell) setIsLoadingTeamData(false); });
+
+    setIsLoadingGenderData(true);
+    setGenderFehler(null);
+    mitZeitlimit(fetchGenderDistributionData(selectedSeason, liga, verein), GESAMT_ZEITLIMIT)
+      .then(verteilung => {
+        if (!aktuell) return;
+        const daten = [
+          { name: 'Männlich', value: verteilung.male },
+          { name: 'Weiblich', value: verteilung.female }
         ];
-        
-        setGenderData(formattedGenderData);
-        setIsLoadingGenderData(false);
-      } catch (error) {
+        if (verteilung.unbekannt > 0) daten.push({ name: 'Unbekannt', value: verteilung.unbekannt });
+        setGenderData(daten);
+      })
+      .catch(error => {
+        if (!aktuell) return;
         logError("Fehler beim Laden der Geschlechterverteilungsdaten:", error);
-        setIsLoadingGenderData(false);
-      }
-    };
-    
-    loadData();
-  }, [selectedSeason, selectedLeague, selectedClub]);
+        setGenderFehler(behandleLadefehler(error));
+      })
+      .finally(() => { if (aktuell) setIsLoadingGenderData(false); });
+
+    return () => { aktuell = false; };
+  }, [selectedSeason, selectedLeague, selectedClub, datenVersuch]);
   
   // Funktion zum Exportieren eines Diagramms als PNG
   const tabs = ['performance', 'comparison', 'distribution', 'trend-analysis'];
@@ -241,13 +228,11 @@ export default function StatistikDashboardPage() {
     }
   };
 
-  // KPI-Kennzahlen aus den geladenen Daten ableiten
+  // KPI-Kennzahlen: aus den vollständigen Daten, bei Ladefehler oder fehlenden Daten "–"
   const teamAverage =
-    teamData.length > 0
-      ? (teamData.reduce((s, t) => s + (t.durchschnitt || 0), 0) / teamData.length).toFixed(1)
-      : '–';
-  const bestTeam = teamData.length > 0 ? teamData[0].name : '–';
-  const shooterCount = (genderData[0]?.value || 0) + (genderData[1]?.value || 0);
+    !teamFehler && teamKpi.durchschnitt !== null ? teamKpi.durchschnitt.toFixed(1) : '–';
+  const bestTeam = !teamFehler && teamKpi.besteMannschaft ? teamKpi.besteMannschaft : '–';
+  const shooterCount = genderFehler ? 0 : genderData.reduce((s, g) => s + (g.value || 0), 0);
 
   return (
     <div className="container py-8 max-w-7xl mx-auto">
@@ -291,9 +276,25 @@ export default function StatistikDashboardPage() {
         </div>
         <div className="glass-card rounded-xl border-0 p-4 shadow-sm">
           <p className="text-xs text-muted-foreground">Teams gewertet</p>
-          <p className="mt-1 text-2xl font-bold text-blue-600">{teamData.length || '–'}</p>
+          <p className="mt-1 text-2xl font-bold text-blue-600">{!teamFehler && teamKpi.anzahlGewertet > 0 ? teamKpi.anzahlGewertet : '–'}</p>
         </div>
       </div>
+
+      {!filterFehler && seasons.length === 0 && (
+        <p className="mb-4 rounded-md bg-muted p-3 text-sm text-muted-foreground">
+          Es sind noch keine laufenden oder abgeschlossenen Saisons vorhanden.
+        </p>
+      )}
+      {filterFehler && (
+        <div className="mb-4">
+          <FehlerKarte titel="Saisons, Ligen oder Vereine konnten nicht geladen werden" meldung={filterFehler} onRetry={() => setFilterVersuch(v => v + 1)} />
+        </div>
+      )}
+      {teamWarnungen.length > 0 && (
+        <p className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          Nicht alle Teams konnten ausgewertet werden: {teamWarnungen.join('; ')}
+        </p>
+      )}
 
       <div className="glass-card mb-6 grid grid-cols-1 gap-4 rounded-xl border-0 p-4 shadow-sm md:grid-cols-3">
         <div>
@@ -371,6 +372,8 @@ export default function StatistikDashboardPage() {
                 <div className="h-[400px] w-full flex items-center justify-center">
                   <Skeleton className="h-[350px] w-full" />
                 </div>
+              ) : shooterFehler ? (
+                <FehlerKarte meldung={shooterFehler} onRetry={() => setDatenVersuch(v => v + 1)} />
               ) : shooterData.length > 0 ? (
                 <div id="shooter-performance-chart" className="h-[400px] w-full rounded-xl border bg-background/40 p-3">
                   <ResponsiveContainer width="100%" height="100%">
@@ -380,33 +383,28 @@ export default function StatistikDashboardPage() {
                     >
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="name" />
-                      <YAxis domain={[260, 300]} />
+                      <YAxis domain={['dataMin - 5', 'dataMax + 5']} />
                       <Tooltip 
                         formatter={(value, name) => {
-                          const shooterId = name as string;
-                          const shooterName = shooterData[0][`${shooterId}_name`];
-                          return [value, shooterName];
+                          const reihe = shooterReihen.find(r => r.key === name);
+                          return [value, reihe?.name ?? name];
                         }}
                       />
                       <Legend 
                         formatter={(value) => {
-                          const shooterId = value;
-                          return shooterData[0][`${shooterId}_name`] || value;
+                          return shooterReihen.find(r => r.key === value)?.name || value;
                         }}
                       />
-                      {shooterData.length > 0 && Object.keys(shooterData[0])
-                        .filter(key => !key.includes('name') && key !== 'name')
-                        .map((shooterId, index) => (
-                          <Line 
-                            key={shooterId}
-                            type="monotone" 
-                            dataKey={shooterId} 
-                            stroke={COLORS[index % COLORS.length]} 
-                            name={shooterId}
-                            connectNulls
-                          />
-                        ))
-                      }
+                      {shooterReihen.map((reihe, index) => (
+                        <Line 
+                          key={reihe.key}
+                          type="monotone" 
+                          dataKey={reihe.key} 
+                          stroke={COLORS[index % COLORS.length]} 
+                          name={reihe.key}
+                          connectNulls
+                        />
+                      ))}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -441,6 +439,8 @@ export default function StatistikDashboardPage() {
                 <div className="h-[400px] w-full flex items-center justify-center">
                   <Skeleton className="h-[350px] w-full" />
                 </div>
+              ) : teamFehler ? (
+                <FehlerKarte meldung={teamFehler} onRetry={() => setDatenVersuch(v => v + 1)} />
               ) : teamData.length > 0 ? (
                 <div id="team-comparison-chart" className="h-[400px] w-full rounded-xl border bg-background/40 p-3">
                   <ResponsiveContainer width="100%" height="100%">
@@ -492,7 +492,9 @@ export default function StatistikDashboardPage() {
                 <div className="h-[400px] w-full flex items-center justify-center">
                   <Skeleton className="h-[350px] w-full" />
                 </div>
-              ) : genderData.length > 0 && (genderData[0].value > 0 || genderData[1].value > 0) ? (
+              ) : genderFehler ? (
+                <FehlerKarte meldung={genderFehler} onRetry={() => setDatenVersuch(v => v + 1)} />
+              ) : genderData.some(g => g.value > 0) ? (
                 <div id="gender-distribution-chart" className="h-[400px] w-full flex justify-center rounded-xl border bg-background/40 p-3">
                   <ResponsiveContainer width="100%" height="100%" className="max-w-md mx-auto">
                     <PieChart>

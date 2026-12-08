@@ -6,6 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, TrendingUp, Target, BarChart3, AlertTriangle, Lightbulb } from 'lucide-react';
 import { intelligentStatisticsService, type StatisticsInsight } from '@/lib/services/intelligent-statistics-service';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
+import { mitZeitlimit } from '@/lib/utils/retry';
 
 interface IntelligentInsightsProps {
   seasonId: string;
@@ -17,29 +20,35 @@ interface IntelligentInsightsProps {
 export function IntelligentInsights({ seasonId, leagueId, clubId, className = "" }: IntelligentInsightsProps) {
   const [insights, setInsights] = useState<StatisticsInsight[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [versuch, setVersuch] = useState(0);
 
   useEffect(() => {
     if (!seasonId) return;
-
-    const loadInsights = async () => {
-      setIsLoading(true);
-      try {
-        const generatedInsights = await intelligentStatisticsService.generateInsights(
-          seasonId,
-          leagueId !== 'all' ? leagueId : undefined,
-          clubId !== 'all' ? clubId : undefined
-        );
-        setInsights(generatedInsights);
-      } catch (error) {
+    // Veraltete Antworten bei schnellem Wechsel der Auswahl verwerfen
+    let aktuell = true;
+    setIsLoading(true);
+    setFehler(null);
+    mitZeitlimit(
+      intelligentStatisticsService.generateInsights(
+        seasonId,
+        leagueId !== 'all' ? leagueId : undefined,
+        clubId !== 'all' ? clubId : undefined
+      ),
+      90000
+    )
+      .then(generatedInsights => {
+        if (aktuell) setInsights(generatedInsights);
+      })
+      .catch(error => {
+        if (!aktuell) return;
         logError('Fehler beim Laden der Insights:', error);
         setInsights([]);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadInsights();
-  }, [seasonId, leagueId, clubId]);
+        setFehler(behandleLadefehler(error));
+      })
+      .finally(() => { if (aktuell) setIsLoading(false); });
+    return () => { aktuell = false; };
+  }, [seasonId, leagueId, clubId, versuch]);
 
   const getInsightIcon = (type: string) => {
     switch (type) {
@@ -85,6 +94,16 @@ export function IntelligentInsights({ seasonId, leagueId, clubId, className = ""
             <Loader2 className="h-6 w-6 animate-spin mr-2" />
             <span className="text-muted-foreground">Analysiere Daten...</span>
           </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (fehler) {
+    return (
+      <Card className={className}>
+        <CardContent className="pt-6">
+          <FehlerKarte titel="Analyse konnte nicht geladen werden" meldung={fehler} onRetry={() => setVersuch(v => v + 1)} />
         </CardContent>
       </Card>
     );

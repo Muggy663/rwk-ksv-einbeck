@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useEffect } from 'react';
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -10,7 +11,10 @@ import { Loader2, ArrowUpDown } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, where, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { inBloecke } from '@/lib/utils/batch-chunks';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { CheckCircle, AlertCircle, ArrowUp, ArrowDown, Download, FileText } from 'lucide-react';
@@ -93,12 +97,15 @@ export default function SeasonTransitionPage() {
   const [dragOverLeague, setDragOverLeague] = useState<string | null>(null);
 
 
+  const [seasonsError, setSeasonsError] = useState<string | null>(null);
+  const [seasonsReloadKey, setSeasonsReloadKey] = useState(0);
   useEffect(() => {
     const fetchSeasons = async () => {
       setIsLoading(true);
+      setSeasonsError(null);
       try {
         const seasonsQuery = query(collection(db, 'seasons'), orderBy('competitionYear', 'desc'));
-        const snapshot = await getDocs(seasonsQuery);
+        const snapshot = await getDocsRobust(seasonsQuery);
         const fetchedSeasons = snapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -107,6 +114,7 @@ export default function SeasonTransitionPage() {
         setSeasons(fetchedSeasons);
       } catch (error) {
         logError('Error fetching seasons:', error);
+        setSeasonsError(ladeFehlerText(error));
         toast({
           title: 'Fehler beim Laden der Saisons',
           description: 'Die Saisons konnten nicht geladen werden.',
@@ -118,7 +126,7 @@ export default function SeasonTransitionPage() {
     };
 
     fetchSeasons();
-  }, [toast]);
+  }, [toast, seasonsReloadKey]);
 
   useEffect(() => {
     const fetchLeagues = async () => {
@@ -135,7 +143,7 @@ export default function SeasonTransitionPage() {
           orderBy('order', 'asc')
         );
         
-        const snapshot = await getDocs(leaguesQuery);
+        const snapshot = await getDocsRobust(leaguesQuery);
         const fetchedLeagues = snapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -178,10 +186,10 @@ export default function SeasonTransitionPage() {
         where('leagueId', '==', selectedLeague),
         where('competitionYear', '==', selectedSeason.competitionYear)
       );
-      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsSnapshot = await getDocsRobust(teamsQuery);
       
       const clubsQuery = query(collection(db, 'clubs'));
-      const clubsSnapshot = await getDocs(clubsQuery);
+      const clubsSnapshot = await getDocsRobust(clubsQuery);
       const clubsMap = new Map();
       clubsSnapshot.docs.forEach(doc => {
         clubsMap.set(doc.id, doc.data().name);
@@ -222,7 +230,7 @@ export default function SeasonTransitionPage() {
       logError('Error generating suggestions:', error);
       toast({
         title: 'Fehler',
-        description: 'Vorschläge konnten nicht generiert werden.',
+        description: `Vorschläge konnten nicht generiert werden: ${error?.message || 'Unbekannter Fehler'}`,
         variant: 'destructive'
       });
     } finally {
@@ -281,7 +289,7 @@ export default function SeasonTransitionPage() {
       logError('Error applying all league suggestions:', error);
       toast({
         title: 'Fehler',
-        description: 'Änderungen konnten nicht angewendet werden.',
+        description: `Änderungen konnten nicht (vollständig) angewendet werden: ${error?.message || 'Unbekannter Fehler'}`,
         variant: 'destructive'
       });
     } finally {
@@ -295,14 +303,14 @@ export default function SeasonTransitionPage() {
     setIsLoadingEinteilung(true);
     try {
       // Ziel-Ligen laden (nach order sortiert)
-      const ligenSnap = await getDocs(query(collection(db, 'rwk_leagues'), where('seasonId', '==', targetSeasonId)));
+      const ligenSnap = await getDocsRobust(query(collection(db, 'rwk_leagues'), where('seasonId', '==', targetSeasonId)));
       const ligen = ligenSnap.docs
         .map(d => ({ id: d.id, ...(d.data() as any) } as League))
         .sort((a, b) => (a.order || 0) - (b.order || 0));
       setZielLigen(ligen);
 
       // Vereinsnamen + Standkapazität (ausrichterDisziplinen) auflösen
-      const clubsSnap = await getDocs(collection(db, 'clubs'));
+      const clubsSnap = await getDocsRobust(collection(db, 'clubs'));
       const clubName = new Map<string, string>();
       const clubDiszMap: Record<string, string[]> = {};
       clubsSnap.docs.forEach(c => {
@@ -317,7 +325,7 @@ export default function SeasonTransitionPage() {
       setAusrichterHistorie(historie);
 
       // Schützennamen auflösen (für Einzel-Nachnamen-Abgleich)
-      const shootersSnap = await getDocs(collection(db, 'shooters'));
+      const shootersSnap = await getDocsRobust(collection(db, 'shooters'));
       const shooterName = new Map<string, string>();
       shootersSnap.docs.forEach(s => {
         const sd = s.data() as any;
@@ -335,7 +343,7 @@ export default function SeasonTransitionPage() {
       });
 
       // Teams der Ziel-Saison laden
-      const teamsSnap = await getDocs(query(collection(db, 'rwk_teams'), where('seasonId', '==', targetSeasonId)));
+      const teamsSnap = await getDocsRobust(query(collection(db, 'rwk_teams'), where('seasonId', '==', targetSeasonId)));
       const ligaTypeById = new Map(ligen.map(l => [l.id, l.type]));
       const teams = teamsSnap.docs.map(d => {
         const data = d.data() as any;
@@ -446,7 +454,7 @@ export default function SeasonTransitionPage() {
       let einzelZuordnungen: Array<{ docId: string; ligaId: string }> = [];
       if (einzelInput.length > 0 && lgaLigenInput.length > 0) {
         try {
-          const resp = await fetch('/api/admin/liga-einteilung-einzel-ki', {
+          const resp = await authFetch('/api/admin/liga-einteilung-einzel-ki', { timeoutMs: 90000,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ einzel: einzelInput, mannschaften: mannschaftInput, ligen: lgaLigenInput }),
           });
@@ -456,6 +464,7 @@ export default function SeasonTransitionPage() {
           }
         } catch (kiErr) {
           logDebug('Einzel-KI nicht erreichbar, Einzel bleiben unverändert:', String(kiErr));
+          toast({ title: 'Einzelstarter nicht zugeordnet', description: 'Die KI-Zuordnung der Einzelstarter war nicht erreichbar. Einzelstarter bleiben unverändert.' });
         }
       }
       einzelZuordnungen.forEach(z => { if (z.ligaId) neueZuordnung.set(z.docId, z.ligaId); });
@@ -465,8 +474,7 @@ export default function SeasonTransitionPage() {
         toast({ title: 'Keine Änderung', description: 'Die Einteilung ist bereits ausgeglichen.' });
         return;
       }
-      const batch = writeBatch(db);
-      let count = 0;
+      const updates: { docId: string; data: Record<string, any> }[] = [];
       neueZuordnung.forEach((ligaId, docId) => {
         const t = ligaEinteilung.find(x => x.docId === docId);
         if (!t || t.leagueId === ligaId) return;
@@ -474,10 +482,23 @@ export default function SeasonTransitionPage() {
         // leagueType nur setzen, wenn das Team noch KEINE Disziplin hat (neu/„Nicht
         // zugewiesen"). Vorhandene Disziplin wird nie überschrieben.
         const setType = liga && !t.leagueType ? { leagueType: liga.type } : {};
-        batch.update(doc(db, 'rwk_teams', docId), { leagueId: ligaId, ...setType });
-        count++;
+        updates.push({ docId, data: { leagueId: ligaId, ...setType } });
       });
-      if (count > 0) await batch.commit();
+      // Blöcke zu höchstens 400 Operationen; bei Fehler Stand neu vom Server laden
+      let count = 0;
+      try {
+        for (const block of inBloecke(updates)) {
+          const batch = writeBatch(db);
+          block.forEach(u => batch.update(doc(db, 'rwk_teams', u.docId), u.data));
+          await batch.commit();
+          count += block.length;
+        }
+      } catch (writeError) {
+        logError('Ligagrößen-Ausgleich: Schreiben fehlgeschlagen:', writeError);
+        toast({ title: 'Ausgleich nur teilweise gespeichert', description: `${count} von ${updates.length} Zuordnungen geschrieben. Der aktuelle Stand wird neu geladen. Ursache: ${(writeError as Error).message}`, variant: 'destructive' });
+        await loadLigaEinteilung(selectedTargetSeason);
+        return;
+      }
 
       // 4) Lokalen State aktualisieren
       setLigaEinteilung(prev => prev.map(t => neueZuordnung.has(t.docId) ? { ...t, leagueId: neueZuordnung.get(t.docId)! } : t));
@@ -663,6 +684,7 @@ export default function SeasonTransitionPage() {
       const sortedLeagues = [...leagues].sort((a, b) => (a.order || 0) - (b.order || 0));
       
       const allStandings = new Map();
+      const fehlgeschlageneLigen: string[] = [];
       
       for (const league of sortedLeagues) {
         try {
@@ -684,7 +706,18 @@ export default function SeasonTransitionPage() {
           }
         } catch (error) {
           logError(`Error generating suggestions for league ${league.name}:`, error);
+          fehlgeschlageneLigen.push(league.name);
         }
+      }
+      
+      if (fehlgeschlageneLigen.length > 0) {
+        // Unvollständige Analyse nie als Grundlage für Auf-/Abstieg anbieten
+        toast({
+          title: 'Analyse unvollständig',
+          description: `Für folgende Ligen konnten keine Daten geladen werden: ${fehlgeschlageneLigen.join(', ')}. Bitte erneut versuchen.`,
+          variant: 'destructive'
+        });
+        return;
       }
       
       setTeamStandings(allStandings);
@@ -877,7 +910,7 @@ export default function SeasonTransitionPage() {
       logError('Error applying suggestions:', error);
       toast({
         title: 'Fehler',
-        description: 'Änderungen konnten nicht angewendet werden.',
+        description: `Änderungen konnten nicht (vollständig) angewendet werden: ${error?.message || 'Unbekannter Fehler'}`,
         variant: 'destructive'
       });
     } finally {
@@ -898,6 +931,8 @@ export default function SeasonTransitionPage() {
           </Button>
         </Link>
       </div>
+
+      {seasonsError && <AdminLadeFehler titel="Saisons konnten nicht geladen werden" meldung={seasonsError} onRetry={() => setSeasonsReloadKey(k => k + 1)} />}
 
       <Card className="shadow-lg">
             <CardHeader>

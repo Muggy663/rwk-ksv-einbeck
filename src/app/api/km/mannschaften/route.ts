@@ -29,11 +29,7 @@ export async function GET(request: NextRequest) {
 
   } catch (error) {
     logError('❌ Fehler beim Laden der Mannschaften:', error);
-    return NextResponse.json({
-      success: true,
-      data: [],
-      error: getErrorMessage(error)
-    });
+    return NextResponse.json({ success: false, error: getErrorMessage(error) }, { status: 500 });
   }
 }
 

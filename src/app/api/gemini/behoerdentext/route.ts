@@ -2,12 +2,23 @@ import { AI_CONFIG } from '@/lib/ai/config';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
 import { GoogleGenAI } from '@google/genai';
+import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { cleanText } from '@/lib/utils/text-clean';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
 export async function POST(request: NextRequest) {
   let personalData: any;
   let stats: any;
+
+  // Anmeldung erforderlich (Aufrufer: Schießnachweis, nur für angemeldete Nutzer)
+  const authUser = await verifyApiAuth(request);
+  if (!authUser) {
+    return NextResponse.json({ success: false, error: 'Anmeldung erforderlich' }, { status: 401 });
+  }
+  const rl = checkRateLimit(`gemini-behoerdentext:${authUser.uid}`, 15, 10 * 60_000);
+  if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
   try {
     logDebug('🤖 Gemini Behördentext API aufgerufen');
     
@@ -22,6 +33,20 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     logDebug('📝 Request Body:', body);
     ({ personalData, stats } = body);
+    // Eingaben begrenzen: kurze Texte, Zahlen als Zahlen (keine Anweisungen in den Prompt einschleusen)
+    personalData = {
+      vorname: cleanText(personalData?.vorname, 50),
+      name: cleanText(personalData?.name, 50),
+      vereinsname: cleanText(personalData?.vereinsname, 100),
+      waffenbesitzkarte: cleanText(personalData?.waffenbesitzkarte, 50),
+    };
+    const zahl = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    stats = {
+      zeitraum: cleanText(stats?.zeitraum, 60),
+      totalTrainings: zahl(stats?.totalTrainings),
+      totalWettkämpfe: zahl(stats?.totalWettkämpfe),
+      totalSchüsse: zahl(stats?.totalSchüsse),
+    };
     
     const systemPrompt = `Du bist ein Experte für offizielle Behördenschreiben im Schießsport. 
 Erstelle einen professionellen Begleittext für einen Schießnachweis in ICH-FORM.

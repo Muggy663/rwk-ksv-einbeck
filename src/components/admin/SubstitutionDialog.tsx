@@ -12,8 +12,10 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, addDoc, serverTimestamp, updateDoc, doc, writeBatch, arrayRemove, arrayUnion } from 'firebase/firestore';
-import type { Team, Shooter, TeamSubstitution, UserPermission } from '@/types/rwk';
+import { collection, query, where, serverTimestamp, doc, writeBatch, arrayRemove, arrayUnion } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import type { Team, Shooter, TeamSubstitution, UserPermission, FirestoreLeagueSpecificDiscipline } from '@/types/rwk';
 import { UserCircle, Users, AlertCircle, Search } from 'lucide-react';
 
 interface SubstitutionDialogProps {
@@ -42,6 +44,8 @@ export function SubstitutionDialog({
   const [reason, setReason] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
+  // Ladefehler: Speichern bleibt gesperrt, nie mit leerer Schützenliste weitermachen
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [replacementSearchTerm, setReplacementSearchTerm] = useState('');
 
   // Lade aktuelle Mannschaftsschützen und verfügbare Ersatzschützen
@@ -53,6 +57,7 @@ export function SubstitutionDialog({
 
   const loadShootersData = async () => {
     setIsLoadingData(true);
+    setLoadError(null);
     try {
       // Lade aktuelle Mannschaftsschützen
       if (team.shooterIds && team.shooterIds.length > 0) {
@@ -60,7 +65,7 @@ export function SubstitutionDialog({
           collection(db, 'shooters'),
           where('__name__', 'in', team.shooterIds)
         );
-        const shootersSnapshot = await getDocs(shootersQuery);
+        const shootersSnapshot = await getDocsRobust(shootersQuery);
         const teamShooters = shootersSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -73,7 +78,7 @@ export function SubstitutionDialog({
         collection(db, 'shooters'),
         where('clubId', '==', team.clubId)
       );
-      const allShootersSnapshot = await getDocs(allShootersQuery);
+      const allShootersSnapshot = await getDocsRobust(allShootersQuery);
       const allShooters = allShootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -87,6 +92,9 @@ export function SubstitutionDialog({
 
     } catch (error) {
       logError('Fehler beim Laden der Schützen:', error);
+      setCurrentShooters([]);
+      setAvailableShooters([]);
+      setLoadError('Schützen konnten nicht geladen werden.');
       toast({
         title: 'Fehler',
         description: 'Schützen konnten nicht geladen werden.',
@@ -144,69 +152,61 @@ export function SubstitutionDialog({
         createdAt: new Date()
       };
 
-      // Bei Einzelschütze → Team: Übertrage Ergebnisse
+      // Alle Schreibvorgänge in EINEM Batch mit vorab erzeugten IDs
+      // (bei Abbruch oder Wiederholung entsteht nichts doppelt, nichts bleibt halb geschrieben)
+      const batch = writeBatch(db);
+      const substitutionRef = doc(collection(db, 'team_substitutions'));
+      let anzahlUebertragen = 0;
+
+      // Bei Einzelschütze → Team: Ergebnisse übertragen (Einzelergebnisse liegen in rwk_scores_<Jahr>_<Disziplin>)
       if (substitutionType === 'individual_to_team') {
-        try {
-          // Lade Einzelschützen-Ergebnisse vor dem angegebenen Durchgang
-          const individualScoresQuery = query(
-            collection(db, 'rwk_scores'),
-            where('shooterId', '==', selectedReplacementShooter),
-            where('competitionYear', '==', team.competitionYear),
-            where('durchgang', '<', fromRound)
-          );
-          const individualScoresSnapshot = await getDocs(individualScoresQuery);
-          
-          if (!individualScoresSnapshot.empty) {
-            // Übertrage Ergebnisse auf Team
-            const batch = writeBatch(db);
-            const transferredResults: any[] = [];
-            
-            individualScoresSnapshot.docs.forEach(scoreDoc => {
-              const scoreData = scoreDoc.data();
-              const newTeamScoreRef = doc(collection(db, 'rwk_scores'));
-              
-              const transferredScore = {
-                ...scoreData,
-                teamId: team.id,
-                teamName: team.name,
-                leagueId: team.leagueId,
-                originalIndividualScoreId: scoreDoc.id,
-                transferredAt: serverTimestamp(),
-                transferredBy: userPermission.uid,
-                scoreInputType: 'transferred' // Markiere als übertragen
-              };
-              
-              batch.set(newTeamScoreRef, transferredScore);
-              transferredResults.push({ id: scoreDoc.id, ...scoreData });
-            });
-            
-            await batch.commit();
-            substitution.transferredResults = transferredResults;
-            
-
-          } else {
-
-          }
-        } catch (transferError) {
-          logError('Error transferring individual scores:', transferError);
-          throw new Error('Fehler beim Übertragen der Einzelschützen-Ergebnisse');
+        if (!team.leagueType) {
+          throw new Error('Die Disziplin der Mannschaft ist unbekannt. Ergebnisse können nicht übertragen werden.');
         }
+        const scoresCollection = getSeasonSpecificScoresCollection(team.competitionYear, team.leagueType as FirestoreLeagueSpecificDiscipline);
+        if (scoresCollection.endsWith('_UNKNOWN')) {
+          throw new Error('Die Disziplin der Mannschaft ist unbekannt. Ergebnisse können nicht übertragen werden.');
+        }
+        // Lade Einzelschützen-Ergebnisse vor dem angegebenen Durchgang (Fehler brechen ab, kein leeres Ergebnis)
+        const individualScoresSnapshot = await getDocsRobust(query(
+          collection(db, scoresCollection),
+          where('shooterId', '==', selectedReplacementShooter),
+          where('competitionYear', '==', team.competitionYear),
+          where('durchgang', '<', fromRound)
+        ));
+        const transferredResults: any[] = [];
+        individualScoresSnapshot.docs.forEach(scoreDoc => {
+          const scoreData = scoreDoc.data();
+          // Feste ID aus der Original-ID: gleiche Übertragung erzeugt nie ein zweites Dokument
+          const newTeamScoreRef = doc(db, scoresCollection, `transfer_${team.id}_${scoreDoc.id}`);
+          batch.set(newTeamScoreRef, {
+            ...scoreData,
+            teamId: team.id,
+            teamName: team.name,
+            leagueId: team.leagueId,
+            originalIndividualScoreId: scoreDoc.id,
+            transferredAt: serverTimestamp(),
+            transferredBy: userPermission.uid,
+            scoreInputType: 'transferred' // Markiere als übertragen
+          });
+          transferredResults.push({ id: scoreDoc.id, ...scoreData });
+        });
+        anzahlUebertragen = transferredResults.length;
+        substitution.transferredResults = transferredResults;
       }
 
-      // Speichere Substitution
-      await addDoc(collection(db, 'team_substitutions'), {
+      // Substitution speichern
+      batch.set(substitutionRef, {
         ...substitution,
         substitutionDate: serverTimestamp(),
         createdAt: serverTimestamp()
       });
 
-      // Aktualisiere Team: Ersetze Schützen-ID
-      const updatedShooterIds = team.shooterIds.map(id => 
-        id === selectedOriginalShooter ? selectedReplacementShooter : id
-      );
-
-      await updateDoc(doc(db, 'rwk_teams', team.id), {
-        shooterIds: updatedShooterIds,
+      // Team aktualisieren: nur die betroffenen Schützen-IDs ändern (kein Überschreiben der ganzen Liste).
+      // arrayUnion und arrayRemove auf demselben Feld gehen nicht in einem update, daher zwei Schreibvorgänge.
+      const teamRef = doc(db, 'rwk_teams', team.id);
+      batch.update(teamRef, {
+        shooterIds: arrayUnion(selectedReplacementShooter),
         // Markiere Substitution für zukünftige Ergebnis-Eingaben
         substitutions: arrayUnion({
           originalShooterId: selectedOriginalShooter,
@@ -216,33 +216,30 @@ export function SubstitutionDialog({
           active: true
         })
       });
-      
-      // Aktualisiere Schützen teamIds
-      const shooterBatch = writeBatch(db);
-      
-      // Entferne Team-ID vom ursprünglichen Schützen
-      const originalShooterRef = doc(db, 'shooters', selectedOriginalShooter);
-      shooterBatch.update(originalShooterRef, {
-        teamIds: arrayRemove(team.id)
-      });
-      
-      // Füge Team-ID zum Ersatzschützen hinzu
-      const replacementShooterRef = doc(db, 'shooters', selectedReplacementShooter);
-      shooterBatch.update(replacementShooterRef, {
-        teamIds: arrayUnion(team.id)
-      });
-      
+      batch.update(teamRef, { shooterIds: arrayRemove(selectedOriginalShooter) });
 
-      await shooterBatch.commit();
+      // Schützen-teamIds aktualisieren
+      batch.update(doc(db, 'shooters', selectedOriginalShooter), { teamIds: arrayRemove(team.id) });
+      batch.update(doc(db, 'shooters', selectedReplacementShooter), { teamIds: arrayUnion(team.id) });
 
-      const successMessage = substitutionType === 'individual_to_team' 
-        ? `${replacementShooter.name} ersetzt ${originalShooter.name} ab DG${fromRound}. Ergebnisse wurden übertragen.`
+      await batch.commit();
+
+      const successMessage = substitutionType === 'individual_to_team' && anzahlUebertragen > 0
+        ? `${replacementShooter.name} ersetzt ${originalShooter.name} ab DG${fromRound}. ${anzahlUebertragen} Ergebnis(se) wurden übertragen.`
         : `${replacementShooter.name} ersetzt ${originalShooter.name} ab DG${fromRound}.`;
       
       toast({
         title: 'Ersatzschütze hinzugefügt',
         description: successMessage
       });
+      if (substitutionType === 'individual_to_team' && anzahlUebertragen === 0) {
+        toast({
+          title: 'Warnung: keine Ergebnisse übertragen',
+          description: `Für ${replacementShooter.name} wurden vor DG${fromRound} keine Einzelergebnisse gefunden. Es wurde nichts übertragen. Bitte prüfen.`,
+          variant: 'destructive',
+          duration: 15000
+        });
+      }
 
       onSubstitutionCreated();
       onClose();
@@ -252,7 +249,7 @@ export function SubstitutionDialog({
       logError('Fehler beim Erstellen der Substitution:', error);
       toast({
         title: 'Fehler',
-        description: 'Ersatzschütze konnte nicht hinzugefügt werden.',
+        description: error instanceof Error && error.message ? `Ersatzschütze konnte nicht hinzugefügt werden: ${error.message}` : 'Ersatzschütze konnte nicht hinzugefügt werden.',
         variant: 'destructive'
       });
     } finally {
@@ -287,7 +284,12 @@ export function SubstitutionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {isLoadingData ? (
+        {loadError && !isLoadingData ? (
+          <div className="space-y-3 py-6 text-center">
+            <p className="text-sm text-destructive">{loadError} Speichern ist gesperrt.</p>
+            <Button type="button" onClick={() => loadShootersData()}>Erneut versuchen</Button>
+          </div>
+        ) : isLoadingData ? (
           <div className="flex justify-center py-8">
             <div className="text-center">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-2"></div>
@@ -428,7 +430,7 @@ export function SubstitutionDialog({
               <Button variant="outline" onClick={handleClose} disabled={isLoading}>
                 Abbrechen
               </Button>
-              <Button onClick={handleSubmit} disabled={isLoading}>
+              <Button onClick={handleSubmit} disabled={isLoading || isLoadingData || !!loadError}>
                 {isLoading ? 'Wird hinzugefügt...' : 'Ersatzschütze hinzufügen'}
               </Button>
             </div>

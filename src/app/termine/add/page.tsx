@@ -22,7 +22,10 @@ import { Suspense } from 'react';
 import { createEvent } from '@/lib/services/calendar-service';
 import { useAuth } from '@/hooks/use-auth';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 import { containsProfanity, findProfanity } from '@/lib/utils/profanity-filter';
 
 // Wandelt einen "YYYY-MM-DD"-Query-Parameter sicher (ohne Zeitzonen-Versatz)
@@ -54,6 +57,8 @@ function AddTerminForm() {
   const [popoverOpen, setPopoverOpen] = useState(false);
   
   const [locations, setLocations] = useState<string[]>([]);
+  const [ortFehler, setOrtFehler] = useState<string | null>(null);
+  const [ortVersuch, setOrtVersuch] = useState(0);
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   
@@ -79,13 +84,14 @@ function AddTerminForm() {
   // Lade Clubs aus der Datenbank
   useEffect(() => {
     const loadClubs = async () => {
+      setOrtFehler(null);
       try {
         const clubsQuery = query(
           collection(db, 'clubs'),
           orderBy('name', 'asc')
         );
         
-        const snapshot = await getDocs(clubsQuery);
+        const snapshot = await getDocsRobust(clubsQuery);
         
         if (!snapshot.empty) {
           const clubLocations = snapshot.docs
@@ -100,30 +106,17 @@ function AddTerminForm() {
             });
           setLocations(clubLocations);
         } else {
-          // Fallback zu Standard-Orten
-          setLocations([
-            "Schützenhaus Einbeck",
-            "Schützenhaus Markoldendorf",
-            "Schützenhaus Dassel",
-            "Schützenhaus Kreiensen",
-            "Schützenhaus Salzderhelden"
-          ]);
+          setLocations([]);
         }
       } catch (error) {
         logError('Fehler beim Laden der Clubs:', error);
-        // Fallback zu Standard-Orten
-        setLocations([
-          "Schützenhaus Einbeck",
-          "Schützenhaus Markoldendorf",
-          "Schützenhaus Dassel",
-          "Schützenhaus Kreiensen",
-          "Schützenhaus Salzderhelden"
-        ]);
+        // Keine erfundenen Standard-Orte: Fehlermeldung mit Wiederholung anzeigen
+        setOrtFehler(behandleLadefehler(error));
       }
     };
     
     loadClubs();
-  }, []);
+  }, [ortVersuch]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -350,6 +343,16 @@ function AddTerminForm() {
                     <SelectItem value="other">Anderer Ort...</SelectItem>
                   </SelectContent>
                 </Select>
+                {ortFehler && (
+                  <div className="mt-2">
+                    <FehlerKarte
+                      kompakt
+                      titel="Orte konnten nicht geladen werden"
+                      meldung={ortFehler}
+                      onRetry={() => setOrtVersuch((v) => v + 1)}
+                    />
+                  </div>
+                )}
                 {location === 'other' && (
                   <Input
                     className="mt-2"
@@ -437,7 +440,7 @@ function AddTerminForm() {
             <Button variant="outline" type="button" asChild>
               <Link href="/termine">Abbrechen</Link>
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || (!!ortFehler && location !== 'other')}>
               {isSubmitting ? 'Wird gespeichert...' : 'Termin speichern'}
             </Button>
           </CardFooter>

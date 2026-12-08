@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from '@/lib/auth/authFetch';
 import { useState, useEffect } from "react";
 import { logError, logWarn, logDebug } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,8 @@ import { de } from "date-fns/locale";
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 declare module 'jspdf' {
   interface jsPDF {
@@ -30,6 +33,7 @@ export default function PDFExportPage() {
   const [einträge, setEinträge] = useState<SchießEintrag[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   
   // Filter-Optionen
   // Zeitraum-Filter: "alle" = kein Jahresfilter, sonst Spanne von/bis (inklusive)
@@ -69,11 +73,13 @@ export default function PDFExportPage() {
 
   const loadData = async () => {
     setIsLoading(true);
+    setLadeFehler(null);
     try {
       const data = await SchießnachweisService.getEinträge();
       setEinträge(data);
     } catch (error) {
       logError('Fehler beim Laden der Daten:', error);
+      setLadeFehler(error instanceof Error && (error as any).code === 'auth-timeout' ? error.message : behandleLadefehler(error));
       toast({
         title: "Fehler",
         description: "Daten konnten nicht geladen werden.",
@@ -479,7 +485,7 @@ export default function PDFExportPage() {
       logDebug('Personal Data:', personalData);
       logDebug('Stats:', stats);
       
-      const response = await fetch('/api/gemini/behoerdentext', {
+      const response = await authFetch('/api/gemini/behoerdentext', { timeoutMs: 90000,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ personalData, stats })
@@ -820,6 +826,13 @@ export default function PDFExportPage() {
               <h4 className="font-semibold mb-2">Vorschau:</h4>
               {isLoading ? (
                 <p className="text-sm text-muted-foreground">Lade Daten...</p>
+              ) : ladeFehler ? (
+                <FehlerKarte
+                  kompakt
+                  titel="Einträge konnten nicht geladen werden"
+                  meldung={ladeFehler}
+                  onRetry={loadData}
+                />
               ) : (
                 <div className="space-y-1 text-sm">
                   <p><strong>Einträge:</strong> {filteredData.length}</p>
@@ -835,14 +848,14 @@ export default function PDFExportPage() {
             
             <Button 
               onClick={generatePDF} 
-              disabled={isGenerating || filteredData.length === 0 || !personalData.name || !personalData.vorname}
+              disabled={isGenerating || isLoading || !!ladeFehler || filteredData.length === 0 || !personalData.name || !personalData.vorname}
               className="w-full"
             >
               <Download className="h-4 w-4 mr-2" />
               {isGenerating ? 'Erstelle PDF...' : 'PDF-Nachweis erstellen'}
             </Button>
             
-            {filteredData.length === 0 && !isLoading && (
+            {filteredData.length === 0 && !isLoading && !ladeFehler && (
               <p className="text-sm text-muted-foreground text-center">
                 Keine Einträge für den gewählten Zeitraum gefunden.
               </p>

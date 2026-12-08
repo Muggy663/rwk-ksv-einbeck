@@ -11,7 +11,11 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Loader2, Search, TrendingUp, Medal, LineChart as LineChartIcon, ChevronDown, ChevronRight } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy, startAt, endAt, limit } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler, istNichtGefunden, meldeVerbindungsproblem } from '@/lib/utils/verbindung';
+import { praefixVarianten, passtZuBegriffen, eindeutigNachSchluessel, mitBegrenzterParallelitaet } from '@/lib/utils/schuetzen-suche';
 import { useToast } from '@/hooks/use-toast';
 import {
   ResponsiveContainer,
@@ -71,22 +75,31 @@ export function CrossSeasonStats() {
   // Name des zuletzt ausgewählten Schützen – überlebt das Leeren von searchResults.
   const selectedShooterNameRef = useRef<string>('');
 
+  // Fehlerzustände und Zähler, um veraltete Antworten zu verwerfen
+  const [suchFehler, setSuchFehler] = useState<string | null>(null);
+  const [statsFehler, setStatsFehler] = useState<string | null>(null);
+  // Jahre/Disziplinen, deren Daten nicht geladen werden konnten (Ergebnis ist dann unvollständig)
+  const [unvollstaendig, setUnvollstaendig] = useState<string[]>([]);
+  const suchZaehler = useRef(0);
+  const statsZaehler = useRef(0);
+
   // Vereine einmalig laden (id → Name), um sie in der Trefferliste anzuzeigen.
   useEffect(() => {
-    const loadClubs = async () => {
-      try {
-        const snap = await getDocs(collection(db, 'clubs'));
+    let aktuell = true;
+    getDocsRobust(collection(db, 'clubs'))
+      .then(snap => {
+        if (!aktuell) return;
         const map: Record<string, string> = {};
         snap.forEach(d => {
           const data = d.data() as any;
           map[d.id] = data.shortName || data.name || d.id;
         });
         setClubMap(map);
-      } catch {
-        // Vereinsnamen sind optional – bei Fehler bleibt die Suche ohne Verein nutzbar.
-      }
-    };
-    loadClubs();
+      })
+      .catch(() => {
+        // Vereinsnamen sind nur Zusatzinfo – die Suche bleibt auch ohne Verein nutzbar.
+      });
+    return () => { aktuell = false; };
   }, []);
 
   const handleSearch = async (term?: string) => {
@@ -106,37 +119,50 @@ export function CrossSeasonStats() {
     setSelectedShooter(null);
     setShooterStats(null);
     setSelectedDiscipline('all');
+    setSuchFehler(null);
+    setStatsFehler(null);
+    setUnvollstaendig([]);
 
+    const id = ++suchZaehler.current;
     setIsLoading(true);
     try {
-      // Alle Schützen laden und client-seitig als Teilstring filtern.
-      // So findet man einen Schützen auch, wenn nur der Vor- ODER nur der
-      // Nachname bekannt ist (die frühere Präfix-Suche auf 'name' fand nur
-      // Treffer, die am Namensanfang begannen – also faktisch nur den Vornamen).
+      // Gezielte Präfix-Suche statt die ganze shooters-Sammlung zu laden:
+      // 'name' (ganze Eingabe) sowie 'lastName' (erstes/letztes Wort), je höchstens 20 Treffer.
       const shootersRef = collection(db, 'shooters');
-      const querySnapshot = await getDocs(query(shootersRef, orderBy('name')));
+      const woerter = suchbegriff.split(/\s+/).filter(Boolean);
+      const abfragen: { feld: string; wert: string }[] = [
+        ...praefixVarianten(suchbegriff).map(wert => ({ feld: 'name', wert })),
+        ...Array.from(new Set([woerter[0], woerter[woerter.length - 1]]))
+          .flatMap(w => praefixVarianten(w))
+          .map(wert => ({ feld: 'lastName', wert })),
+      ];
+      const snapshots = await Promise.all(
+        abfragen.map(({ feld, wert }) =>
+          getDocsRobust(
+            query(shootersRef, orderBy(feld), startAt(wert), endAt(wert + '\uf8ff'), limit(20))
+          )
+        )
+      );
+      if (id !== suchZaehler.current) return;
 
-      const begriffe = suchbegriff.toLowerCase().split(/\s+/).filter(Boolean);
-
-      const results = querySnapshot.docs
-        .map(doc => {
-          const data = doc.data() as any;
-          const clubId = data.clubId || data.kmClubId || data.rwkClubId;
-          const vollname = (data.name || `${data.firstName || ''} ${data.lastName || ''}`).trim();
-          return {
-            id: doc.id,
-            name: vollname,
-            clubName: clubId ? (clubMap[clubId] || undefined) : undefined,
-            _such: `${vollname} ${data.firstName || ''} ${data.lastName || ''}`.toLowerCase(),
-          };
-        })
-        // Jeder eingegebene Begriff muss irgendwo im Namen vorkommen
-        // (Vorname, Nachname oder Kombination – Reihenfolge egal).
-        .filter(r => begriffe.every(b => r._such.includes(b)))
-        .map(({ _such, ...rest }) => rest);
+      const gefunden = new Map<string, { id: string; name: string; clubName?: string }>();
+      snapshots.forEach(snap => snap.docs.forEach(d => {
+        if (gefunden.has(d.id)) return;
+        const data = d.data() as any;
+        const clubId = data.clubId || data.kmClubId || data.rwkClubId;
+        const vollname = (data.name || `${data.firstName || ''} ${data.lastName || ''}`).trim();
+        // Jeder eingegebene Begriff muss im Namen vorkommen (Vorname, Nachname, Reihenfolge egal)
+        if (!passtZuBegriffen(`${vollname} ${data.firstName || ''} ${data.lastName || ''}`, suchbegriff)) return;
+        gefunden.set(d.id, {
+          id: d.id,
+          name: vollname,
+          clubName: clubId ? (clubMap[clubId] || undefined) : undefined,
+        });
+      }));
+      const results = Array.from(gefunden.values()).slice(0, 20);
 
       setSearchResults(results);
-      
+
       if (results.length === 0) {
         toast({
           title: "Keine Ergebnisse",
@@ -145,139 +171,115 @@ export function CrossSeasonStats() {
         });
       }
     } catch (error) {
+      if (id !== suchZaehler.current) return;
       logError("Fehler bei der Schützensuche:", error);
-      toast({
-        title: "Fehler",
-        description: "Bei der Suche ist ein Fehler aufgetreten.",
-        variant: "destructive"
-      });
+      setSearchResults([]);
+      setSuchFehler(behandleLadefehler(error));
     } finally {
-      setIsLoading(false);
+      if (id === suchZaehler.current) setIsLoading(false);
     }
   };
 
   const fetchShooterStats = async (shooterId: string, discipline: string) => {
+    const id = ++statsZaehler.current;
     setIsLoading(true);
+    setStatsFehler(null);
+    setUnvollstaendig([]);
     try {
-      // Ein Schütze kann als mehrere shooter-Dokumente existieren (z.B. RWK- und
-      // KM-Anlage, oder Dubletten). Wir sammeln daher ALLE IDs mit gleichem Namen
-      // wie der ausgewählte Schütze und fragen die Scores über alle IDs ab.
-      //
-      // WICHTIG: handleShooterSelect leert searchResults, BEVOR dieser Effekt
-      // läuft. Deshalb den Namen aus dem ausgewählten Ref-Snapshot holen, nicht
-      // aus dem (evtl. schon geleerten) State. Die ausgewählte ID ist in jedem
-      // Fall dabei – daran darf die Abfrage nie scheitern.
-      const selectedName =
-        searchResults.find(r => r.id === shooterId)?.name ||
-        selectedShooterNameRef.current ||
-        '';
-      let shooterIds: string[] = [shooterId];
-      if (selectedName) {
-        const sameName = searchResults
-          .filter(r => r.name === selectedName)
-          .map(r => r.id);
-        // 'in'-Query erlaubt max. 30 Werte
-        shooterIds = Array.from(new Set([shooterId, ...sameName])).slice(0, 30);
-      }
-
-      // Zu durchsuchende Jahre bestimmen. Das 'competitionYear' einer Saison ist
-      // ein manuell vergebener Wert (z.B. wird eine Luftdruck-Saison "2025/26"
-      // oft als 2026 angelegt). Ein festes Fenster wie [currentYear-3 ...
-      // currentYear+1] verfehlt solche Saisons – dann bleibt z.B. Luftpistole
-      // leer, obwohl Ergebnisse existieren. Deshalb laden wir die tatsächlich
-      // angelegten Saison-Jahre aus der 'seasons'-Collection und fragen genau
-      // diese ab. Nur wenn das fehlschlägt, greift ein breites Fallback-Fenster.
-      const currentYear = new Date().getFullYear();
-      let years: number[] = [];
-      try {
-        const seasonsSnap = await getDocs(collection(db, 'seasons'));
-        const yearSet = new Set<number>();
-        seasonsSnap.forEach(d => {
-          const cy = (d.data() as any).competitionYear;
-          if (typeof cy === 'number' && !Number.isNaN(cy)) yearSet.add(cy);
-        });
-        years = Array.from(yearSet);
-      } catch (error) {
-        logWarn('Saison-Jahre konnten nicht geladen werden, nutze Fallback-Fenster:', error instanceof Error ? error.message : String(error));
-      }
+      // Zusammengeführt wird nach Schützen-ID (nicht nach Name): Nur Ergebnisse dieser ID zählen.
+      // Zu durchsuchende Jahre: die tatsächlich angelegten Saison-Jahre aus 'seasons'
+      // (competitionYear wird manuell vergeben, z.B. Luftdruck "2025/26" als 2026).
+      // Ohne Saisonliste gibt es keine verlässliche Grundlage: Fehler statt Raten.
+      const seasonsSnap = await getDocsRobust(collection(db, 'seasons'));
+      const yearSet = new Set<number>();
+      seasonsSnap.forEach(d => {
+        const cy = (d.data() as any).competitionYear;
+        if (typeof cy === 'number' && !Number.isNaN(cy)) yearSet.add(cy);
+      });
+      const years = Array.from(yearSet).sort((a, b) => a - b);
+      if (id !== statsZaehler.current) return;
       if (years.length === 0) {
-        // Fallback: breites Fenster, damit auch ohne Saison-Liste etwas gefunden wird.
-        years = [currentYear - 4, currentYear - 3, currentYear - 2, currentYear - 1, currentYear, currentYear + 1, currentYear + 2];
-      }
-      // Normalisierte Disziplin-Codes (entsprechen den Collection-Suffixen rwk_scores_JAHR_XX)
-      const disciplines = discipline === 'all' ? ['KK', 'KKP', 'LD'] : [discipline];
-      
-      let allScores: ShooterScore[] = [];
-      
-      // Durchsuche alle relevanten Collections
-      for (const year of years) {
-        for (const disc of disciplines) {
-          try {
-            // disc ist bereits der normalisierte Collection-Suffix ('KK' | 'KKP' | 'LD').
-            // NICHT über getSeasonSpecificScoresCollection normalisieren: die Funktion
-            // erwartet einen leagueType (z.B. 'LP','LG') und kennt 'LD' selbst NICHT –
-            // sie würde daraus faelschlich 'rwk_scores_JAHR_UNKNOWN' bauen. Genau das
-            // liess Luftdruck/Luftpistole (LD) bisher leer. Der Name wird daher direkt
-            // aus dem bereits korrekten Suffix gebildet.
-            const collectionName = `rwk_scores_${year}_${disc}`;
-            const scoresRef = collection(db, collectionName);
-            
-            // Bewusst OHNE orderBy: die Kombination where('shooterId') + orderBy
-            // bräuchte einen zusammengesetzten Index; fehlt der, wirft die Query
-            // einen Fehler, der hier als "keine Ergebnisse" verschluckt würde.
-            // Sortiert wird ohnehin clientseitig beim Aggregieren.
-            const q = query(
-              scoresRef,
-              where('shooterId', 'in', shooterIds)
-            );
-            
-            const querySnapshot = await getDocs(q);
-            const scores: ShooterScore[] = querySnapshot.docs.map(doc => ({
-              ...doc.data(),
-              id: doc.id
-            })) as unknown as ShooterScore[];
-            
-            allScores = [...allScores, ...scores];
-          } catch (error) {
-            // Collection existiert möglicherweise nicht - das ist ok
-            logWarn(`Collection ${disc} für Jahr ${year} nicht gefunden:`, error instanceof Error ? error.message : String(error));
-          }
-        }
-      }
-      
-      // Entferne Duplikate basierend auf einer eindeutigen Kombination
-      // Dedup über Jahr+Durchgang+Disziplin (bewusst OHNE shooterId, damit
-      // Ergebnisse aus mehreren shooter-Dokumenten desselben Schützen zusammengeführt
-      // und nicht doppelt gezählt werden).
-      const uniqueScores = allScores.filter((score, index, self) => 
-        index === self.findIndex(s => 
-          s.competitionYear === score.competitionYear && 
-          s.durchgang === score.durchgang &&
-          s.leagueType === score.leagueType
-        )
-      );
-      
-      const scores = uniqueScores;
-      
-      if (scores.length === 0) {
+        setShooterStats(null);
         toast({
-          title: "Keine Ergebnisse",
-          description: "Für diesen Schützen wurden keine Ergebnisse gefunden.",
+          title: "Keine Saisons",
+          description: "Es sind keine Saisons angelegt, daher gibt es keine Ergebnisse.",
           variant: "destructive"
         });
+        return;
+      }
+
+      // Normalisierte Disziplin-Codes (entsprechen den Collection-Suffixen rwk_scores_JAHR_XX).
+      // Der Name wird direkt aus dem Suffix gebildet (getSeasonSpecificScoresCollection kennt 'LD' nicht).
+      const disciplines = discipline === 'all' ? ['KK', 'KKP', 'LD'] : [discipline];
+
+      type Quelle = ShooterScore & { id: string; _quelle: string };
+      const aufgaben: Array<{ label: string; lauf: () => Promise<Quelle[]> }> = [];
+      for (const year of years) {
+        for (const disc of disciplines) {
+          const collectionName = `rwk_scores_${year}_${disc}`;
+          aufgaben.push({
+            label: `${year} ${disc}`,
+            lauf: async () => {
+              try {
+                // Bewusst OHNE orderBy (sonst zusammengesetzter Index nötig); sortiert wird clientseitig.
+                const snap = await getDocsRobust(
+                  query(collection(db, collectionName), where('shooterId', '==', shooterId))
+                );
+                return snap.docs.map(d => ({ ...d.data(), id: d.id, _quelle: collectionName })) as unknown as Quelle[];
+              } catch (error) {
+                // Nur 'not-found' heißt: Collection gibt es nicht. Alles andere (Netz, Zeitlimit) ist ein echter Fehler.
+                if (istNichtGefunden(error)) return [];
+                throw error;
+              }
+            }
+          });
+        }
+      }
+
+      // Begrenzte Parallelität (4 gleichzeitig), damit ein schwaches Netz nicht überlastet wird
+      const laeufe = await mitBegrenzterParallelitaet(aufgaben.map(a => a.lauf), 4);
+      if (id !== statsZaehler.current) return;
+
+      const fehlgeschlagen: string[] = [];
+      let allScores: Quelle[] = [];
+      laeufe.forEach((lauf, i) => {
+        if (lauf.status === 'fulfilled') allScores = allScores.concat(lauf.value);
+        else fehlgeschlagen.push(aufgaben[i].label);
+      });
+      setUnvollstaendig(fehlgeschlagen);
+      if (fehlgeschlagen.length > 0) {
+        logWarn('Schützenstatistik unvollständig:', fehlgeschlagen.join(', '));
+        meldeVerbindungsproblem();
+      }
+
+      // Nur wirklich identische Dokumente (gleiche Collection und Dokument-ID) zählen einmal.
+      // Gültig sind Ergebnisse mit endlichem Ringwert (0 Ringe zählt) und gültigem Durchgang.
+      const scores = eindeutigNachSchluessel(allScores, s => `${s._quelle}/${s.id}`).filter(
+        s => typeof s.totalRinge === 'number' && Number.isFinite(s.totalRinge) && Number.isFinite(Number(s.durchgang))
+      );
+
+      if (scores.length === 0) {
+        // Bei fehlgeschlagenen Teilabfragen nicht "keine Ergebnisse" melden: Hinweis "Daten unvollständig" erscheint
+        if (fehlgeschlagen.length === 0) {
+          toast({
+            title: "Keine Ergebnisse",
+            description: "Für diesen Schützen wurden keine Ergebnisse gefunden.",
+            variant: "destructive"
+          });
+        }
         setShooterStats(null);
         return;
       }
-      
+
       // Statistiken berechnen
       const statYears = Array.from(new Set(scores.map(score => score.competitionYear))).sort();
       const averageByYear: { [year: number]: number } = {};
       const totalByYear: { [year: number]: number } = {};
       const roundsByYear: { [year: number]: number } = {};
       const detailsByYear: { [year: number]: RoundResult[] } = {};
-      
+
       let allRingScores: number[] = [];
-      
+
       statYears.forEach(year => {
         // Einzelne Durchgänge dieser Saison, nach Durchgang sortiert.
         const yearDetails: RoundResult[] = scores
@@ -296,14 +298,14 @@ export function CrossSeasonStats() {
         totalByYear[year] = yearScores.reduce((sum, score) => sum + score, 0);
         roundsByYear[year] = yearScores.length;
         averageByYear[year] = totalByYear[year] / roundsByYear[year];
-        
+
         allRingScores = [...allRingScores, ...yearScores];
       });
-      
+
       const bestScore = Math.max(...allRingScores);
       const worstScore = Math.min(...allRingScores);
       const overallAverage = allRingScores.reduce((sum, score) => sum + score, 0) / allRingScores.length;
-      
+
       setShooterStats({
         shooterId,
         shooterName: scores[0].shooterName,
@@ -316,16 +318,14 @@ export function CrossSeasonStats() {
         overallAverage,
         detailsByYear
       });
-      
+
     } catch (error) {
+      if (id !== statsZaehler.current) return;
       logError("Fehler beim Laden der Schützenstatistik:", error);
-      toast({
-        title: "Fehler",
-        description: "Beim Laden der Statistik ist ein Fehler aufgetreten.",
-        variant: "destructive"
-      });
+      setShooterStats(null);
+      setStatsFehler(behandleLadefehler(error));
     } finally {
-      setIsLoading(false);
+      if (id === statsZaehler.current) setIsLoading(false);
     }
   };
 
@@ -583,6 +583,18 @@ export function CrossSeasonStats() {
           )}
         </div>
         
+        {suchFehler && !isLoading && (
+          <FehlerKarte titel="Suche fehlgeschlagen" meldung={suchFehler} onRetry={() => handleSearch()} />
+        )}
+
+        {(statsFehler || unvollstaendig.length > 0) && !isLoading && (
+          <FehlerKarte
+            titel="Daten unvollständig"
+            meldung={statsFehler ?? `Nicht geladen: ${unvollstaendig.join(', ')}. Angezeigte Werte können unvollständig sein.`}
+            onRetry={() => selectedShooter && fetchShooterStats(selectedShooter, selectedDiscipline)}
+          />
+        )}
+
         {isLoading && (
           <div className="flex justify-center items-center py-12">
             <Loader2 className="h-8 w-8 animate-spin text-primary mr-3" />
@@ -658,7 +670,7 @@ export function CrossSeasonStats() {
                         const prevYear = index > 0 ? shooterStats.years[index - 1] : null;
                         const prevAvg = prevYear ? shooterStats.averageByYear[prevYear] : null;
                         const currentAvg = shooterStats.averageByYear[year];
-                        const diff = prevAvg ? currentAvg - prevAvg : null;
+                        const diff = prevAvg !== null ? currentAvg - prevAvg : null;
                         const isExpanded = expandedYear === year;
                         const details = shooterStats.detailsByYear[year] || [];
 

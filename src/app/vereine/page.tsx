@@ -5,7 +5,10 @@
 // Verein ausrichten kann). Reine Ansicht, nicht bearbeitbar.
 
 import { useEffect, useState, useMemo } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 import { db } from '@/lib/firebase/config';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent } from '@/components/ui/card';
@@ -36,11 +39,15 @@ export default function VereineUebersichtPage() {
   const [clubs, setClubs] = useState<ClubInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [suche, setSuche] = useState('');
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [versuch, setVersuch] = useState(0);
 
   useEffect(() => {
     (async () => {
       try {
-        const snap = await getDocs(collection(db, 'clubs'));
+        setLadeFehler(null);
+        setLoading(true);
+        const snap = await getDocsRobust(collection(db, 'clubs'));
         const list: ClubInfo[] = snap.docs.map(d => {
           const data = d.data() as any;
           return {
@@ -63,11 +70,12 @@ export default function VereineUebersichtPage() {
         setClubs(list);
       } catch (e) {
         logError('Vereine laden fehlgeschlagen:', e);
+        setLadeFehler(behandleLadefehler(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [versuch]);
 
   const gefiltert = useMemo(() => {
     const q = suche.trim().toLowerCase();
@@ -108,13 +116,13 @@ export default function VereineUebersichtPage() {
         {/* Kennzahlen */}
         <div className="relative mt-6 flex flex-wrap gap-3">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1 text-sm shadow-sm backdrop-blur">
-            <Building2 className="h-4 w-4 text-indigo-500" /> {clubs.length} Vereine
+            <Building2 className="h-4 w-4 text-indigo-500" /> {ladeFehler ? '–' : clubs.length} Vereine
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1 text-sm shadow-sm backdrop-blur">
-            <MapPin className="h-4 w-4 text-emerald-500" /> {mitAnfahrt} mit Anfahrt
+            <MapPin className="h-4 w-4 text-emerald-500" /> {ladeFehler ? '–' : mitAnfahrt} mit Anfahrt
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1 text-sm shadow-sm backdrop-blur">
-            <Target className="h-4 w-4 text-amber-500" /> {mitStaenden} mit Ständen gepflegt
+            <Target className="h-4 w-4 text-amber-500" /> {ladeFehler ? '–' : mitStaenden} mit Ständen gepflegt
           </span>
         </div>
       </div>
@@ -136,6 +144,12 @@ export default function VereineUebersichtPage() {
             <div key={i} className="h-44 rounded-xl border bg-muted/30 animate-pulse" />
           ))}
         </div>
+      ) : ladeFehler ? (
+        <FehlerKarte
+          titel="Vereine konnten nicht geladen werden"
+          meldung={ladeFehler}
+          onRetry={() => setVersuch((v) => v + 1)}
+        />
       ) : gefiltert.length === 0 ? (
         <p className="text-center text-muted-foreground py-12">Keine Vereine gefunden.</p>
       ) : (

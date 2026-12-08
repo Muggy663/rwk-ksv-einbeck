@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { getDocs, collection, query, orderBy, addDoc } from 'firebase/firestore';
+import { collection, query, orderBy, addDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { logInfo, logWarn, logError, getErrorMessage } from '@/lib/utils/secure-logger';
@@ -16,6 +17,8 @@ export function StartlistenToolV2Content() {
   const [selectedSaison, setSelectedSaison] = useState('');
   const [meldungen, setMeldungen] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
   const [selectedDisziplinen, setSelectedDisziplinen] = useState<string[]>([]);
   const [staende, setStaende] = useState<number[]>([1,2,3,4,5,6,7,8,9]);
   const [startzeit, setStartzeit] = useState('14:00');
@@ -48,13 +51,14 @@ export function StartlistenToolV2Content() {
 
     const loadData = async () => {
       setLoading(true);
+      setLadeFehler(null);
       try {
         await Promise.all([
           Promise.resolve({ ok: true }),
           Promise.resolve({ ok: true })
         ]);
         
-        const shootersSnapshot = await getDocs(
+        const shootersSnapshot = await getDocsRobust(
           query(collection(db, 'shooters'), orderBy('lastName', 'asc'))
         );
         const schuetzenMap: Record<string, any> = {};
@@ -73,18 +77,20 @@ export function StartlistenToolV2Content() {
           alleDisziplinen.forEach((disziplin: any) => {
             disziplinenMap[disziplin.id] = {
               name: disziplin.name,
-              spoNummer: disziplin.spoNummer || '1.41'
+              spoNummer: disziplin.spoNummer || ''
             };
           });
           
           logInfo('DEBUG: Disziplinen über API geladen:', { data: Object.keys(disziplinenMap).length });
+        } else {
+          throw new Error('Disziplinen konnten nicht geladen werden (Status ' + disziplinenRes.status + ')');
         }
         logInfo('DEBUG: Disziplinen aus Firebase:', { data: Object.keys(disziplinenMap).length });
         logInfo('DEBUG: Erste 5 Disziplin-IDs:', { data: Object.keys(disziplinenMap).slice(0, 5) });
         logInfo('DEBUG: Beispiel Disziplin:', { data: Object.values(disziplinenMap)[0] });
         
         // Lade Vereine direkt aus Firebase
-        const clubsSnapshot = await getDocs(collection(db, 'clubs'));
+        const clubsSnapshot = await getDocsRobust(collection(db, 'clubs'));
         const vereineMap: Record<string, string> = {};
         clubsSnapshot.docs.forEach(doc => {
           const data = doc.data();
@@ -101,7 +107,7 @@ export function StartlistenToolV2Content() {
           saisonMeldungen = meldungenData.data || [];
           logInfo('DEBUG: Meldungen über API geladen:', { data: saisonMeldungen.length });
         } else {
-          logError('DEBUG: Meldungen API Fehler:', meldungenRes.status);
+          throw new Error('Meldungen konnten nicht geladen werden (Status ' + meldungenRes.status + ')');
         }
         
         const meldungenData = saisonMeldungen
@@ -128,7 +134,7 @@ export function StartlistenToolV2Content() {
               disziplin: disziplinName,
               altersklasse: berechnetAltersklasse,
               anmerkung: data.anmerkung || '',
-              spoNummer: disziplinData?.spoNummer || '1.41',
+              spoNummer: disziplinData?.spoNummer || '',
               disziplinId: data.disziplinId,
               schuetzeId: data.schuetzeId,
               lmTeilnahme: data.lmTeilnahme || false,
@@ -146,13 +152,15 @@ export function StartlistenToolV2Content() {
 
       } catch (error) {
         logError('Fehler beim Laden der Daten:', error);
+        setMeldungen([]);
+        setLadeFehler('Schützen, Vereine oder Meldungen konnten nicht geladen werden. Es wird keine unvollständige Liste angezeigt.');
       } finally {
         setLoading(false);
       }
     };
 
     loadData();
-  }, [selectedSaison]);
+  }, [selectedSaison, ladeVersuch]);
 
   const verarbeiteMeldungen = () => {
     let verarbeitet = meldungen;
@@ -195,7 +203,7 @@ export function StartlistenToolV2Content() {
         gewehrSharing: m.anmerkung?.toLowerCase().includes('gewehr') || false
       }));
       
-      const response = await fetch('/api/gemini/startlisten', {
+      const response = await authFetch('/api/gemini/startlisten', { timeoutMs: 90000,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -226,6 +234,7 @@ export function StartlistenToolV2Content() {
               verein: originalMeldung?.verein || starter.verein,
               disziplin: originalMeldung?.disziplin || starter.disziplin,
               altersklasse: originalMeldung?.altersklasse || starter.wettkampfklasse,
+              schuetzeId: originalMeldung?.schuetzeId || starter.schuetzeId || null,
               anmerkung: originalMeldung?.anmerkung || '',
               id: `gemini_v2_${Date.now()}_${index}`
             };
@@ -297,6 +306,12 @@ export function StartlistenToolV2Content() {
             ← Zurück
           </button>
         </div>
+        {ladeFehler && (
+          <div role="alert" className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+            {ladeFehler}{' '}
+            <button className="underline font-medium" onClick={() => setLadeVersuch(v => v + 1)}>Erneut laden</button>
+          </div>
+        )}
 
         <div className="mb-6">
           <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1497,7 +1512,7 @@ export function StartlistenToolV2Content() {
                             
                             // Hole SPO-Nummer
                             const disziplinDoc = disziplinenData.find((d: any) => d.name === s.disziplin);
-                            const spoNummer = disziplinDoc?.spoNummer || '1.41';
+                            const spoNummer = disziplinDoc?.spoNummer || '-';
                             
                             return [
                               s.stand || 'N/A',
@@ -1611,38 +1626,41 @@ export function StartlistenToolV2Content() {
                 <button 
                   className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded font-medium"
                   onClick={async () => {
-                    // Prüfe ob bereits eine Startliste für diese Konfiguration existiert
-                    let existierendeStartlisteId = null;
-                    
+                    // Vorhandene Liste nur ersetzen, wenn Datum UND Disziplinen übereinstimmen.
+                    // Sonst wird eine neue Liste angelegt (keine fremde Liste überschreiben).
+                    let existierendeStartlisteId: string | null = null;
+                    const schluessel = (d: string | undefined, disz: string[] | undefined) =>
+                      `${d || ''}|${[...(disz || [])].sort().join(',')}`;
+                    const neuerSchluessel = schluessel(datum, selectedDisziplinen);
+
                     try {
-                      const { getDocs, collection, query, where } = await import('firebase/firestore');
+                      const { collection, query, where } = await import('firebase/firestore');
                       const { db } = await import('@/lib/firebase/config');
-                      
-                      // Suche nach existierender Startliste mit gleicher Konfiguration
-                      const snapshot = await getDocs(
+                      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
+
+                      const snapshot = await getDocsRobust(
                         query(
                           collection(db, 'km_startlisten_v2'),
                           where('saison', '==', selectedSaison)
                         )
                       );
-                      
-                      // Finde die neueste Startliste für diese Saison
-                      let neuesteStartliste: any = null;
-                      snapshot.docs.forEach(doc => {
-                        const data = doc.data();
-                        if (!neuesteStartliste || 
-                            (data.erstellt?.toDate?.() || data.erstellt) > (neuesteStartliste.erstellt?.toDate?.() || neuesteStartliste.erstellt)) {
-                          neuesteStartliste = { id: doc.id, ...data };
-                        }
+
+                      const treffer = snapshot.docs.filter(d => {
+                        const k = d.data().konfiguration;
+                        return schluessel(k?.datum, k?.selectedDisziplinen) === neuerSchluessel;
                       });
-                      
-                      if (neuesteStartliste) {
-                        existierendeStartlisteId = neuesteStartliste.id;
+                      if (treffer.length > 0) {
+                        const ersetzen = window.confirm(
+                          'Für dasselbe Datum und dieselben Disziplinen gibt es bereits eine gespeicherte Startliste.\n\nOK = vorhandene Liste ersetzen\nAbbrechen = nicht speichern'
+                        );
+                        if (!ersetzen) return;
+                        existierendeStartlisteId = treffer[0].id;
                       }
                     } catch (error) {
-                      logInfo('Fehler beim Suchen existierender Startliste:', { data: error });
+                      logError('Fehler beim Suchen existierender Startliste:', error);
+                      alert('❌ Vorhandene Startlisten konnten nicht geprüft werden. Es wurde nichts gespeichert. Bitte Verbindung prüfen und erneut versuchen.');
+                      return;
                     }
-                    
                     const startlisteData = {
                       configId: configId || null,
                       saison: selectedSaison || null,
@@ -1654,6 +1672,7 @@ export function StartlistenToolV2Content() {
                           ...s,
                           name: s.schuetzeName || s.name,
                           altersklasse: echteMeldung?.altersklasse || 'Unbekannt',
+                          schuetzeId: s.schuetzeId || echteMeldung?.schuetzeId || null,
                           anmerkung: echteMeldung?.anmerkung || '',
                           id: `gemini_${Date.now()}_${Math.random()}`
                         };

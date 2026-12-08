@@ -12,7 +12,8 @@ import { Label } from '@/components/ui/label';
 import { Loader2, Euro, FileDown, Calculator } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import type { Season, Team, Club } from '@/types/rwk';
 import Link from 'next/link';
 
@@ -44,7 +45,7 @@ export default function StartgelderPage() {
           collection(db, 'seasons'),
           orderBy('competitionYear', 'desc')
         );
-        const seasonsSnapshot = await getDocs(seasonsQuery);
+        const seasonsSnapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = seasonsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -90,7 +91,7 @@ export default function StartgelderPage() {
         collection(db, 'rwk_teams'),
         where('seasonId', '==', selectedSeason.id)
       );
-      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsSnapshot = await getDocsRobust(teamsQuery);
       const teams = teamsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -98,7 +99,7 @@ export default function StartgelderPage() {
 
       // Lade alle Vereine
       const clubsQuery = query(collection(db, 'clubs'), orderBy('name', 'asc'));
-      const clubsSnapshot = await getDocs(clubsQuery);
+      const clubsSnapshot = await getDocsRobust(clubsQuery);
       const clubs = clubsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()

@@ -2,12 +2,25 @@ import { AI_CONFIG } from '@/lib/ai/config';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { GoogleGenAI } from '@google/genai';
+import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
 export async function POST(request: NextRequest) {
+  // Anmeldung erforderlich (Aufrufer: Startlisten-Generator, nur für angemeldete Nutzer)
+  const authUser = await verifyApiAuth(request);
+  if (!authUser) {
+    return NextResponse.json({ success: false, error: 'Anmeldung erforderlich' }, { status: 401 });
+  }
+  const rl = checkRateLimit(`gemini-startlisten:${authUser.uid}`, 20, 10 * 60_000);
+  if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
+
   try {
     const { meldungen, config, aktion } = await request.json();
+    if (!Array.isArray(meldungen) || meldungen.length > 600 || !config || typeof config !== 'object') {
+      return NextResponse.json({ success: false, error: 'Ungültige Eingabedaten' }, { status: 400 });
+    }
     
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json({

@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
 
@@ -7,6 +8,8 @@ const ADMIN_EMAIL = 'admin@rwk-einbeck.de';
 // z.B. "080170131" → "80170131"
 // Nur für Admin zugänglich
 export async function POST(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     // Auth-Check
     const authHeader = request.headers.get('authorization');

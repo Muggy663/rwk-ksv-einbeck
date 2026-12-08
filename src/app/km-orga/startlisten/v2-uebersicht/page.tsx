@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { getDocs, collection, doc, updateDoc, deleteDoc, addDoc, query, orderBy } from 'firebase/firestore';
+import { collection, doc, updateDoc, deleteDoc, addDoc, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { db } from '@/lib/firebase/config';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { recalculateAllPositions as recalculateAllPositionsPure } from '../_lib/startlisten-positionen';
@@ -72,6 +74,7 @@ export default function StartlistenV2Uebersicht() {
   const [saisons, setSaisons] = useState<Array<{ id: string; jahr?: number; name?: string; status?: string; [key: string]: any }>>([]);
   const [meldungen, setMeldungen] = useState<Array<{ id: string; name?: string; disziplin?: string; verein?: string; altersklasse?: string; anmerkung?: string; lmTeilnahme?: boolean; [key: string]: any }>>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editData, setEditData] = useState<Partial<StartlistenDoc> & Record<string, any>>({});
   const [showAddShooter, setShowAddShooter] = useState(false);
@@ -139,9 +142,10 @@ export default function StartlistenV2Uebersicht() {
   };
 
   const loadData = async () => {
+    setLadeFehler(null);
     try {
       const [startlistenSnapshot, saisonsRes] = await Promise.all([
-        getDocs(collection(db, 'km_startlisten_v2')),
+        getDocsRobust(collection(db, 'km_startlisten_v2')),
         fetch('/api/km/saisons')
       ]);
       
@@ -179,7 +183,7 @@ export default function StartlistenV2Uebersicht() {
       }));
       
       // Lade Meldungen direkt aus Firebase
-      const shootersSnapshot = await getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
+      const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
       const schuetzenMap: Record<string, any> = {};
       shootersSnapshot.docs.forEach(doc => {
         schuetzenMap[doc.id] = { id: doc.id, ...doc.data() };
@@ -193,11 +197,11 @@ export default function StartlistenV2Uebersicht() {
       for (const typ of collections) {
         try {
           const collectionName = `km_meldungen_${jahr}_${typ}`;
-          const meldungenSnapshot = await getDocs(collection(db, collectionName));
+          const meldungenSnapshot = await getDocsRobust(collection(db, collectionName));
           const meldungen = meldungenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
           alleMeldungen.push(...meldungen);
         } catch (e) {
-          logWarn(`Collection km_meldungen_${jahr}_${typ} nicht gefunden`);
+          throw new Error('Meldungen (' + typ + ') konnten nicht geladen werden');
         }
       }
       
@@ -216,12 +220,15 @@ export default function StartlistenV2Uebersicht() {
       let disziplinenMap: Record<string, any> = {};
       let clubsMap: Record<string, any> = {};
       
+      if (!disziplinenRes.ok || !clubsRes.ok) {
+        throw new Error('Disziplinen oder Vereine konnten nicht geladen werden');
+      }
       if (disziplinenRes.ok) {
         const disziplinenData = await disziplinenRes.json();
         (disziplinenData.data || []).forEach((d: any) => {
           disziplinenMap[d.id] = {
             name: d.name,
-            spoNummer: d.spoNummer || '1.41'
+            spoNummer: d.spoNummer || ''
           };
         });
       }
@@ -246,7 +253,7 @@ export default function StartlistenV2Uebersicht() {
             name: schuetze?.name || `${schuetze?.firstName || ''} ${schuetze?.lastName || ''}`.trim() || 'Unbekannt',
             verein: clubsMap[vereinId] || 'Unbekannt',
             disziplin: disziplinenMap[data.disziplinId]?.name || 'Unbekannt',
-            spoNummer: disziplinenMap[data.disziplinId]?.spoNummer || '1.41',
+            spoNummer: disziplinenMap[data.disziplinId]?.spoNummer || '',
             altersklasse: data.altersklasse || 'Unbekannt',
             anmerkung: data.anmerkung || '',
             saisonId: data.saisonId || data.saison,
@@ -259,6 +266,7 @@ export default function StartlistenV2Uebersicht() {
       
     } catch (error) {
       logError('Fehler beim Laden:', error);
+      setLadeFehler('Startlisten, Schützen oder Meldungen konnten nicht geladen werden.');
     } finally {
       setLoading(false);
     }
@@ -266,7 +274,7 @@ export default function StartlistenV2Uebersicht() {
 
   const loadAenderungswuensche = async () => {
     try {
-      const aenderungenSnapshot = await getDocs(
+      const aenderungenSnapshot = await getDocsRobust(
         query(
           collection(db, 'km_startlisten_aenderungen'),
           orderBy('timestamp', 'desc')
@@ -656,6 +664,13 @@ export default function StartlistenV2Uebersicht() {
     return konflikte;
   };
 
+  if (ladeFehler && !loading) {
+    return (
+      <div className="container mx-auto p-6">
+        <FehlerKarte meldung={ladeFehler} onRetry={() => { setLoading(true); loadData(); }} />
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="container mx-auto p-6">
@@ -1121,7 +1136,7 @@ export default function StartlistenV2Uebersicht() {
                                   
                                   // Hole SPO-Nummer
                                   const disziplinDoc = disziplinenData.find((d: any) => d.name === s.disziplin);
-                                  const spoNummer = disziplinDoc?.spoNummer || '1.41';
+                                  const spoNummer = disziplinDoc?.spoNummer || '-';
                                   
                                   return [
                                     String(s.stand || 'N/A').replace(/[<>"'&]/g, ''),

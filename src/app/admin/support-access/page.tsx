@@ -11,7 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Shield, Clock, Users, Key, LogOut } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, doc, getDoc, updateDoc, orderBy, Timestamp } from 'firebase/firestore';
+import { collection, query, where, doc, getDocFromServer, updateDoc, orderBy, Timestamp } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useAuthContext } from '@/components/auth/AuthContext';
 import Link from 'next/link';
 
@@ -57,7 +58,7 @@ export default function SupportAccessPage() {
         orderBy('createdAt', 'desc')
       );
       
-      const snapshot = await getDocs(sessionsQuery);
+      const snapshot = await getDocsRobust(sessionsQuery);
       const sessions = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -85,6 +86,7 @@ export default function SupportAccessPage() {
       setActiveSessions(validSessions);
     } catch (error) {
       logError('Fehler beim Laden der Support-Sessions:', error);
+      toast({ title: 'Fehler', description: 'Support-Sessions konnten nicht geladen werden.', variant: 'destructive' });
     }
   };
 
@@ -93,7 +95,7 @@ export default function SupportAccessPage() {
 
     try {
       // Prüfe ob aktuell eine aktive Session existiert
-      const userPermissionsDoc = await getDoc(doc(db, 'user_permissions', user.uid));
+      const userPermissionsDoc = await getDocFromServer(doc(db, 'user_permissions', user.uid));
       if (userPermissionsDoc.exists()) {
         const data = userPermissionsDoc.data();
         if (data.supportClubAccess && data.supportClubAccess.expiresAt.toDate() > new Date()) {
@@ -125,7 +127,7 @@ export default function SupportAccessPage() {
         where('isActive', '==', true)
       );
 
-      const snapshot = await getDocs(sessionsQuery);
+      const snapshot = await getDocsRobust(sessionsQuery);
       
       if (snapshot.empty) {
         toast({
@@ -207,7 +209,7 @@ export default function SupportAccessPage() {
       });
 
       // Protokolliere Deaktivierung
-      const sessionDoc = await getDoc(doc(db, 'support_sessions', sessionId));
+      const sessionDoc = await getDocFromServer(doc(db, 'support_sessions', sessionId));
       if (sessionDoc.exists()) {
         const session = sessionDoc.data() as SupportSession;
         const accessLog = session.accessLog || [];

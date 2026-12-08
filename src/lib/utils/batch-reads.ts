@@ -1,6 +1,7 @@
-import { collection, query, where, getDocs, documentId } from 'firebase/firestore';
+import { collection, query, where, documentId } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
-import { logDebug, logWarn } from '@/lib/utils/secure-logger';
+import { logDebug } from '@/lib/utils/secure-logger';
 
 /**
  * Lädt mehrere Shooter in einem Batch (max 30 pro Query wegen Firebase Limit)
@@ -31,12 +32,13 @@ export async function batchGetShooters(shooterIds: string[]): Promise<Map<string
         where(documentId(), 'in', batch)
       );
       
-      const snapshot = await getDocs(q);
+      const snapshot = await getDocsRobust(q);
       snapshot.docs.forEach(doc => {
         shooterMap.set(doc.id, { id: doc.id, ...doc.data() });
       });
     } catch (error) {
-      logWarn('Batch get shooters error:', error instanceof Error ? error.message : String(error));
+      // Teilpaket fehlgeschlagen: Fehler weitergeben, damit nie stillschweigend weniger Daten geliefert werden
+      throw error;
     }
   }
   
@@ -69,12 +71,13 @@ export async function batchGetClubs(clubIds: string[]): Promise<Map<string, any>
         where(documentId(), 'in', batch)
       );
       
-      const snapshot = await getDocs(q);
+      const snapshot = await getDocsRobust(q);
       snapshot.docs.forEach(doc => {
         clubMap.set(doc.id, { id: doc.id, ...doc.data() });
       });
     } catch (error) {
-      logWarn('Batch get clubs error:', error instanceof Error ? error.message : String(error));
+      // Teilpaket fehlgeschlagen: Fehler weitergeben, damit nie stillschweigend weniger Daten geliefert werden
+      throw error;
     }
   }
   

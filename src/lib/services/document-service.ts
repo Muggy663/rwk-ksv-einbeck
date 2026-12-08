@@ -1,6 +1,7 @@
 // src/lib/services/document-service.ts
 
 import { logError, logWarn } from '@/lib/utils/secure-logger';
+import { authFetch } from '@/lib/auth/authFetch';
 
 export interface Document {
   id: string;
@@ -24,7 +25,7 @@ export async function getAllDocuments(): Promise<Document[]> {
   try {
     // Versuche zuerst, Dokumente von der MongoDB-API zu laden
     try {
-      const apiResponse = await fetch('/api/documents');
+      const apiResponse = await authFetch('/api/documents');
       if (apiResponse.ok) {
         const apiData = await apiResponse.json();
         if (apiData.documents && apiData.documents.length > 0) {
@@ -77,7 +78,7 @@ export async function getDocumentById(id: string): Promise<Document | null> {
 // Fügt ein neues Dokument hinzu
 export async function addDocument(document: DocumentFormData): Promise<Document | null> {
   try {
-    const response = await fetch('/api/documents', {
+    const response = await authFetch('/api/documents', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -99,7 +100,7 @@ export async function addDocument(document: DocumentFormData): Promise<Document 
 // Aktualisiert ein bestehendes Dokument
 export async function updateDocument(id: string, document: Partial<DocumentFormData>): Promise<Document | null> {
   try {
-    const response = await fetch(`/api/documents/${id}`, {
+    const response = await authFetch(`/api/documents/${id}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -121,7 +122,7 @@ export async function updateDocument(id: string, document: Partial<DocumentFormD
 // Löscht ein Dokument
 export async function deleteDocument(id: string): Promise<boolean> {
   try {
-    const response = await fetch(`/api/documents/${id}`, {
+    const response = await authFetch(`/api/documents/${id}`, {
       method: 'DELETE',
     });
     

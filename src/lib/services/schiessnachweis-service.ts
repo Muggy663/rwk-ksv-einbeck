@@ -14,11 +14,16 @@ export class SchießnachweisService {
   }
 
   // Wartet auf die Auth-Initialisierung und liefert die aktuelle User-ID (oder null).
-  private static async waitForUid(timeoutMs = 2000): Promise<string | null> {
+  // null = sicher nicht angemeldet. Dauert die Prüfung zu lange (schwaches Netz), wird ein Fehler
+  // geworfen, damit die Seite nicht fälschlich "nicht angemeldet" bzw. "keine Einträge" zeigt.
+  private static async waitForUid(timeoutMs = 15000): Promise<string | null> {
     const { auth } = await import('@/lib/firebase/config');
     if (auth.currentUser) return auth.currentUser.uid;
-    const user = await new Promise<{ uid: string } | null>((resolve) => {
-      const timeout = setTimeout(() => resolve(null), timeoutMs);
+    const user = await new Promise<{ uid: string } | null>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        unsubscribe();
+        reject(Object.assign(new Error('Die Anmeldung konnte nicht geprüft werden (Zeitüberschreitung). Bitte Verbindung prüfen und erneut versuchen.'), { code: 'auth-timeout' }));
+      }, timeoutMs);
       const unsubscribe = auth.onAuthStateChanged((u) => {
         clearTimeout(timeout);
         unsubscribe();
@@ -57,10 +62,10 @@ export class SchießnachweisService {
    */
   private static async migrateIfNeeded(uid: string): Promise<void> {
     const { db } = await import('@/lib/firebase/config');
-    const { doc, getDoc, collection, writeBatch } = await import('firebase/firestore');
+    const { doc, getDocFromServer, collection, writeBatch } = await import('firebase/firestore');
 
     const parentRef = doc(db, 'schiessnachweis_data', uid);
-    const parentSnap = await getDoc(parentRef);
+    const parentSnap = await getDocFromServer(parentRef);
     if (!parentSnap.exists()) return; // Nichts Altes vorhanden.
 
     const data = parentSnap.data() as any;
@@ -98,7 +103,8 @@ export class SchießnachweisService {
   static async getEinträge(): Promise<SchießEintrag[]> {
     if (typeof window === 'undefined') return [];
 
-    try {
+    // Wirft bei Ladefehlern (statt [] zu liefern), damit "Laden fehlgeschlagen" von "keine Einträge" unterscheidbar bleibt.
+    {
       const uid = await this.waitForUid();
       if (!uid) {
         logDebug('⚠️ Benutzer nicht angemeldet - keine Daten verfügbar');
@@ -106,7 +112,8 @@ export class SchießnachweisService {
       }
 
       const { db } = await import('@/lib/firebase/config');
-      const { doc, getDoc, collection, getDocs } = await import('firebase/firestore');
+      const { doc, getDocFromServer, collection } = await import('firebase/firestore');
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
 
       // Alte Array-Daten bei Bedarf einmalig in Einzeldokumente migrieren.
       // Schlägt die Migration fehl (Netz/Rechte), NICHT leer zurückgeben,
@@ -116,20 +123,17 @@ export class SchießnachweisService {
         await this.migrateIfNeeded(uid);
       } catch (migErr) {
         logError('Migration fehlgeschlagen, lese Legacy-Array als Fallback:', migErr);
-        const parentSnap = await getDoc(doc(db, 'schiessnachweis_data', uid));
+        const parentSnap = await getDocFromServer(doc(db, 'schiessnachweis_data', uid));
         const legacy = parentSnap.exists() ? ((parentSnap.data() as any)?.einträge || []) : [];
         return (legacy as any[]).map((e) => this.fromRaw(e));
       }
 
       const subRef = collection(db, 'schiessnachweis_data', uid, 'eintraege');
-      const snap = await getDocs(subRef);
+      const snap = await getDocsRobust(subRef);
 
       const einträge = snap.docs.map((d) => this.fromRaw({ ...d.data(), id: d.id }));
       logDebug(`✅ ${einträge.length} Einträge aus Datenbank geladen`);
       return einträge;
-    } catch (error) {
-      logError('Fehler beim Laden der Einträge aus Datenbank:', error);
-      return [];
     }
   }
 
@@ -180,7 +184,8 @@ export class SchießnachweisService {
   }
   
   static async getStatistik(): Promise<SchießStatistik> {
-    try {
+    {
+      // Wirft bei Ladefehlern; Nullen nur, wenn wirklich keine Einträge vorhanden sind.
       const einträge = await this.getEinträge();
       
       if (einträge.length === 0) {
@@ -211,16 +216,6 @@ export class SchießnachweisService {
         durchschnittErgebnis: Math.round(durchschnittErgebnis * 10) / 10,
         bestesErgebnis,
         letzteAktivität
-      };
-    } catch (error) {
-      logError('Fehler beim Berechnen der Statistik:', error);
-      return {
-        totalSchüsse: 0,
-        totalTrainings: 0,
-        totalWettkämpfe: 0,
-        durchschnittErgebnis: 0,
-        bestesErgebnis: 0,
-        letzteAktivität: null
       };
     }
   }

@@ -9,13 +9,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Edit3, Search, Loader2, AlertTriangle, Trash2 } from 'lucide-react';
-import type { Season, League, Team, Shooter, ScoreEntry, FirestoreLeagueSpecificDiscipline } from '@/types/rwk';
+import type { Season, League, Team, Shooter, ScoreEntry } from '@/types/rwk';
 import { useAuth } from '@/hooks/use-auth';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy, doc, updateDoc, deleteDoc, serverTimestamp, documentId, Timestamp } from 'firebase/firestore';
+import { collection, getDocFromServer, query, where, orderBy, doc, updateDoc, deleteDoc, serverTimestamp, documentId, Timestamp } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import { getLeagueShotConfig } from '@/lib/utils/league-shot-config';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
 import {
   Dialog,
   DialogContent,
@@ -80,19 +83,26 @@ export default function AdminEditResultsPage() {
   const [scoreToDelete, setScoreToDelete] = useState<ScoreEntry | null>(null);
   const [isDeletingScore, setIsDeletingScore] = useState(false);
 
+  // Ladefehler (statt leerer Listen) und Zähler zum erneuten Laden
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
 
   const fetchInitialFilterData = useCallback(async () => {
     setIsLoadingFilters(true);
+    setLoadError(null);
     try {
       const seasonsQuery = query(
         collection(db, SEASONS_COLLECTION),
         where("status", "in", ["Laufend", "Abgeschlossen"]),
         orderBy("competitionYear", "desc")
       );
-      const seasonsSnapshot = await getDocs(seasonsQuery);
+      const seasonsSnapshot = await getDocsRobust(seasonsQuery);
       setAllSeasons(seasonsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Season)));
     } catch (error) {
       logError("Error fetching seasons for edit-results page:", error); 
+      setLoadError(ladeFehlerText(error));
       toast({
         title: "Fehler beim Laden der Saisons",
         description: (error as Error).message || "Ein unbekannter Fehler ist aufgetreten. Bitte prüfen Sie die Browser-Konsole für Details und erstellen Sie ggf. den vorgeschlagenen Firestore-Index.",
@@ -116,16 +126,18 @@ export default function AdminEditResultsPage() {
         return;
       }
       setIsLoading(true);
+      setLoadError(null);
       try {
         const q = query(
           collection(db, LEAGUES_COLLECTION),
           where("seasonId", "==", selectedSeasonId),
           orderBy("order", "asc")
         );
-        const snapshot = await getDocs(q);
+        const snapshot = await getDocsRobust(q);
         setAvailableLeagues(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as League)));
       } catch (error) {
         logError("Error fetching leagues for edit-results:", error);
+        setLoadError(ladeFehlerText(error));
         toast({ title: "Fehler beim Laden der Ligen", description: (error as Error).message, variant: "destructive" });
         setAvailableLeagues([]);
       } finally {
@@ -139,7 +151,7 @@ export default function AdminEditResultsPage() {
         setAvailableLeagues([]);
         setSelectedLeagueId('');
     }
-  }, [selectedSeasonId, toast]);
+  }, [selectedSeasonId, toast, reloadKey]);
 
   useEffect(() => {
     const loadTeams = async () => {
@@ -149,6 +161,7 @@ export default function AdminEditResultsPage() {
         return;
       }
       setIsLoading(true);
+      setLoadError(null);
       try {
         const leagueData = availableLeagues.find(l => l.id === selectedLeagueId);
         if (!leagueData) {
@@ -170,10 +183,11 @@ export default function AdminEditResultsPage() {
           where("competitionYear", "==", seasonData.competitionYear),
           orderBy("name", "asc")
         );
-        const snapshot = await getDocs(q);
+        const snapshot = await getDocsRobust(q);
         setAvailableTeams(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team)));
       } catch (error) {
         logError("Error fetching teams for edit-results:", error);
+        setLoadError(ladeFehlerText(error));
         toast({ title: "Fehler beim Laden der Mannschaften", description: (error as Error).message, variant: "destructive" });
         setAvailableTeams([]);
       } finally {
@@ -187,7 +201,7 @@ export default function AdminEditResultsPage() {
         setAvailableTeams([]);
         setSelectedTeamId('');
     }
-  }, [selectedLeagueId, availableLeagues, allSeasons, toast]);
+  }, [selectedLeagueId, availableLeagues, allSeasons, toast, reloadKey]);
 
    useEffect(() => {
     const loadShooters = async () => {
@@ -197,6 +211,7 @@ export default function AdminEditResultsPage() {
         return;
       }
       setIsLoading(true);
+      setLoadError(null);
       try {
         const teamData = availableTeams.find(t => t.id === selectedTeamId);
         if (!teamData || !teamData.shooterIds || teamData.shooterIds.length === 0) {
@@ -212,7 +227,7 @@ export default function AdminEditResultsPage() {
                 where(documentId(), "in", teamData.shooterIds),
                 orderBy("name", "asc")
             );
-            const snapshot = await getDocs(shootersQuery);
+            const snapshot = await getDocsRobust(shootersQuery);
             setAvailableShooters(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Shooter)));
         } else {
             setAvailableShooters([]);
@@ -220,6 +235,7 @@ export default function AdminEditResultsPage() {
 
       } catch (error) {
         logError("Error fetching shooters for edit-results:", error);
+        setLoadError(ladeFehlerText(error));
         toast({ title: "Fehler beim Laden der Schützen", description: (error as Error).message, variant: "destructive" });
         setAvailableShooters([]);
       } finally {
@@ -233,7 +249,7 @@ export default function AdminEditResultsPage() {
         setAvailableShooters([]);
         setSelectedShooterId('');
     }
-  }, [selectedTeamId, availableTeams, toast]);
+  }, [selectedTeamId, availableTeams, toast, reloadKey]);
 
 
   const handleSearchScores = async () => {
@@ -242,6 +258,7 @@ export default function AdminEditResultsPage() {
       return;
     }
     setIsLoading(true);
+    setSearchError(null);
     setDisplayedScores([]);
     try {
       const seasonData = allSeasons.find(s => s.id === selectedSeasonId);
@@ -275,7 +292,7 @@ export default function AdminEditResultsPage() {
         scoresQuery = query(collection(db, SCORES_COLLECTION), ...qConstraints);
       }
 
-      const snapshot = await getDocs(scoresQuery);
+      const snapshot = await getDocsRobust(scoresQuery);
       const fetchedScores = snapshot.docs
         .map(doc => ({ id: doc.id, ...doc.data() } as EditableScoreEntry))
         .sort((a, b) => {
@@ -290,6 +307,7 @@ export default function AdminEditResultsPage() {
     } catch (error) {
       logError("Raw error:", error);
       logError("Error searching scores for edit-results:", error);
+      setSearchError(ladeFehlerText(error));
       toast({ title: "Fehler bei der Ergebnissuche", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsLoading(false);
@@ -302,6 +320,13 @@ export default function AdminEditResultsPage() {
     setEditFormResultType(score.scoreInputType);
     setEditFormRound(score.durchgang.toString());
     setIsFormOpen(true);
+  };
+
+  const resolveScoresCollection = (leagueId: string): string | null => {
+    const leagueData = availableLeagues.find(l => l.id === leagueId);
+    const seasonData = allSeasons.find(s => s.id === selectedSeasonId);
+    if (!leagueData || !seasonData) return null;
+    return getSeasonSpecificScoresCollection(seasonData.competitionYear, leagueData.type);
   };
 
   const handleSubmitEdit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -318,42 +343,41 @@ export default function AdminEditResultsPage() {
     }
     
     const leagueForValidation = availableLeagues.find(l => l.id === currentScoreToEdit.leagueId);
-    let maxPossibleScore = 300; // Default KK
-    if (leagueForValidation) {
-        const lgLpTypes: FirestoreLeagueSpecificDiscipline[] = ['LG', 'LGA', 'LP', 'LPA'];
-        if (lgLpTypes.includes(leagueForValidation.type)) {
-            maxPossibleScore = 400;
-        }
-    }
+    const maxPossibleScore = getLeagueShotConfig(leagueForValidation).maxRings;
     
     if (newScoreValue > maxPossibleScore) {
       toast({ title: "Ungültige Ringzahl", description: `Die Ringzahl darf für diese Disziplin maximal ${maxPossibleScore} betragen.`, variant: "destructive" });
       return;
     }
 
-    setIsSubmittingEdit(true);
     const newRoundValue = parseInt(editFormRound, 10);
     if (isNaN(newRoundValue) || newRoundValue < 1 || newRoundValue > numRoundsForSelect) {
       toast({ title: "Ungültiger Durchgang", description: `Bitte einen gültigen Durchgang zwischen 1 und ${numRoundsForSelect} eingeben.`, variant: "destructive" });
       return;
     }
-    
+
+    setIsSubmittingEdit(true);
     try {
-      // Bestimme die richtige Collection für das Update
-      let collectionName = SCORES_COLLECTION;
-      try {
-        const leagueData = availableLeagues.find(l => l.id === currentScoreToEdit.leagueId);
-        const seasonData = allSeasons.find(s => s.id === selectedSeasonId);
-        
-        if (leagueData && seasonData) {
-          const seasonSpecificCollection = getSeasonSpecificScoresCollection(seasonData.competitionYear, leagueData.type);
-          collectionName = seasonSpecificCollection;
-          logDebug(`🔍 Admin Update: Verwende ${collectionName}`);
-        }
-      } catch (error) {
-        logDebug(`⚠️ Admin Update: Verwende Standard-Collection`);
+      // Collection strikt aus Saison und Liga des Ergebnisses ableiten, kein Rückfall auf rwk_scores
+      const collectionName = resolveScoresCollection(currentScoreToEdit.leagueId);
+      if (!collectionName) {
+        toast({ title: "Collection nicht ermittelbar", description: "Liga oder Saison des Ergebnisses ist nicht geladen. Es wurde nichts geändert.", variant: "destructive" });
+        return;
       }
-      
+
+      // Beim Ändern des Durchgangs: Der Schütze darf dort in der Mannschaft noch kein Ergebnis haben
+      if (newRoundValue !== currentScoreToEdit.durchgang) {
+        const dupSnapshot = await getDocsRobust(query(
+          collection(db, collectionName),
+          where("teamId", "==", currentScoreToEdit.teamId),
+          where("shooterId", "==", currentScoreToEdit.shooterId),
+          where("durchgang", "==", newRoundValue)
+        ));
+        if (dupSnapshot.docs.some(d => d.id !== currentScoreToEdit.id)) {
+          toast({ title: "Durchgang bereits belegt", description: `${currentScoreToEdit.shooterName} hat in dieser Mannschaft schon ein Ergebnis in Durchgang ${newRoundValue}. Es wurde nichts geändert.`, variant: "destructive" });
+          return;
+        }
+      }
       const scoreDocRef = doc(db, collectionName, currentScoreToEdit.id);
       await updateDoc(scoreDocRef, {
         totalRinge: newScoreValue,
@@ -389,22 +413,19 @@ export default function AdminEditResultsPage() {
     }
     setIsDeletingScore(true);
     try {
-      // Bestimme die richtige Collection für das Löschen
-      let collectionName = SCORES_COLLECTION;
-      try {
-        const leagueData = availableLeagues.find(l => l.id === scoreToDelete.leagueId);
-        const seasonData = allSeasons.find(s => s.id === selectedSeasonId);
-        
-        if (leagueData && seasonData) {
-          const seasonSpecificCollection = getSeasonSpecificScoresCollection(seasonData.competitionYear, leagueData.type);
-          collectionName = seasonSpecificCollection;
-          logDebug(`🔍 Admin Delete: Verwende ${collectionName}`);
-        }
-      } catch (error) {
-        logDebug(`⚠️ Admin Delete: Verwende Standard-Collection`);
+      const collectionName = resolveScoresCollection(scoreToDelete.leagueId);
+      if (!collectionName) {
+        toast({ title: "Collection nicht ermittelbar", description: "Liga oder Saison des Ergebnisses ist nicht geladen. Es wurde nichts gelöscht.", variant: "destructive" });
+        return;
       }
-      
-      await deleteDoc(doc(db, collectionName, scoreToDelete.id));
+
+      const scoreRef = doc(db, collectionName, scoreToDelete.id);
+      const existing = await getDocFromServer(scoreRef);
+      if (!existing.exists()) {
+        toast({ title: "Ergebnis nicht gefunden", description: "Das Ergebnis existiert in der erwarteten Collection nicht. Es wurde nichts gelöscht.", variant: "destructive" });
+        return;
+      }
+      await deleteDoc(scoreRef);
       toast({ title: "Ergebnis gelöscht", description: `Das Ergebnis für ${scoreToDelete.shooterName} (DG ${scoreToDelete.durchgang}) wurde entfernt.` });
       await handleSearchScores(); // Refresh list
     } catch (error) {
@@ -428,6 +449,9 @@ export default function AdminEditResultsPage() {
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-semibold text-primary">Ergebnisse bearbeiten</h1>
       </div>
+
+      {loadError && <AdminLadeFehler meldung={loadError} onRetry={() => { fetchInitialFilterData(); setReloadKey(k => k + 1); }} />}
+      {searchError && <AdminLadeFehler titel="Ergebnisse konnten nicht geladen werden" meldung={searchError} onRetry={handleSearchScores} />}
 
       <Card className="shadow-md">
         <CardHeader>

@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Mail, RefreshCw, ExternalLink, AlertCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { authFetch } from '@/lib/auth/authFetch';
 
 export default function EmailLogsPage() {
   const { toast } = useToast();
@@ -21,7 +22,7 @@ export default function EmailLogsPage() {
   const testEmailAPI = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/send-email', {
+      const response = await authFetch('/api/send-email', {
         method: 'POST',
         body: new FormData()
       });

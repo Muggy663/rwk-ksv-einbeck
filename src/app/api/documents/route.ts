@@ -5,12 +5,19 @@ import {
   addDocumentToMongo 
 } from '@/lib/db/document-service-mongo';
 import { secureLogger } from '@/lib/utils/secure-logger';
-import { sanitizeInput } from '@/lib/utils/input-validator';
+import { cleanText } from '@/lib/utils/text-clean';
+import { requireAdmin, getOptionalAccess } from '@/lib/auth/api-auth';
 
 // GET /api/documents
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const documents = await getAllDocumentsFromMongo();
+    const access = await getOptionalAccess(request);
+    const all = await getAllDocumentsFromMongo();
+    // Serverseitig filtern: Admin sieht alles, Berechtigte sehen aktive eingeschränkte Einträge,
+    // alle anderen nur aktive, nicht eingeschränkte Dokumente.
+    const documents = access.isAdmin
+      ? all
+      : all.filter((d) => d.active !== false && (!d.restricted || access.isAuthorized));
     return NextResponse.json({ documents });
   } catch (error) {
     secureLogger.error('Documents GET failed', undefined, 'documents-api');
@@ -23,20 +30,24 @@ export async function GET() {
 
 // POST /api/documents
 export async function POST(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
   try {
     const body = await request.json();
     
-    // Sichere Input-Validierung
+    // Sichere Input-Validierung (Texte unverändert speichern, nur bereinigen)
     const document = {
-      title: sanitizeInput(body.title),
-      description: sanitizeInput(body.description),
-      path: sanitizeInput(body.path),
-      category: sanitizeInput(body.category),
-      date: sanitizeInput(body.date),
-      fileType: sanitizeInput(body.fileType),
-      fileSize: sanitizeInput(body.fileSize),
-      active: body.active !== undefined ? body.active : true,
-      restricted: body.restricted !== undefined ? body.restricted : false
+      title: cleanText(body.title, 200),
+      description: cleanText(body.description, 2000, true),
+      path: cleanText(body.path, 500),
+      category: cleanText(body.category, 50),
+      date: cleanText(body.date, 50),
+      fileType: cleanText(body.fileType, 50),
+      fileSize: cleanText(body.fileSize, 50),
+      active: body.active !== undefined ? body.active === true : true,
+      restricted: body.restricted === true
     };
     
     // Validiere erforderliche Felder
@@ -48,6 +59,11 @@ export async function POST(request: NextRequest) {
       );
     }
     
+    // Pfad nur relativ oder https (kein javascript:/data:-Link)
+    if (!/^(\/(?!\/)|https:\/\/)/.test(document.path)) {
+      return NextResponse.json({ error: 'Ungültiger Pfad' }, { status: 400 });
+    }
+
     const newDocument = await addDocumentToMongo(document as any);
     
     if (!newDocument) {

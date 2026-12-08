@@ -10,7 +10,10 @@ import { Button } from '@/components/ui/button';
 import { MeldefensterBanner } from '@/components/home/MeldefensterBanner';
 import { getUIDisciplineValueFromSpecificType, uiDisciplineFilterOptions } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
-import { collection, query, orderBy, limit as firestoreLimit, getDocs, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, limit as firestoreLimit, Timestamp } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 import { format, differenceInCalendarDays, isSameDay } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { fetchEvents, type Event } from '@/lib/services/calendar-service';
@@ -65,6 +68,10 @@ export default function HomePage() {
   const [isLoadingEvents, setIsLoadingEvents] = useState<boolean>(true);
   const [latestNews, setLatestNews] = useState<any[]>([]);
   const [isLoadingNews, setIsLoadingNews] = useState<boolean>(true);
+  const [updatesFehler, setUpdatesFehler] = useState<string | null>(null);
+  const [eventsFehler, setEventsFehler] = useState<string | null>(null);
+  const [newsFehler, setNewsFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
   const [clubsMaps, setClubsMaps] = useState<ClubMapsInfo[]>([]);
   const [isNativeApp, setIsNativeApp] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
@@ -79,42 +86,44 @@ export default function HomePage() {
   }, []);
 
 
-  // Lade Updates und Termine parallel
+  // Lade Updates, Termine und News parallel; jede Karte hat einen eigenen Fehlerzustand
   useEffect(() => {
+    let aktuell = true;
     const loadData = async () => {
       setLoadingUpdates(true);
       setIsLoadingEvents(true);
-      
+      setIsLoadingNews(true);
+      setUpdatesFehler(null);
+      setEventsFehler(null);
+      setNewsFehler(null);
+
       try {
-        // Parallele Abfragen für bessere Performance
         const [updatesResult, eventsResult, newsResult, clubsResult] = await Promise.allSettled([
-          // Updates laden
-          getDocs(query(
+          getDocsRobust(query(
             collection(db, LEAGUE_UPDATES_COLLECTION),
             orderBy("timestamp", "desc"),
             firestoreLimit(5)
           )),
-          // Termine laden (nächste 90 Tage für mehr Termine)
+          // Termine der nächsten 90 Tage
           (() => {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
             const endDate = new Date(today);
-            endDate.setDate(endDate.getDate() + 90); // 90 Tage voraus für mehr Termine
+            endDate.setDate(endDate.getDate() + 90);
             return fetchEvents(today, endDate);
           })(),
-          // News laden (neueste 3)
           newsService.getPublishedArticles(3),
-          // Vereine laden (für Anfahrt-Link am Termin-Ort)
-          getDocs(collection(db, 'clubs'))
+          // Vereine (für Anfahrt-Link am Termin-Ort)
+          getDocsRobust(collection(db, 'clubs'))
         ]);
-        
-        // Updates verarbeiten
+        if (!aktuell) return;
+
         if (updatesResult.status === 'fulfilled') {
           const fetchedUpdates: LeagueUpdate[] = [];
           updatesResult.value.forEach((doc) => {
             const data = doc.data();
-            fetchedUpdates.push({ 
-              id: doc.id, 
+            fetchedUpdates.push({
+              id: doc.id,
               ...data,
               leagueType: data.leagueType
             } as LeagueUpdate);
@@ -122,64 +131,50 @@ export default function HomePage() {
           setUpdates(fetchedUpdates);
         } else {
           logError("Fehler beim Laden der Updates:", updatesResult.reason);
+          setUpdatesFehler(behandleLadefehler(updatesResult.reason));
         }
-        
-        // Termine verarbeiten
+
         if (eventsResult.status === 'fulfilled') {
-          const allEvents = eventsResult.value;
           const today = new Date();
           today.setHours(0, 0, 0, 0);
-          
-          // Filtere und sortiere Termine
-          const futureEvents = allEvents
-            .filter(event => {
-              if (!event?.date) return false;
-              const eventDate = event.date instanceof Date ? event.date : new Date(event.date);
-              return eventDate >= today;
-            })
-            .sort((a, b) => {
-              const dateA = a.date instanceof Date ? a.date : new Date(a.date);
-              const dateB = b.date instanceof Date ? b.date : new Date(b.date);
-              return dateA.getTime() - dateB.getTime();
-            })
+          const futureEvents = eventsResult.value
+            .filter(event => event?.date && event.date >= today)
+            .sort((a, b) => a.date.getTime() - b.date.getTime())
             .slice(0, 3);
-          
-
-          
           setUpcomingEvents(futureEvents);
         } else {
           logError("Fehler beim Laden der Termine:", eventsResult.reason);
+          setEventsFehler(behandleLadefehler(eventsResult.reason));
         }
-        
-        // News verarbeiten
+
         if (newsResult.status === 'fulfilled') {
           setLatestNews(newsResult.value || []);
         } else {
           logError("Fehler beim Laden der News:", newsResult.reason);
+          setNewsFehler(behandleLadefehler(newsResult.reason));
         }
 
-        // Vereine verarbeiten (nur name + mapsUrl für den Anfahrt-Link nötig)
+        // Vereine sind nur Zusatzinfo (Anfahrt-Link): bei Fehler nur protokollieren
         if (clubsResult.status === 'fulfilled') {
-          const list: ClubMapsInfo[] = clubsResult.value.docs.map(d => {
+          setClubsMaps(clubsResult.value.docs.map(d => {
             const data = d.data() as any;
             return { id: d.id, name: data.name || '', mapsUrl: data.mapsUrl };
-          });
-          setClubsMaps(list);
+          }));
         } else {
           logError("Fehler beim Laden der Vereine:", clubsResult.reason);
         }
-        
-      } catch (error) {
-        logError('Fehler beim Laden der Startseiten-Daten:', error);
       } finally {
-        setLoadingUpdates(false);
-        setIsLoadingEvents(false);
-        setIsLoadingNews(false);
+        if (aktuell) {
+          setLoadingUpdates(false);
+          setIsLoadingEvents(false);
+          setIsLoadingNews(false);
+        }
       }
     };
 
     loadData();
-  }, []);
+    return () => { aktuell = false; };
+  }, [ladeVersuch]);
 
   return (
     <div className="container py-8 max-w-7xl mx-auto pwa-optimized">
@@ -243,6 +238,8 @@ export default function HomePage() {
                   </div>
                 ))}
               </div>
+            ) : updatesFehler ? (
+              <FehlerKarte titel="Ergebnis-Updates konnten nicht geladen werden" meldung={updatesFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
             ) : updates.length > 0 ? (
               <ul className="space-y-4 text-foreground dark:text-foreground">
                 {updates.map((update) => {
@@ -306,10 +303,12 @@ export default function HomePage() {
                   </div>
                 ))}
               </div>
+            ) : eventsFehler ? (
+              <FehlerKarte titel="Termine konnten nicht geladen werden" meldung={eventsFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
             ) : upcomingEvents.length > 0 ? (
               <div className="space-y-3">
                 {upcomingEvents.map((event, index) => {
-                  const eventDate = event.date instanceof Date ? event.date : new Date(event.date);
+                  const eventDate = event.date;
                   const isToday = isSameDay(eventDate, new Date());
                   const meta = typeMeta(event.type, event.isKreisverband);
                   const mapsUrl = findMapsUrlForLocation(event.location, clubsMaps);
@@ -420,6 +419,8 @@ export default function HomePage() {
                   </div>
                 ))}
               </div>
+            ) : newsFehler ? (
+              <FehlerKarte titel="News konnten nicht geladen werden" meldung={newsFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
             ) : latestNews.length > 0 ? (
               <div className="space-y-3">
                 {latestNews.slice(0, 2).map((article) => (

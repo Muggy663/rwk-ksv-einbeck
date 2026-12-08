@@ -10,7 +10,12 @@ import { Download, Trash2, AlertTriangle, CheckCircle, Loader2 } from 'lucide-re
 import { useAuth } from '@/hooks/use-auth';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, writeBatch, doc } from 'firebase/firestore';
+import { collection, writeBatch, doc, arrayRemove } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { analysiereTeams, pruefeSchuetzenPlausibilitaet } from '@/lib/utils/team-cleanup-analysis';
+import { inBloecke } from '@/lib/utils/batch-chunks';
 import type { Team, Shooter } from '@/types/rwk';
 
 interface TeamAnalysis {
@@ -27,57 +32,56 @@ export default function TeamCleanupPage() {
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [teamAnalysis, setTeamAnalysis] = useState<TeamAnalysis[]>([]);
+  const [hasAnalyzed, setHasAnalyzed] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Server-Stand der Teams zum Zeitpunkt der Analyse: nur daraus darf ein Backup entstehen
+  const [serverTeams, setServerTeams] = useState<Team[] | null>(null);
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
   const [isCleaningUp, setIsCleaningUp] = useState(false);
   const [backupCreated, setBackupCreated] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [failedTeams, setFailedTeams] = useState<{ name: string; message: string }[]>([]);
 
   const analyzeTeams = async () => {
     if (!user) return;
     setIsAnalyzing(true);
+    setLoadError(null);
+    setFailedTeams([]);
     try {
-      const teamsSnapshot = await getDocs(collection(db, "rwk_teams"));
-      const allTeams = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team));
-      
-      const shootersSnapshot = await getDocs(collection(db, "shooters"));
+      // Beide Sammlungen vom Server laden (kein leerer Cache-Treffer); bei Fehler wird nichts angezeigt
+      const [teamsSnapshot, shootersSnapshot] = await Promise.all([
+        getDocsRobust(collection(db, "rwk_teams")),
+        getDocsRobust(collection(db, "shooters")),
+      ]);
+      const allTeams = teamsSnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Team & { id: string; leagueId?: string }));
       const allShooters = shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Shooter));
-      const validShooterIds = new Set(allShooters.map(s => s.id));
 
-      const analysis: TeamAnalysis[] = [];
-
-      for (const team of allTeams) {
-        const shooterIds = team.shooterIds || [];
-        const validIds: string[] = [];
-        const invalidIds: string[] = [];
-        const validNames: string[] = [];
-
-        for (const shooterId of shooterIds) {
-          if (validShooterIds.has(shooterId)) {
-            validIds.push(shooterId);
-            const shooter = allShooters.find(s => s.id === shooterId);
-            if (shooter) validNames.push(shooter.name);
-          } else {
-            invalidIds.push(shooterId);
-          }
-        }
-
-        if (invalidIds.length > 0) {
-          analysis.push({
-            team,
-            totalShooters: shooterIds.length,
-            validShooters: validIds.length,
-            invalidShooterIds: invalidIds,
-            validShooterNames: validNames
-          });
-        }
+      const problem = pruefeSchuetzenPlausibilitaet(allTeams, allShooters);
+      if (problem) {
+        setTeamAnalysis([]);
+        setServerTeams(null);
+        setBackupCreated(false);
+        setHasAnalyzed(false);
+        setLoadError(problem);
+        toast({ title: "Analyse abgebrochen", description: problem, variant: "destructive" });
+        return;
       }
 
+      const analysis = analysiereTeams(allTeams, allShooters) as TeamAnalysis[];
+      setServerTeams(allTeams);
+      setBackupCreated(false);
       setTeamAnalysis(analysis);
+      setHasAnalyzed(true);
       toast({ 
         title: `Analyse abgeschlossen`, 
-        description: `${analysis.length} Teams mit ungültigen Schützen-IDs gefunden.` 
+        description: `${analysis.length} Teams mit ungültigen Schützen-IDs gefunden (${allTeams.length} Teams, ${allShooters.length} Schützen geladen).` 
       });
     } catch (error) {
       logError("Fehler bei Team-Analyse:", error);
+      setTeamAnalysis([]);
+      setServerTeams(null);
+      setHasAnalyzed(false);
+      setLoadError(ladeFehlerText(error));
       toast({ title: "Fehler bei Analyse", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsAnalyzing(false);
@@ -85,13 +89,11 @@ export default function TeamCleanupPage() {
   };
 
   const createBackup = async () => {
-    if (!user) return;
+    if (!user || !serverTeams) return;
     setIsCreatingBackup(true);
     try {
-      const teamsSnapshot = await getDocs(collection(db, "rwk_teams"));
-      const allTeams = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team));
-      
-      const backupJson = JSON.stringify(allTeams, null, 2);
+      // Backup aus dem bei der Analyse vom Server geladenen Stand
+      const backupJson = JSON.stringify(serverTeams, null, 2);
       const blob = new Blob([backupJson], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -103,7 +105,7 @@ export default function TeamCleanupPage() {
       URL.revokeObjectURL(url);
 
       setBackupCreated(true);
-      toast({ title: "Backup erstellt", description: "Teams-Backup wurde heruntergeladen." });
+      toast({ title: "Backup erstellt", description: `Backup mit ${serverTeams.length} Teams (Serverstand der Analyse) wurde heruntergeladen.` });
     } catch (error) {
       logError("Fehler beim Backup:", error);
       toast({ title: "Backup-Fehler", description: (error as Error).message, variant: "destructive" });
@@ -113,34 +115,45 @@ export default function TeamCleanupPage() {
   };
 
   const cleanupTeams = async () => {
-    if (!user || !backupCreated) return;
+    if (!user || !backupCreated || teamAnalysis.length === 0) return;
     setIsCleaningUp(true);
+    setConfirmOpen(false);
+    setFailedTeams([]);
     try {
-      const batch = writeBatch(db);
       let updatedCount = 0;
+      const fehler: { name: string; message: string }[] = [];
 
-      for (const analysis of teamAnalysis) {
-        const validShooterIds = analysis.team.shooterIds?.filter(id => 
-          !analysis.invalidShooterIds.includes(id)
-        ) || [];
-
-        if (validShooterIds.length !== analysis.team.shooterIds?.length) {
+      // Blöcke zu höchstens 400 Operationen; je Team nur die ungültigen IDs entfernen (arrayRemove)
+      for (const block of inBloecke(teamAnalysis)) {
+        const batch = writeBatch(db);
+        for (const analysis of block) {
           const teamRef = doc(db, "rwk_teams", analysis.team.id);
           batch.update(teamRef, {
-            shooterIds: validShooterIds,
+            shooterIds: arrayRemove(...analysis.invalidShooterIds),
             lastCleanupByUserId: user.uid,
             lastCleanupByUserName: user.displayName || user.email || "Unbekannt",
             lastCleanupTimestamp: new Date()
           });
-          updatedCount++;
+        }
+        try {
+          await batch.commit();
+          updatedCount += block.length;
+        } catch (error) {
+          logError("Fehler beim Bereinigen eines Blocks:", error);
+          block.forEach(a => fehler.push({ name: a.team.name, message: (error as Error).message }));
         }
       }
 
-      await batch.commit();
-      toast({ 
-        title: "Teams bereinigt", 
-        description: `${updatedCount} Teams wurden erfolgreich bereinigt.` 
-      });
+      setFailedTeams(fehler);
+      if (fehler.length === 0) {
+        toast({ title: "Teams bereinigt", description: `${updatedCount} Teams wurden erfolgreich bereinigt.` });
+      } else {
+        toast({
+          title: "Bereinigung teilweise fehlgeschlagen",
+          description: `${updatedCount} Teams bereinigt, ${fehler.length} Teams nicht (siehe Liste).`,
+          variant: "destructive",
+        });
+      }
       
       await analyzeTeams();
     } catch (error) {
@@ -150,7 +163,6 @@ export default function TeamCleanupPage() {
       setIsCleaningUp(false);
     }
   };
-
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -164,6 +176,25 @@ export default function TeamCleanupPage() {
           <strong> Erstellen Sie zuerst ein Backup!</strong>
         </AlertDescription>
       </Alert>
+
+      {loadError && <AdminLadeFehler titel="Analyse nicht möglich" meldung={loadError} onRetry={analyzeTeams} />}
+
+      {failedTeams.length > 0 && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Nicht bereinigt: {failedTeams.map(f => `${f.name} (${f.message})`).join('; ')}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onConfirm={cleanupTeams}
+        title="Teams bereinigen?"
+        description={`Bei ${teamAnalysis.length} Teams werden insgesamt ${teamAnalysis.reduce((s, a) => s + a.invalidShooterIds.length, 0)} ungültige Schützen-IDs entfernt. Gültige Einträge bleiben unverändert.`}
+        confirmText="Jetzt bereinigen"
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card>
@@ -185,7 +216,7 @@ export default function TeamCleanupPage() {
           <CardContent>
             <Button 
               onClick={createBackup} 
-              disabled={isCreatingBackup || teamAnalysis.length === 0}
+              disabled={isCreatingBackup || teamAnalysis.length === 0 || !serverTeams}
               className="w-full"
               variant={backupCreated ? "default" : "outline"}
             >
@@ -203,7 +234,7 @@ export default function TeamCleanupPage() {
           </CardHeader>
           <CardContent>
             <Button 
-              onClick={cleanupTeams} 
+              onClick={() => setConfirmOpen(true)} 
               disabled={isCleaningUp || !backupCreated || teamAnalysis.length === 0}
               className="w-full"
               variant="destructive"
@@ -257,11 +288,11 @@ export default function TeamCleanupPage() {
         </Card>
       )}
 
-      {teamAnalysis.length === 0 && !isAnalyzing && (
+      {teamAnalysis.length === 0 && !isAnalyzing && hasAnalyzed && !loadError && (
         <Card>
           <CardContent className="p-6 text-center text-muted-foreground">
             <CheckCircle className="mx-auto h-10 w-10 mb-3 text-green-500" />
-            <p>Keine Teams mit ungültigen Schützen-IDs gefunden oder Analyse noch nicht durchgeführt.</p>
+            <p>Keine Teams mit ungültigen Schützen-IDs gefunden.</p>
           </CardContent>
         </Card>
       )}

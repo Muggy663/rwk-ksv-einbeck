@@ -16,8 +16,11 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { LinkifiedText } from '@/components/ui/linkified-text';
 import { findMapsUrlForLocation, type ClubMapsInfo } from '@/lib/utils/club-maps';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 const sanitizeText = (text: string | undefined | null): string => {
   return String(text || '').replace(/[<>"'&]/g, (char) => {
@@ -69,6 +72,8 @@ export default function TerminePage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [upcomingEvents, setUpcomingEvents] = useState<Event[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
   const [clubsMaps, setClubsMaps] = useState<ClubMapsInfo[]>([]);
   // Welcher „Nächste Termine"-Eintrag ist aufgeklappt (zeigt Details inline).
   const [expandedUpcoming, setExpandedUpcoming] = useState<string | null>(null);
@@ -77,7 +82,7 @@ export default function TerminePage() {
   useEffect(() => {
     (async () => {
       try {
-        const snap = await getDocs(collection(db, 'clubs'));
+        const snap = await getDocsRobust(collection(db, 'clubs'));
         setClubsMaps(snap.docs.map(d => {
           const data = d.data() as any;
           return { id: d.id, name: data.name || '', mapsUrl: data.mapsUrl } as ClubMapsInfo;
@@ -91,8 +96,11 @@ export default function TerminePage() {
   // Termine laden: die des angezeigten Monats (für Kalender + Tagesliste) und
   // die nächsten kommenden Termine (für die Übersicht rechts).
   useEffect(() => {
+    // Veraltete Antworten (z. B. schneller Monatswechsel) werden verworfen
+    let aktuell = true;
     const loadEvents = async () => {
       setIsLoading(true);
+      setLadeFehler(null);
       try {
         const start = startOfMonth(currentMonth);
         const end = endOfMonth(currentMonth);
@@ -106,6 +114,7 @@ export default function TerminePage() {
             return fetchEvents(today, futureEnd, 'all');
           })(),
         ]);
+        if (!aktuell) return;
 
         setEvents(monthEvents);
         setUpcomingEvents(
@@ -114,21 +123,19 @@ export default function TerminePage() {
             .slice(0, 5)
         );
       } catch (error) {
+        if (!aktuell) return;
         logError('Fehler beim Laden der Termine:', error);
-        toast({
-          title: 'Fehler',
-          description: 'Die Termine konnten nicht geladen werden.',
-          variant: 'destructive'
-        });
+        // Keine alten oder leeren Termine als "keine Termine" stehen lassen
         setEvents([]);
         setUpcomingEvents([]);
+        setLadeFehler(behandleLadefehler(error));
       } finally {
-        setIsLoading(false);
+        if (aktuell) setIsLoading(false);
       }
     };
 
     loadEvents();
-  }, [currentMonth, toast]);
+    return () => { aktuell = false; };  }, [currentMonth, ladeVersuch]);
 
   // Termine des ausgewählten Tages.
   const selectedEvents = useMemo(() => {
@@ -354,6 +361,11 @@ export default function TerminePage() {
               <CardDescription>Heute ist gelb markiert, Tage mit Terminen tragen einen Punkt – tippe einen Tag an für die Details</CardDescription>
             </CardHeader>
             <CardContent>
+              {ladeFehler && !isLoading && (
+                <div className="mb-4">
+                  <FehlerKarte titel="Termine konnten nicht geladen werden" meldung={ladeFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
+                </div>
+              )}
               {isLoading ? (
                 <Skeleton className="h-[350px] w-full" />
               ) : (
@@ -415,7 +427,9 @@ export default function TerminePage() {
                 {format(selectedDate, "EEEE, dd. MMMM yyyy", { locale: de })}
               </CardTitle>
               <CardDescription>
-                {selectedEvents.length > 0
+                {ladeFehler
+                  ? 'Termine nicht geladen'
+                  : selectedEvents.length > 0
                   ? `${selectedEvents.length} Termin${selectedEvents.length === 1 ? '' : 'e'} an diesem Tag`
                   : 'Keine Termine an diesem Tag'}
               </CardDescription>
@@ -434,6 +448,8 @@ export default function TerminePage() {
               )}
               {isLoading ? (
                 <Skeleton className="h-[160px] w-full" />
+              ) : ladeFehler ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">Termine konnten nicht geladen werden.</p>
               ) : selectedEvents.length > 0 ? (
                 <div className="space-y-3">
                   {selectedEvents.map((event, index) => {
@@ -483,6 +499,8 @@ export default function TerminePage() {
             <CardContent>
               {isLoading ? (
                 <Skeleton className="h-[150px] w-full" />
+              ) : ladeFehler ? (
+                <FehlerKarte kompakt meldung={ladeFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
               ) : upcomingEvents.length === 0 ? (
                 <div className="py-6 text-center">
                   <p className="text-sm text-muted-foreground">Aktuell keine anstehenden Termine.</p>

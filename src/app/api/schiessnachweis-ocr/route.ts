@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { secureLogger } from '@/lib/utils/secure-logger';
 import { validateImageUpload } from '@/lib/utils/input-validator';
+import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { cleanText } from '@/lib/utils/text-clean';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -11,6 +14,14 @@ const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export async function POST(request: NextRequest) {
   secureLogger.info('Schießnachweis OCR API called', 'schiessnachweis-ocr');
+
+  // Anmeldung erforderlich (Aufrufer: Schießnachweis, nur für angemeldete Nutzer)
+  const authUser = await verifyApiAuth(request);
+  if (!authUser) {
+    return NextResponse.json({ error: 'Anmeldung erforderlich' }, { status: 401 });
+  }
+  const rl = checkRateLimit(`schiessnachweis-ocr:${authUser.uid}`, 20, 10 * 60_000);
+  if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
   
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -22,7 +33,7 @@ export async function POST(request: NextRequest) {
 
     const formData = await request.formData();
     const image = formData.get('image') as File;
-    const disziplin = formData.get('disziplin') as string;
+    const disziplin = cleanText(formData.get('disziplin'), 50);
     
     if (!image) {
       return NextResponse.json({ error: 'No image provided' }, { status: 400 });

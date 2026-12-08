@@ -1,5 +1,7 @@
 "use client";
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { speichereZwischenliste, ladeZwischenliste } from '@/lib/results/zwischenliste-speicher';
+import { getDisciplineCategory } from '@/types/rwk';
 import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -51,6 +53,9 @@ export default function SharedResultsPage({
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [allLeagues, setAllLeagues] = useState<League[]>([]);
   const [availableLeaguesForSeason, setAvailableLeaguesForSeason] = useState<League[]>([]);
+  // Durchgänge je Liga: Luftdruck (LG-Gruppe) 4, Kleinkaliber 5
+  const gewaehlteLigaTyp = availableLeaguesForSeason.find(l => l.id === selectedLeagueId)?.type;
+  const anzahlDurchgaenge = getDisciplineCategory(gewaehlteLigaTyp as any) === 'LG' ? 4 : 5;
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   const [allTeamsInSelectedLeague, setAllTeamsInSelectedLeague] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
@@ -69,6 +74,12 @@ export default function SharedResultsPage({
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
   const [isLoadingShooters, setIsLoadingShooters] = useState(false);
   const [isSubmittingScores, setIsSubmittingScores] = useState(false);
+  // Sperre gegen Doppeltipp: greift sofort, auch bevor der State neu gerendert ist
+  const speichertGeradeRef = useRef(false);
+  // Aktuelle Auswahl für Hintergrund-Nacharbeiten (dürfen keine neuere Auswahl überschreiben)
+  const auswahlRef = useRef({ seasonId: '', leagueId: '' });
+  // Zwischenliste nur einmal je Nutzer aus dem Gerät wiederherstellen
+  const wiederhergestelltFuerRef = useRef<string | null>(null);
   const [editMode, setEditMode] = useState(userRole === 'admin');
   const [showOCR, setShowOCR] = useState(false);
   const [handzettelFiles, setHandzettelFiles] = useState<File[]>([]);
@@ -110,6 +121,40 @@ export default function SharedResultsPage({
 
   useEffect(() => { fetchMasterData(); }, [fetchMasterData]);
   useEffect(() => {setSelectedLeagueId(''); setSelectedTeamId(''); setSelectedShooterId(''); setSelectedRound(''); setPendingScores([]); setJustSavedScoreIdentifiers([]); setExistingScoresForTeamAndRound([]); }, [selectedSeasonId]);
+
+  // Zwischenliste aus dem Gerät wiederherstellen (nach Abmeldung, App-Neustart oder Absturz).
+  // Muss NACH dem Effekt oben stehen: Der leert die Liste bei Saisonwechsel, dieser füllt sie danach.
+  useEffect(() => {
+    if (!user?.uid || isLoadingMasterData) return;
+    if (wiederhergestelltFuerRef.current === user.uid) return;
+    const gespeichert = ladeZwischenliste(user.uid);
+    const saisonId = gespeichert[0]?.seasonId;
+    if (!saisonId || !availableRunningSeasons.some(s => s.id === saisonId)) {
+      wiederhergestelltFuerRef.current = user.uid;
+      return;
+    }
+    if (selectedSeasonId !== saisonId) {
+      setSelectedSeasonId(saisonId); // Effekt läuft nach dem Saisonwechsel erneut
+      return;
+    }
+    wiederhergestelltFuerRef.current = user.uid;
+    const passend = gespeichert.filter(e => e.seasonId === saisonId);
+    setPendingScores(passend);
+    toast({
+      title: `${passend.length} noch nicht gespeicherte Ergebnisse wiederhergestellt`,
+      description: 'Bitte prüfen und mit „Ergebnisse speichern“ übertragen.',
+    });
+  }, [user?.uid, isLoadingMasterData, selectedSeasonId, availableRunningSeasons, toast]);
+
+  // Zwischenliste bei jeder Änderung im Gerät sichern (erst nach der Wiederherstellung)
+  useEffect(() => {
+    if (!user?.uid || wiederhergestelltFuerRef.current !== user.uid) return;
+    speichereZwischenliste(user.uid, pendingScores);
+  }, [pendingScores, user?.uid]);
+
+  useEffect(() => {
+    auswahlRef.current = { seasonId: selectedSeasonId, leagueId: selectedLeagueId };
+  }, [selectedSeasonId, selectedLeagueId]);
   useEffect(() => {setSelectedTeamId(''); setSelectedShooterId(''); setSelectedRound(''); setJustSavedScoreIdentifiers([]); setExistingScoresForTeamAndRound([]); }, [selectedLeagueId]);
   useEffect(() => {setSelectedShooterId(''); setJustSavedScoreIdentifiers([]); setExistingScoresForTeamAndRound([]); }, [selectedTeamId]);
   useEffect(() => {setSelectedShooterId(''); setScore(''); setExistingScoresForTeamAndRound([]);}, [selectedRound]);
@@ -590,6 +635,10 @@ export default function SharedResultsPage({
     }
     
     const parsedRound = parseInt(selectedRound, 10);
+    if (isNaN(parsedRound) || parsedRound < 1 || parsedRound > anzahlDurchgaenge) {
+      toast({ title: "Ungültiger Durchgang", description: `Diese Liga hat ${anzahlDurchgaenge} Durchgänge.`, variant: "destructive" });
+      return;
+    }
     
     // Duplikat-Prüfung
     const isDuplicate = 
@@ -834,12 +883,25 @@ export default function SharedResultsPage({
       return;
     }
 
+    // Doppeltipp-Sperre: sofort setzen, noch vor der (evtl. langen) Vorprüfung
+    if (speichertGeradeRef.current) return;
+    speichertGeradeRef.current = true;
+    setIsSubmittingScores(true);
+
     // Vorab-Validierung: unmögliche Ringzahlen blockieren, Durchgang-Lücken
     // werden dem Nutzer zur Bestätigung vorgelegt.
-    const darfSpeichern = await validatePendingScoresBeforeSave();
-    if (!darfSpeichern) return;
-
-    setIsSubmittingScores(true);
+    let darfSpeichern = false;
+    try {
+      darfSpeichern = await validatePendingScoresBeforeSave();
+    } catch (error) {
+      logError('Vorprüfung fehlgeschlagen:', error);
+      toast({ title: "Vorprüfung nicht möglich", description: `${(error as Error).message}. Es wurde nichts gespeichert, bitte erneut versuchen.`, variant: "destructive" });
+    }
+    if (!darfSpeichern) {
+      speichertGeradeRef.current = false;
+      setIsSubmittingScores(false);
+      return;
+    }
     
     try {
       const batch = writeBatch(db);
@@ -882,7 +944,8 @@ export default function SharedResultsPage({
             shooterData.lastName = nameParts.slice(1).join(' ');
           }
           
-          batch.set(shooterDocRef, shooterData);
+          // merge: Ein vorhandener Schütze wird nie überschrieben, auch wenn getDoc (Cache) ihn nicht fand
+          batch.set(shooterDocRef, shooterData, { merge: true });
         }
       }
       
@@ -1115,7 +1178,10 @@ export default function SharedResultsPage({
             );
             const teamsSnapshot = await getDocsRobust(teamsQuery);
             const refreshedTeams = teamsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Team)).filter(t => t.id);
-            setAllTeamsInSelectedLeague(refreshedTeams);
+            // Nur übernehmen, wenn der Nutzer inzwischen nicht Saison oder Liga gewechselt hat
+            if (auswahlRef.current.leagueId === selectedLeagueId && auswahlRef.current.seasonId === selectedSeasonId) {
+              setAllTeamsInSelectedLeague(refreshedTeams);
+            }
           } catch (error) {
             logWarn('Team refresh failed:', error instanceof Error ? error.message : String(error));
           }
@@ -1127,8 +1193,9 @@ export default function SharedResultsPage({
       })();
     } catch (error) {
       logError("Error saving scores:", error);
-      toast({ title: "Fehler beim Speichern", description: (error as Error).message, variant: "destructive" });
+      toast({ title: "Fehler beim Speichern", description: `${(error as Error).message}. Die Ergebnisse stehen weiter in der Liste.`, variant: "destructive" });
     } finally {
+      speichertGeradeRef.current = false;
       setIsSubmittingScores(false);
     }
   };
@@ -1447,7 +1514,7 @@ export default function SharedResultsPage({
                 onValueChange={setSelectedRound}
                 disabled={!selectedLeagueId}
                 placeholder="Durchgang wählen"
-                options={[...Array(5)].map((_, i) => ({ value: (i + 1).toString(), label: `Durchgang ${i + 1}` }))}
+                options={[...Array(anzahlDurchgaenge)].map((_, i) => ({ value: (i + 1).toString(), label: `Durchgang ${i + 1}` }))}
               />
             </div>
             <div className="space-y-2">

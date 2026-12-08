@@ -8,7 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Edit, Trash2, Search, Loader2, UserCog, MailCheck } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
-import { collection, query, getDocs, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 import type { UserPermission, Club } from '@/types/rwk';
 import {
@@ -49,7 +50,7 @@ export function UserList({ clubs, onEditUser, refreshTrigger }: UserListProps) {
     try {
       // Benutzerberechtigungen laden
       const usersQuery = query(collection(db, 'user_permissions'), orderBy('email', 'asc'));
-      const snapshot = await getDocs(usersQuery);
+      const snapshot = await getDocsRobust(usersQuery);
       const fetchedUsers = snapshot.docs.map(doc => {
         const data = doc.data();
         logDebug(`User data for ${data.email}:`, data);

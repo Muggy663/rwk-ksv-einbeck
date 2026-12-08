@@ -36,7 +36,12 @@ export interface AuthContextType {
   loadingAppPermissions: boolean;
   appPermissionsError: string | null;
   resetInactivityTimer?: () => void;
+  /** @deprecated Restzeit kommt aus useInaktivitaetsRestzeit(), damit nicht die ganze App jede Sekunde neu rendert */
   timeLeft?: number;
+  /** Berechtigungen erneut laden (z. B. nach Verbindungsproblem) */
+  reloadAppPermissions?: () => void;
+  /** true, wenn die Berechtigungen wegen eines Verbindungsproblems nicht geladen werden konnten */
+  appPermissionsNetworkError?: boolean;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -48,3 +53,7 @@ export const useAuthContext = (): AuthContextType => {
   }
   return context;
 };
+
+/** Restzeit bis zur automatischen Abmeldung in Sekunden (eigener Kontext, ändert sich jede Sekunde). */
+export const InaktivitaetsContext = createContext<number>(10 * 60);
+export const useInaktivitaetsRestzeit = (): number => useContext(InaktivitaetsContext);

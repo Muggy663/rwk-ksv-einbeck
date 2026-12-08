@@ -12,7 +12,8 @@ import { Copy, FileText, Loader2, ArrowLeft } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
+import { collection, query, where, orderBy, doc, getDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { fetchTopShooters, fetchTopTeams, fetchBestOverallShooters } from '@/lib/utils/certificate-data-generator';
 
 interface ZeitungsberichtData {
@@ -78,7 +79,7 @@ export default function ZeitungsberichtPage() {
           orderBy('competitionYear', 'desc')
         );
         
-        const snapshot = await getDocs(seasonsQuery);
+        const snapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = snapshot.docs.map(doc => ({
           id: doc.id,
           name: doc.data().name
@@ -94,6 +95,7 @@ export default function ZeitungsberichtPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Saisons:', error);
+      toast({ title: 'Fehler', description: 'Saisons konnten nicht geladen werden.', variant: 'destructive' });
       }
     };
     
@@ -112,7 +114,7 @@ export default function ZeitungsberichtPage() {
           orderBy('order', 'asc')
         );
         
-        const snapshot = await getDocs(leaguesQuery);
+        const snapshot = await getDocsRobust(leaguesQuery);
         const leaguesData = snapshot.docs.map(doc => ({
           id: doc.id,
           name: doc.data().name,
@@ -127,6 +129,7 @@ export default function ZeitungsberichtPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Ligen:', error);
+      toast({ title: 'Fehler', description: 'Ligen konnten nicht geladen werden.', variant: 'destructive' });
       }
     };
     

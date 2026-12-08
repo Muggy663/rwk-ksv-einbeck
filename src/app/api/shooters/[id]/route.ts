@@ -3,38 +3,67 @@ import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { getServerMemberPermissions } from '@/app/api/members/route';
+import { isClubAllowed } from '@/lib/permissions/memberPermissions';
+import { deriveUserClubIds } from '@/lib/clubs/userClubs';
+import { getShooterClubId } from '@/lib/utils/altersklassen';
 
-// Authentifizierung und Berechtigung prüfen
-async function validateUserPermissions(request: NextRequest, _shooterId: string) {
+// Erlaubt: Admin, KM-Orga, Sportleiter/Vorstand des Vereins des Schützen sowie
+// 'vereinsvertreter' für den eigenen Verein. Ohne user_permissions-Dokument: 403.
+// Mit adminOnly nur Admin (z. B. DELETE).
+async function validateUserPermissions(
+  request: NextRequest,
+  shooterId: string,
+  options: { adminOnly?: boolean } = {}
+) {
   const authHeader = request.headers.get('authorization');
   if (!authHeader?.startsWith('Bearer ')) {
     throw new Error('Keine gültige Authentifizierung');
   }
 
   const token = authHeader.split('Bearer ')[1];
-  const decodedToken = await getAuth().verifyIdToken(token);
-  
-  // Vereinfachte Berechtigung - alle eingeloggten Benutzer dürfen bearbeiten
-  const isSuperAdmin = decodedToken.email === 'admin@rwk-einbeck.de';
-  const isKMOrga = decodedToken.email === 'stephanie.buenger@gmx.de';
-  
-  if (!isSuperAdmin && !isKMOrga) {
-    // Prüfe ob Benutzer KM-Berechtigung hat
-    const userPermissionDoc = await adminDb.collection('user_permissions').doc(decodedToken.uid).get();
-    if (userPermissionDoc.exists) {
-      const userPermission = userPermissionDoc.data();
-      const hasKMAccess = userPermission?.role === 'vereinsvertreter' || 
-                          userPermission?.role === 'km_organisator' ||
-                          userPermission?.roles?.includes('km_access');
-      
-      if (!hasKMAccess) {
-        throw new Error('Keine Berechtigung für KM-Verwaltung');
-      }
-    }
+  let decodedToken;
+  try {
+    decodedToken = await getAuth().verifyIdToken(token);
+  } catch {
+    throw new Error('Keine gültige Authentifizierung');
   }
-  
+
+  const perms = await getServerMemberPermissions(decodedToken.uid, decodedToken.email);
+  const isAdmin = perms.role === 'admin';
+
+  if (options.adminOnly) {
+    if (!isAdmin) throw new Error('Keine Berechtigung: nur für Administratoren');
+    return { decodedToken, canEditClub: (_clubId: string | null | undefined) => true };
+  }
+
+  // Vereinsvertreter (Legacy-Rolle) darf nur den eigenen Verein ändern.
+  const permSnap = await adminDb.collection('user_permissions').doc(decodedToken.uid).get();
+  if (!permSnap.exists && !isAdmin && perms.role !== 'km_orga') {
+    throw new Error('Keine Berechtigung: kein Rechte-Eintrag vorhanden');
+  }
+  const vertreterClubIds: string[] =
+    permSnap.exists && permSnap.data()?.role === 'vereinsvertreter'
+      ? deriveUserClubIds(permSnap.data() as any)
+      : [];
+
+  const canEditClub = (clubId: string | null | undefined): boolean => {
+    if (perms.canViewAllClubs) return true;
+    if (!clubId) return false;
+    if (perms.canEdit && isClubAllowed(perms, clubId)) return true;
+    return vertreterClubIds.includes(clubId);
+  };
+
+  const shooterSnap = await adminDb.collection('shooters').doc(shooterId).get();
+  if (!shooterSnap.exists) {
+    throw new Error('Nicht gefunden: Schütze existiert nicht');
+  }
+  if (!canEditClub(getShooterClubId(shooterSnap.data()))) {
+    throw new Error('Keine Berechtigung für den Verein dieses Schützen');
+  }
+
   logDebug('Permission granted for:', decodedToken.email);
-  return { decodedToken };
+  return { decodedToken, canEditClub };
 }
 
 export async function PUT(
@@ -58,7 +87,7 @@ export async function PATCH(
       }, { status: 400 });
     }
 
-    await validateUserPermissions(request, id);
+    const { canEditClub } = await validateUserPermissions(request, id);
 
     const body = await request.json();
     const { firstName, lastName, birthYear, gender, mitgliedsnummer, clubId, kmClubId } = body;
@@ -71,7 +100,13 @@ export async function PATCH(
     if (mitgliedsnummer !== undefined) updateData.mitgliedsnummer = mitgliedsnummer;
     // Vereinszuordnung nur noch über clubId (kmClubId als Legacy-Fallback im Request).
     const clubIdValue = clubId ?? kmClubId;
-    if (clubIdValue !== undefined) updateData.clubId = clubIdValue;
+    if (clubIdValue !== undefined) {
+      // Ziel-Verein muss ebenfalls im eigenen Bereich liegen.
+      if (typeof clubIdValue !== 'string' || !canEditClub(clubIdValue)) {
+        throw new Error('Keine Berechtigung für den Ziel-Verein');
+      }
+      updateData.clubId = clubIdValue;
+    }
     
     updateData.updatedAt = FieldValue.serverTimestamp();
 
@@ -87,7 +122,12 @@ export async function PATCH(
     return NextResponse.json({
       success: false,
       error: error.message || 'Aktualisierung fehlgeschlagen'
-    }, { status: error.message?.includes('Berechtigung') ? 403 : 500 });
+    }, {
+      status: error.message?.includes('Authentifizierung') ? 401
+        : error.message?.includes('Berechtigung') ? 403
+        : error.message?.startsWith('Nicht gefunden') ? 404
+        : 500
+    });
   }
 }
 
@@ -102,7 +142,8 @@ export async function DELETE(
     }
 
     // Echte Auth: Token verifizieren + Berechtigung prüfen (wie bei PATCH).
-    await validateUserPermissions(request, id);
+    // Löschen nur Admin.
+    await validateUserPermissions(request, id, { adminOnly: true });
 
     await adminDb.collection('shooters').doc(id).delete();
 
@@ -117,7 +158,7 @@ export async function DELETE(
     const isPerm = error.message?.includes('Berechtigung');
     return NextResponse.json({
       success: false,
-      error: error.message || 'Fehler'
+      error: isAuth || isPerm ? error.message : 'Fehler beim Löschen'
     }, { status: isAuth ? 401 : isPerm ? 403 : 500 });
   }
 }

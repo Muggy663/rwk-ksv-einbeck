@@ -8,15 +8,20 @@ import { NativeSelect } from '@/components/ui/native-select';
 import Link from 'next/link';
 import { Document } from '@/lib/services/document-service';
 import { useAuth } from '@/hooks/use-auth';
+import { authFetch } from '@/lib/auth/authFetch';
 import { BackButton } from '@/components/ui/back-button';
 import { logError } from '@/lib/utils/secure-logger';
 import { EmptyState } from '@/components/ui/empty-state';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
 
 export default function LigalistenPage() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nurStatischeListe, setNurStatischeListe] = useState(false);
+  const [jahreFehler, setJahreFehler] = useState(false);
+  const [dokFehler, setDokFehler] = useState(false);
   const [selectedYear, setSelectedYear] = useState<string>(new Date().getFullYear().toString());
 
   // Auswählbare Jahre: die tatsächlich angelegten Saison-Jahre (aus 'seasons'),
@@ -42,7 +47,7 @@ export default function LigalistenPage() {
   useEffect(() => {
     async function loadSeasonYears() {
       try {
-        const snap = await getDocs(collection(db, 'seasons'));
+        const snap = await getDocsRobust(collection(db, 'seasons'));
         const yearSet = new Set<string>();
         snap.forEach(d => {
           const cy = (d.data() as any).competitionYear;
@@ -58,7 +63,8 @@ export default function LigalistenPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Saison-Jahre:', error);
-        // Fallback: aktuelles Jahr + 2 zurück (bisheriges Verhalten).
+        // Fallback: aktuelles Jahr + 2 zurück, mit sichtbarem Hinweis (Jahre nicht vom Server bestätigt).
+        setJahreFehler(true);
         const now = new Date().getFullYear();
         setYears([now.toString(), (now - 1).toString(), (now - 2).toString()]);
       }
@@ -68,11 +74,14 @@ export default function LigalistenPage() {
 
   useEffect(() => {
     async function loadDocuments() {
+      setNurStatischeListe(false);
+      setDokFehler(false);
+      let apiFehler = false;
       try {
         setLoading(true);
         
         try {
-          const apiResponse = await fetch('/api/documents');
+          const apiResponse = await authFetch('/api/documents');
           if (apiResponse.ok) {
             const apiData = await apiResponse.json();
             if (apiData.documents && apiData.documents.length > 0) {
@@ -86,12 +95,15 @@ export default function LigalistenPage() {
               setLoading(false);
               return;
             }
+          } else {
+            apiFehler = true;
           }
         } catch (apiErr) {
+          apiFehler = true;
           logError('Fehler beim Laden der Dokumente aus MongoDB:', apiErr);
         }
         
-        const jsonResponse = await fetch('/data/documents.json');
+        const jsonResponse = await fetch('/data/documents.json', { signal: AbortSignal.timeout(15000) });
         if (!jsonResponse.ok) {
           throw new Error('Fehler beim Laden der Dokumente');
         }
@@ -105,8 +117,10 @@ export default function LigalistenPage() {
         });
         
         setDocuments(filteredDocs);
+        if (apiFehler) setNurStatischeListe(true);
       } catch (err) {
         logError('Fehler beim Laden der Dokumente:', err);
+        setDokFehler(true);
       } finally {
         setLoading(false);
       }
@@ -136,6 +150,10 @@ export default function LigalistenPage() {
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
       ) : (
+        <>
+        {nurStatischeListe && <p role="alert" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">Die aktuelle Dokumentenliste konnte nicht vom Server geladen werden. Angezeigt wird eine gespeicherte Liste, die nicht auf dem neuesten Stand sein muss.</p>}
+        {dokFehler && <p role="alert" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">Die Dokumente konnten nicht geladen werden. Bitte Verbindung prüfen und die Seite neu laden.</p>}
+        {jahreFehler && <p role="alert" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">Die Saison-Jahre konnten nicht geladen werden. Die Jahresauswahl zeigt nur die letzten drei Jahre.</p>}
         <Card>
           <CardHeader>
             <div className="flex flex-col gap-6">
@@ -225,6 +243,7 @@ export default function LigalistenPage() {
             )}
           </CardContent>
         </Card>
+        </>
       )}
     </div>
   );

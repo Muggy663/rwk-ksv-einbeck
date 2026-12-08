@@ -13,17 +13,8 @@ export async function GET(_request: NextRequest) {
       .get();
     
     if (snapshot.empty) {
-      // Fallback: aktuelles Jahr
-      return NextResponse.json({
-        success: true,
-        data: {
-          jahr: new Date().getFullYear(),
-          meldeschluss: '15.12.' + (new Date().getFullYear() - 1),
-          status: 'aktiv'
-        }
-      });
+      return NextResponse.json({ success: false, error: 'Kein aktives KM-Jahr vorhanden' }, { status: 404 });
     }
-
     const aktivesJahr = snapshot.docs[0];
     return NextResponse.json({
       success: true,
@@ -35,13 +26,6 @@ export async function GET(_request: NextRequest) {
 
   } catch (error) {
     logError('Fehler beim Laden des aktuellen Jahres:', error);
-    return NextResponse.json({
-      success: true,
-      data: {
-        jahr: new Date().getFullYear(),
-        meldeschluss: '15.12.' + (new Date().getFullYear() - 1),
-        status: 'aktiv'
-      }
-    });
+    return NextResponse.json({ success: false, error: 'Aktuelles KM-Jahr konnte nicht geladen werden' }, { status: 500 });
   }
 }

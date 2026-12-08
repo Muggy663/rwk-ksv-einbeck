@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { logError, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
+import { fehlertextAusAntwort } from '@/lib/km/api-fehler';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -27,6 +29,7 @@ export default function KMAdminMeldungen() {
   const [clubs, setClubs] = useState<any[]>([]);
   const [altersklassenListe, setAltersklassenListe] = useState<KmAltersklasse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [selectedSaison, setSelectedSaison] = useState('');
   const [saisons, setSaisons] = useState<any[]>([]);
   const [filter, setFilter] = useState({ verein: '', disziplin: '', search: '' });
@@ -93,6 +96,7 @@ export default function KMAdminMeldungen() {
   };
 
   const loadData = async () => {
+    setLadeFehler(null);
     try {
       const [meldungenRes, disziplinenRes, clubsRes, altersklassenRes] = await Promise.all([
         authFetch(`/api/km/meldungen?saison=${selectedSaison}`),
@@ -101,44 +105,41 @@ export default function KMAdminMeldungen() {
         fetch('/api/km/altersklassen')
       ]);
 
-      if (altersklassenRes.ok) {
-        const akData = await altersklassenRes.json();
-        setAltersklassenListe(akData.data || []);
+      const fehlgeschlagen: string[] = [];
+      if (!meldungenRes.ok) fehlgeschlagen.push('Meldungen');
+      if (!disziplinenRes.ok) fehlgeschlagen.push('Disziplinen');
+      if (!clubsRes.ok) fehlgeschlagen.push('Vereine');
+      if (!altersklassenRes.ok) fehlgeschlagen.push('Altersklassen');
+      if (fehlgeschlagen.length > 0) {
+        setLadeFehler(`Nicht geladen: ${fehlgeschlagen.join(', ')}.`);
+        return;
       }
-      
-      // Lade Schützen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+
+      const akData = await altersklassenRes.json();
+      setAltersklassenListe(akData.data || []);
+
+      // Lade Schützen direkt aus Firebase (Server, mit Wiederholung)
+      const { collection, query, orderBy } = await import('firebase/firestore');
       const { db } = await import('@/lib/firebase/config');
-      
-      const shootersSnapshot = await getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
+
+      const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
       const allSchuetzen = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       }));
-      
+
       setSchuetzen(allSchuetzen);
-      
-      if (meldungenRes.ok) {
-        const data = await meldungenRes.json();
-        setMeldungen(data.data || []);
-      }
-
-      if (disziplinenRes.ok) {
-        const data = await disziplinenRes.json();
-        setDisziplinen(data.data || []);
-      }
-
-      if (clubsRes.ok) {
-        const data = await clubsRes.json();
-        setClubs(data.data || []);
-      }
+      setMeldungen((await meldungenRes.json()).data || []);
+      setDisziplinen((await disziplinenRes.json()).data || []);
+      setClubs((await clubsRes.json()).data || []);
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden', variant: 'destructive' });
+      logError('Fehler beim Laden der Meldungen-Daten:', error);
+      setLadeFehler('Daten konnten nicht geladen werden. Bitte Verbindung prüfen.');
     } finally {
       setLoading(false);
     }
   };
-
   const loadVereinSchuetzen = async (vereinId: string) => {
     if (!vereinId) {
       setVereinSchuetzen([]);
@@ -240,44 +241,46 @@ export default function KMAdminMeldungen() {
   const updateMeldung = async (meldungId: string) => {
     try {
       const response = await authFetch(`/api/km/meldungen/${meldungId}`, {
-        method: 'PATCH',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           lmTeilnahme: editData.lmTeilnahme,
           vmErgebnis: editData.vmRinge ? { ringe: parseFloat(editData.vmRinge) } : null,
-          anmerkung: editData.anmerkung || '',
-          disziplinId: editData.disziplinId
+          anmerkung: editData.anmerkung || ''
         })
       });
-      
+
       if (response.ok) {
         toast({ title: 'Erfolg', description: 'Meldung aktualisiert' });
         setEditingMeldung(null);
         setEditData({});
         loadData();
+      } else {
+        toast({ title: 'Speichern fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Update fehlgeschlagen', variant: 'destructive' });
+      toast({ title: 'Fehler', description: 'Update fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
     }
   };
 
   const deleteMeldung = async (meldungId: string) => {
     if (!confirm('Meldung wirklich löschen?')) return;
-    
+
     try {
       const response = await authFetch(`/api/km/meldungen/${meldungId}`, {
         method: 'DELETE'
       });
-      
+
       if (response.ok) {
         toast({ title: 'Erfolg', description: 'Meldung gelöscht' });
         loadData();
+      } else {
+        toast({ title: 'Löschen fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen', variant: 'destructive' });
+      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
     }
   };
-
   const verschiebenMeldungen = async () => {
     if (selectedMeldungen.length === 0 || !zielSaison) {
       toast({ title: 'Fehler', description: 'Bitte Meldungen und Ziel-Saison auswählen', variant: 'destructive' });
@@ -285,58 +288,46 @@ export default function KMAdminMeldungen() {
     }
 
     try {
-      // Bestimme Collection-Namen basierend auf Saison-Namen
-      const aktuelleCollection = saisons.find(s => s.id === selectedSaison);
-      const zielCollection = saisons.find(s => s.id === zielSaison);
-      
-      let vonCollectionName = selectedSaison;
-      let nachCollectionName = zielSaison;
-      
-      // Spezielle Collection-Namen für 2026
-      if (aktuelleCollection?.name?.includes('Luftdruckgewehr')) {
-        vonCollectionName = 'km_meldungen_2026_ld';
-      } else if (aktuelleCollection?.name?.includes('Kleinkaliber Pistole')) {
-        vonCollectionName = 'km_meldungen_2026_kkp';
-      } else if (aktuelleCollection?.name?.includes('Kleinkaliber')) {
-        vonCollectionName = 'km_meldungen_2026_kk';
-      }
-      
-      if (zielCollection?.name?.includes('Luftdruckgewehr')) {
-        nachCollectionName = 'km_meldungen_2026_ld';
-      } else if (zielCollection?.name?.includes('Kleinkaliber Pistole')) {
-        nachCollectionName = 'km_meldungen_2026_kkp';
-      } else if (zielCollection?.name?.includes('Kleinkaliber')) {
-        nachCollectionName = 'km_meldungen_2026_kk';
-      }
-      
+      // Die Route erwartet Saison-IDs und bestimmt Collections, Disziplin-Typ und Altersklasse selbst.
       const response = await authFetch('/api/km/meldungen/verschieben', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           meldungIds: selectedMeldungen,
-          vonSaison: vonCollectionName,
-          nachSaison: nachCollectionName
+          vonSaison: selectedSaison,
+          nachSaison: zielSaison
         })
       });
 
-      if (response.ok) {
-        const result = await response.json();
-        toast({ 
-          title: 'Erfolg', 
-          description: `${result.verschoben} Meldungen erfolgreich verschoben` 
-        });
+      if (!response.ok) {
+        toast({ title: 'Verschieben fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
+        return;
+      }
+
+      const result = await response.json();
+      const fehler: { meldungId: string; grund: string }[] = result.fehler || [];
+      if (fehler.length === 0) {
+        toast({ title: 'Erfolg', description: `${result.verschoben} Meldungen erfolgreich verschoben` });
         setSelectedMeldungen([]);
         setShowVerschiebenDialog(false);
         setZielSaison('');
-        loadData();
       } else {
-        throw new Error('Verschieben fehlgeschlagen');
+        const text = fehler.slice(0, 5).map(f => f.grund).join('; ') + (fehler.length > 5 ? ` (+${fehler.length - 5} weitere)` : '');
+        toast({
+          title: `${result.verschoben} verschoben, ${fehler.length} nicht verschoben`,
+          description: text,
+          variant: 'destructive',
+          duration: 10000
+        });
+        // Nur erfolglose Meldungen bleiben ausgewählt
+        const fehlerIds = new Set(fehler.map(f => f.meldungId));
+        setSelectedMeldungen(selectedMeldungen.filter(id => fehlerIds.has(id)));
       }
+      loadData();
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Verschieben fehlgeschlagen', variant: 'destructive' });
+      toast({ title: 'Fehler', description: 'Verschieben fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
     }
   };
-
   const handleSort = (column: string) => {
     if (sortBy === column) {
       setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -479,6 +470,11 @@ export default function KMAdminMeldungen() {
         </Card>
       </div>
 
+      {ladeFehler && selectedSaison && (
+        <div className="mb-6">
+          <FehlerKarte meldung={ladeFehler} onRetry={loadData} />
+        </div>
+      )}
       {!selectedSaison && (
         <Card className="mb-6 border-orange-200 bg-orange-50">
           <CardContent className="pt-6">

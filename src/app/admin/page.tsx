@@ -21,7 +21,7 @@ function BulkVerifyButton() {
     setLoading(true);
     try {
       const { authFetch } = await import('@/lib/auth/authFetch');
-      const res = await authFetch('/api/admin/verify-existing-users', { method: 'POST' });
+      const res = await authFetch('/api/admin/verify-existing-users?confirm=true', { method: 'POST' });
       const data = await res.json();
       setDone(data.updated ?? 0);
     } catch (e) { setDone(-1); } finally { setLoading(false); }

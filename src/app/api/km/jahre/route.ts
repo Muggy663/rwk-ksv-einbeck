@@ -96,10 +96,6 @@ export async function GET(_request: NextRequest) {
 
   } catch (error) {
     logError('Fehler beim Laden der KM-Saisons:', error);
-    return NextResponse.json({
-      success: true,
-      data: [],
-      message: `Fehler beim Laden: ${getErrorMessage(error)}`
-    });
+    return NextResponse.json({ success: false, error: getErrorMessage(error) }, { status: 500 });
   }
 }

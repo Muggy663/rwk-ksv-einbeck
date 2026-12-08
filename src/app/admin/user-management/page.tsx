@@ -11,7 +11,10 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Club, UserPermission } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, orderBy, doc, setDoc, getDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, doc, setDoc, updateDoc, getDocFromServer, Timestamp } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
+import { buildPermissionChanges, formFieldsFromPermission, NO_CLUB_ROLE, type ExistingPermission } from '@/lib/utils/user-permission-update';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { UserList } from './user-list';
@@ -48,6 +51,9 @@ interface UserPermissionFormData {
   selectedClubId: string;
   clubRole: string;
   selectedClubIds: string[];
+  /** Rolle je Verein (clubId -> Rolle) */
+  clubRolesByClub: Record<string, string>;
+  emailVerifiedByAdmin: boolean;
 }
 
 export default function AdminUserManagementPage() {
@@ -63,31 +69,39 @@ export default function AdminUserManagementPage() {
     selectedClubId: '',
     clubRole: 'NO_CLUB_ROLE',
     selectedClubIds: [],
+    clubRolesByClub: {},
+    emailVerifiedByAdmin: false,
   });
   
   const [allClubs, setAllClubs] = useState<Club[]>([]);
   const [isLoadingClubs, setIsLoadingClubs] = useState(true);
+  const [clubsError, setClubsError] = useState<string | null>(null);
+  const [clubsReloadKey, setClubsReloadKey] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFetchingDetails, setIsFetchingDetails] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [activeTab, setActiveTab] = useState("list");
+  // UID, für die der bestehende Stand sicher vom Server geladen wurde (Speichern nur dann erlaubt)
+  const [loadedUid, setLoadedUid] = useState<string | null>(null);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchClubs = async () => {
       setIsLoadingClubs(true);
+      setClubsError(null);
       try {
-        const clubsSnapshot = await getDocs(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
+        const clubsSnapshot = await getDocsRobust(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
         const fetchedClubs = clubsSnapshot.docs.map(docData => ({ id: docData.id, ...docData.data() } as Club));
         setAllClubs(fetchedClubs.filter(c => c.id && typeof c.id === 'string' && c.id.trim() !== ""));
       } catch (error) {
         logError("Error fetching clubs for user management:", error);
-        toast({ title: "Fehler beim Laden der Vereine", description: (error as Error).message, variant: "destructive" });
+        setClubsError(ladeFehlerText(error));
       } finally {
         setIsLoadingClubs(false);
       }
     };
     fetchClubs();
-  }, [toast]);
+  }, [clubsReloadKey]);
 
   const fetchAndSetExistingPermissions = useCallback(async (uidToFetch: string) => {
     if (!uidToFetch.trim()) {
@@ -97,46 +111,42 @@ export default function AdminUserManagementPage() {
       return;
     }
     setIsFetchingDetails(true);
+    setDetailsError(null);
     try {
       const userPermDocRef = doc(db, USER_PERMISSIONS_COLLECTION, uidToFetch.trim());
-      const docSnap = await getDoc(userPermDocRef);
+      // Vom Server lesen: ein Cache-Treffer "nicht vorhanden" würde sonst zum Überschreiben führen
+      const docSnap = await getDocFromServer(userPermDocRef);
       if (docSnap.exists()) {
         const data = docSnap.data() as UserPermission;
-        
-        const selectedClubIds = (() => {
-          const clubIds = new Set<string>();
-          if (data.representedClubs) {
-            data.representedClubs.forEach(id => clubIds.add(id));
-          }
-          if (data.clubId) {
-            clubIds.add(data.clubId);
-          }
-          if ((data as any).clubRoles) {
-            Object.keys((data as any).clubRoles).forEach(id => clubIds.add(id));
-          }
-          return Array.from(clubIds);
-        })();
+        const felder = formFieldsFromPermission(data as unknown as ExistingPermission);
         
         setFormData({
           uid: uidToFetch.trim(),
           email: data.email || '',
           displayName: data.displayName || '',
-          platformRole: (data as any).platformRole || 'NO_PLATFORM_ROLE',
-          kvRole: (data as any).kvRole || (Object.values((data as any).kvRoles || {})[0] as string) || 'NO_KV_ROLE',
-          clubRole: (Object.values((data as any).clubRoles || {})[0] as string) || 'NO_CLUB_ROLE',
-          selectedClubId: data.clubId || Object.keys((data as any).clubRoles || {})[0] || '',
-          selectedClubIds,
+          platformRole: felder.platformRole,
+          kvRole: felder.kvRole,
+          clubRole: NO_CLUB_ROLE, // Standardrolle für neu gewählte Vereine
+          selectedClubId: data.clubId || felder.selectedClubIds[0] || '',
+          selectedClubIds: felder.selectedClubIds,
+          clubRolesByClub: felder.clubRolesByClub,
+          emailVerifiedByAdmin: felder.emailVerifiedByAdmin,
         });
+        setLoadedUid(uidToFetch.trim());
         toast({title: "Benutzerdaten geladen", description: `Berechtigungen für UID ${uidToFetch.trim()} geladen.`});
       } else {
         setFormData(prev => ({
           ...prev, uid: uidToFetch.trim(), email: '', displayName: '', platformRole: 'NO_PLATFORM_ROLE', kvRole: 'NO_KV_ROLE', clubRole: 'NO_CLUB_ROLE', selectedClubId: '',
+          selectedClubIds: [], clubRolesByClub: {}, emailVerifiedByAdmin: false,
         }));
+        setLoadedUid(uidToFetch.trim());
         toast({title: "Neuer Benutzer?", description: `Keine Berechtigungen für UID ${uidToFetch.trim()} gefunden. Bitte E-Mail und Anzeigenamen eintragen.`, variant: "default"});
       }
     } catch (error) {
       logError("Error fetching existing user permissions:", error);
-      toast({ title: "Fehler", description: "Konnte bestehende Berechtigungen nicht laden.", variant: "destructive"});
+      setLoadedUid(null);
+      setDetailsError(ladeFehlerText(error));
+      toast({ title: "Fehler", description: "Konnte bestehende Berechtigungen nicht vom Server laden. Speichern ist gesperrt.", variant: "destructive"});
     } finally {
       setIsFetchingDetails(false);
     }
@@ -169,102 +179,67 @@ export default function AdminUserManagementPage() {
       toast({ title: "E-Mail fehlt", description: "Bitte E-Mail des Benutzers eingeben.", variant: "destructive" }); return;
     }
 
+    const uid = formData.uid.trim();
+    if (loadedUid !== uid) {
+      toast({ title: "Bestehende Daten nicht geladen", description: "Die vorhandenen Berechtigungen dieser UID wurden noch nicht vom Server geladen. Bitte warten oder die UID erneut eingeben.", variant: "destructive" }); return;
+    }
+
     // Validierung: Club-Rollen oder KV-Rollen mit Vereinen benötigen Vereinszuweisung
-    const hasClubRole = formData.clubRole !== 'NO_CLUB_ROLE';
+    const hasClubRole = formData.selectedClubIds.some(id => (formData.clubRolesByClub[id] || NO_CLUB_ROLE) !== NO_CLUB_ROLE);
     const hasKvRole = formData.kvRole !== 'NO_KV_ROLE';
     const hasSelectedClubs = formData.selectedClubIds.length > 0;
     
     if ((hasClubRole || hasKvRole) && !hasSelectedClubs) {
-      const roleType = hasClubRole ? `Club-Rolle '${formData.clubRole}'` : `KV-Rolle '${formData.kvRole}'`;
+      const roleType = hasClubRole ? 'Club-Rolle' : `KV-Rolle '${formData.kvRole}'`;
       toast({ title: "Fehlende Vereinszuweisung", description: `${roleType} benötigt mindestens einen Verein.`, variant: "destructive" }); return;
     }
 
     setIsSubmitting(true);
     try {
-      const userPermissionRef = doc(db, USER_PERMISSIONS_COLLECTION, formData.uid.trim());
-      
-      // Neue 3-Tier-Struktur
-      const permissionData: any = {
-        uid: formData.uid.trim(),
+      const userPermissionRef = doc(db, USER_PERMISSIONS_COLLECTION, uid);
+
+      // Bestehenden Stand frisch vom Server lesen (nicht aus dem Cache)
+      const existingDoc = await getDocFromServer(userPermissionRef);
+      const existing = existingDoc.exists() ? (existingDoc.data() as ExistingPermission) : null;
+
+      const { changes, setEmailVerifiedAt } = buildPermissionChanges({
+        uid,
         email: formData.email.trim(),
-        displayName: formData.displayName.trim() || null,
-        lastUpdated: Timestamp.now(),
-        updatedAt: Timestamp.now(),
-        migrationVersion: '1.5.9',
-      };
-      
-      // Platform-Rolle
-      if (formData.platformRole !== 'NO_PLATFORM_ROLE') {
-        permissionData.platformRole = formData.platformRole;
-      }
-      
-      // KV-Rolle: als Map kvRoles speichern (so liest der gesamte App-Code sie),
-      // zusätzlich das Einzelfeld kvRole für Abwärtskompatibilität mit Altpfaden.
-      // Der Map-Key 'einbeck' entspricht dem Bestand (Kreisverband Einbeck).
-      if (formData.kvRole !== 'NO_KV_ROLE') {
-        permissionData.kvRole = formData.kvRole;          // Legacy-Einzelfeld
-        permissionData.kvRoles = { einbeck: formData.kvRole }; // maßgebliche Map
-      } else {
-        // KV-Rolle entfernt: beide Felder leeren, damit kein Alt-Zugang bleibt.
-        permissionData.kvRole = null;
-        permissionData.kvRoles = {};
-      }
-      
-      // Vereine und Club-Rollen verwalten
-      if (formData.selectedClubIds.length > 0) {
-        // Immer representedClubs setzen, auch ohne Club-Rolle (für KV-Rollen)
-        permissionData.representedClubs = formData.selectedClubIds;
-        permissionData.clubId = formData.selectedClubIds[0]; // Hauptverein
-        
-        // Club-Rollen nur setzen wenn eine Club-Rolle ausgewählt ist
-        if (formData.clubRole !== 'NO_CLUB_ROLE') {
-          const clubRoles: Record<string, string> = {};
-          formData.selectedClubIds.forEach(clubId => {
-            clubRoles[clubId] = formData.clubRole;
-          });
-          permissionData.clubRoles = clubRoles;
-        } else {
-          // Keine Club-Rolle, aber Vereine für KV-Zugang behalten
-          permissionData.clubRoles = {};
-        }
-      } else {
-        // Keine Vereine ausgewählt
-        permissionData.clubRoles = {};
-        permissionData.representedClubs = [];
-        permissionData.clubId = null;
-      }
-      
+        displayName: formData.displayName.trim(),
+        form: {
+          platformRole: formData.platformRole,
+          kvRole: formData.kvRole,
+          clubRolesByClub: formData.clubRolesByClub,
+          selectedClubIds: formData.selectedClubIds,
+          emailVerifiedByAdmin: formData.emailVerifiedByAdmin,
+        },
+        existing,
+      });
 
-      
-      // E-Mail wird für über das Admin-Panel angelegte Nutzer als verifiziert markiert.
-      permissionData.emailVerifiedByAdmin = true;
-      permissionData.emailVerifiedAt = Timestamp.now();
-
-      // Erst bestehende Daten laden, dann gezielt überschreiben
-      const existingDoc = await getDoc(userPermissionRef);
-      let finalData = permissionData;
-      
-      if (existingDoc.exists()) {
-        const existingData = existingDoc.data();
-        // Behalte alle bestehenden Felder und überschreibe nur die neuen
-        finalData = {
-          ...existingData,
-          ...permissionData,
-          // Stelle sicher dass clubRoles komplett überschrieben wird
-          clubRoles: permissionData.clubRoles || {},
-          representedClubs: permissionData.representedClubs || [],
-        };
+      if (existing && Object.keys(changes).length === 0) {
+        toast({ title: "Keine Änderungen", description: "Es gab nichts zu speichern." });
+        return;
       }
-      
-      await setDoc(userPermissionRef, finalData);
-      toast({ title: "✅ Berechtigungen gespeichert", description: `3-Tier-Rollen für ${formData.email} erfolgreich gespeichert.` });
+
+      const now = Timestamp.now();
+      const writeData: Record<string, any> = { ...changes, lastUpdated: now, updatedAt: now };
+      if (setEmailVerifiedAt) writeData.emailVerifiedAt = now;
+
+      if (existing) {
+        // updateDoc ersetzt nur die genannten Felder (Maps wie clubRoles komplett, damit abgewählte Vereine entfallen)
+        await updateDoc(userPermissionRef, writeData);
+      } else {
+        await setDoc(userPermissionRef, { ...writeData, migrationVersion: '1.5.9' }, { merge: true });
+      }
+            toast({ title: "✅ Berechtigungen gespeichert", description: `3-Tier-Rollen für ${formData.email} erfolgreich gespeichert.` });
       
       // Form zurücksetzen
       setFormData({
         uid: '', email: '', displayName: '', 
         platformRole: 'NO_PLATFORM_ROLE', kvRole: 'NO_KV_ROLE', clubRole: 'NO_CLUB_ROLE',
-        selectedClubId: '', selectedClubIds: [],
+        selectedClubId: '', selectedClubIds: [], clubRolesByClub: {}, emailVerifiedByAdmin: false,
       });
+      setLoadedUid(null);
       
       setRefreshTrigger(prev => prev + 1);
 
@@ -277,31 +252,22 @@ export default function AdminUserManagementPage() {
   };
   
   const handleEditUser = (user: UserPermission) => {
-    const selectedClubIds = (() => {
-      const clubIds = new Set<string>();
-      if (user.representedClubs) {
-        user.representedClubs.forEach(id => clubIds.add(id));
-      }
-      if (user.clubId) {
-        clubIds.add(user.clubId);
-      }
-      if ((user as any).clubRoles) {
-        Object.keys((user as any).clubRoles).forEach(id => clubIds.add(id));
-      }
-      return Array.from(clubIds);
-    })();
+    const felder = formFieldsFromPermission(user as unknown as ExistingPermission);
     
     setFormData({
       uid: user.uid,
       email: user.email || '',
       displayName: user.displayName || '',
-      platformRole: (user as any).platformRole || 'NO_PLATFORM_ROLE',
-      kvRole: (user as any).kvRole || (Object.values((user as any).kvRoles || {})[0] as string) || 'NO_KV_ROLE',
-      clubRole: (Object.values((user as any).clubRoles || {})[0] as string) || 'NO_CLUB_ROLE',
-      selectedClubId: user.clubId || Object.keys((user as any).clubRoles || {})[0] || '',
-      selectedClubIds,
+      platformRole: felder.platformRole,
+      kvRole: felder.kvRole,
+      clubRole: NO_CLUB_ROLE,
+      selectedClubId: user.clubId || felder.selectedClubIds[0] || '',
+      selectedClubIds: felder.selectedClubIds,
+      clubRolesByClub: felder.clubRolesByClub,
+      emailVerifiedByAdmin: felder.emailVerifiedByAdmin,
     });
-    setActiveTab("edit");
+    // Der Stand stammt aus der Liste; gespeichert wird erst, wenn der Server-Stand der UID geladen ist
+    // (der Effekt auf formData.uid lädt ihn).    setActiveTab("edit");
   };
   
   if (!adminUser) { // Einfache Ladeanzeige, bis Admin-User geladen ist
@@ -334,6 +300,7 @@ export default function AdminUserManagementPage() {
         </TabsContent>
 
         <TabsContent value="edit" className="space-y-4">
+          {clubsError && <AdminLadeFehler titel="Vereine konnten nicht geladen werden" meldung={clubsError} onRetry={() => setClubsReloadKey(k => k + 1)} />}
           <Card className="shadow-lg">
             <CardHeader>
               <CardTitle className="text-xl text-primary">🎯 Benutzerverwaltung</CardTitle>
@@ -392,7 +359,7 @@ export default function AdminUserManagementPage() {
                   </div>
                   
                   <div className="space-y-1.5">
-                    <Label htmlFor="clubRoleSelect">🎯 Club-Rolle</Label>
+                    <Label htmlFor="clubRoleSelect">🎯 Standard-Club-Rolle für neu gewählte Vereine</Label>
                     <Select 
                       value={formData.clubRole} 
                       onValueChange={(value) => setFormData(prev => ({ ...prev, clubRole: value }))}
@@ -419,6 +386,7 @@ export default function AdminUserManagementPage() {
                             setFormData(prev => ({
                               ...prev,
                               selectedClubIds: allClubIds,
+                              clubRolesByClub: Object.fromEntries(allClubIds.map(id => [id, prev.clubRolesByClub[id] ?? prev.clubRole])),
                               selectedClubId: allClubIds.length > 0 ? allClubIds[0] : ''
                             }));
                           }}
@@ -455,6 +423,7 @@ export default function AdminUserManagementPage() {
                                 setFormData(prev => ({ 
                                   ...prev, 
                                   selectedClubIds: [...prev.selectedClubIds, club.id],
+                                  clubRolesByClub: { ...prev.clubRolesByClub, [club.id]: prev.clubRolesByClub[club.id] ?? prev.clubRole },
                                   selectedClubId: prev.selectedClubIds.length === 0 ? club.id : prev.selectedClubId
                                 }));
                               } else {
@@ -480,7 +449,13 @@ export default function AdminUserManagementPage() {
                   </div>
                 </div>
                 
-                <Button type="submit" className="w-full" disabled={isSubmitting || isLoadingClubs || !formData.uid.trim() || isFetchingDetails}>
+                <div className="flex items-center space-x-2">
+                  <input type="checkbox" id="emailVerifiedByAdmin" checked={formData.emailVerifiedByAdmin} onChange={(e) => setFormData(prev => ({ ...prev, emailVerifiedByAdmin: e.target.checked }))} className="rounded" />
+                  <Label htmlFor="emailVerifiedByAdmin" className="text-sm cursor-pointer">E-Mail durch Admin als verifiziert markieren</Label>
+                </div>
+                {detailsError && <AdminLadeFehler titel="Bestehende Berechtigungen nicht geladen" meldung={detailsError} onRetry={() => fetchAndSetExistingPermissions(formData.uid)} />}
+                
+                <Button type="submit" className="w-full" disabled={isSubmitting || isLoadingClubs || !!clubsError || !formData.uid.trim() || isFetchingDetails || loadedUid !== formData.uid.trim()}>
                   {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Berechtigungen speichern
                 </Button>

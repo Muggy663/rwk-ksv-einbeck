@@ -6,6 +6,7 @@ import { Progress } from "@/components/ui/progress"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Zap, CheckCircle, Loader } from "lucide-react"
 import { type SimpleOCRResult } from "@/lib/services/simple-ocr-service"
+import { authFetch } from "@/lib/auth/authFetch"
 import type { Team } from "@/types/rwk"
 import { doc, getDoc } from "firebase/firestore"
 import { db } from "@/lib/firebase/config"
@@ -204,7 +205,7 @@ export function HandzettelOCR({
           controller.abort()
         }, isMobile ? 45000 : 30000) // 45s für Mobile, 30s für Desktop
         
-        const geminiResponse = await fetch('/api/gemini-ocr', {
+        const geminiResponse = await authFetch('/api/gemini-ocr', {
           method: 'POST',
           body: formData,
           headers: {

@@ -39,10 +39,12 @@ import type { Season, League, Club, Team, Shooter, TeamValidationInfo, Firestore
 import { MAX_SHOOTERS_PER_TEAM } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
 import {
-  collection, getDocs, doc, updateDoc, query,
-  where, orderBy, documentId, writeBatch, getDoc as getFirestoreDoc, arrayUnion, arrayRemove, setDoc
+  collection, doc, query,
+  where, orderBy, documentId, writeBatch, getDocFromServer, arrayUnion, arrayRemove
 } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehler';
 
 const SEASONS_COLLECTION = "seasons";
 const LEAGUES_COLLECTION = "rwk_leagues";
@@ -73,6 +75,9 @@ export default function AdminTeamsPage() {
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
   const [isDeletingTeam, setIsDeletingTeam] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [teamsLoadError, setTeamsLoadError] = useState<string | null>(null);
+  const [dialogLoadError, setDialogLoadError] = useState<string | null>(null);
 
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
   
@@ -103,11 +108,12 @@ export default function AdminTeamsPage() {
   // Lade Basisdaten
   const fetchInitialData = useCallback(async () => {
     setIsLoadingPageData(true);
+    setLoadError(null);
     try {
       const [seasonsSnapshot, leaguesSnapshot, clubsSnapshot] = await Promise.all([
-        getDocs(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc"))),
-        getDocs(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc"))),
-        getDocs(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")))
+        getDocsRobust(query(collection(db, SEASONS_COLLECTION), orderBy("competitionYear", "desc"))),
+        getDocsRobust(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc"))),
+        getDocsRobust(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")))
       ]);
       
       const fetchedSeasons = seasonsSnapshot.docs.map(sDoc => ({ id: sDoc.id, ...sDoc.data() } as Season))
@@ -128,6 +134,7 @@ export default function AdminTeamsPage() {
       }
     } catch (error) {
       logError("Error fetching initial data:", error);
+      setLoadError(ladeFehlerText(error));
       toast({ title: "Fehler beim Laden der Basisdaten", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsLoadingPageData(false);
@@ -147,6 +154,7 @@ export default function AdminTeamsPage() {
     }
     
     setIsLoadingTeams(true);
+    setTeamsLoadError(null);
     try {
       const selectedSeasonData = allSeasons.find(s => s.id === selectedSeasonId);
       if (!selectedSeasonData) {
@@ -173,7 +181,7 @@ export default function AdminTeamsPage() {
         orderBy("name", "asc")
       );
       
-      const querySnapshot = await getDocs(teamsQuery);
+      const querySnapshot = await getDocsRobust(teamsQuery);
       let fetchedTeams = querySnapshot.docs.map(d => ({ 
         id: d.id, 
         ...d.data(), 
@@ -225,7 +233,7 @@ export default function AdminTeamsPage() {
         const chunks: string[][] = [];
         for (let i = 0; i < allShooterIds.length; i += 10) chunks.push(allShooterIds.slice(i, i + 10));
         const snapshots = await Promise.all(chunks.map(chunk =>
-          getDocs(query(collection(db, SHOOTERS_COLLECTION), where(documentId(), 'in', chunk)))
+          getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where(documentId(), 'in', chunk)))
         ));
         const stats = { u21: 0, a21: 0, a41: 0, unknown: 0, total: allShooterIds.length, meldungen: totalMeldungen };
         snapshots.forEach(snap => snap.docs.forEach(d => {
@@ -245,6 +253,9 @@ export default function AdminTeamsPage() {
       }
     } catch (error) {
       logError("Error fetching teams:", error);
+      setTeamsLoadError(ladeFehlerText(error));
+      setTeamsForDisplay([]);
+      setAgeStats(null);
       toast({ title: "Fehler beim Laden der Mannschaften", description: (error as Error).message, variant: "destructive" });
     } finally {
       setIsLoadingTeams(false);
@@ -290,14 +301,15 @@ export default function AdminTeamsPage() {
     }
 
     setIsLoadingDialogData(true);
+    setDialogLoadError(null);
     try {
       const teamsForYearQuery = query(collection(db, TEAMS_COLLECTION), where("competitionYear", "==", compYearForDialog));
 
       const [s1, s2, s3, teamsForYearSnapshot] = await Promise.all([
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', clubIdForDialog))),
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('rwkClubId', '==', clubIdForDialog))),
-        getDocs(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', clubIdForDialog))),
-        getDocs(teamsForYearQuery)
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('clubId', '==', clubIdForDialog))),
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('rwkClubId', '==', clubIdForDialog))),
+        getDocsRobust(query(collection(db, SHOOTERS_COLLECTION), where('kmClubId', '==', clubIdForDialog))),
+        getDocsRobust(teamsForYearQuery)
       ]);
 
       const uniqueShooters = new Map<string, Shooter>();
@@ -326,6 +338,9 @@ export default function AdminTeamsPage() {
       setAllTeamsForValidation(teamsForValidationData);
     } catch (error) {
       logError("Error fetching dialog data:", error);
+      setDialogLoadError(ladeFehlerText(error));
+      setAllClubShootersForDialog([]);
+      setAllTeamsForValidation([]);
       toast({title: "Fehler Dialogdaten", description: (error as Error).message, variant: "destructive"});
     } finally {
       setIsLoadingDialogData(false);
@@ -466,7 +481,7 @@ export default function AdminTeamsPage() {
         
         try {
           const shooterPromises = shooterIds.map(async (shooterId) => {
-            const rwkShooterDoc = await getFirestoreDoc(doc(db, SHOOTERS_COLLECTION, shooterId));
+            const rwkShooterDoc = await getDocFromServer(doc(db, SHOOTERS_COLLECTION, shooterId));
             if (rwkShooterDoc.exists()) {
               return { id: rwkShooterDoc.id, ...rwkShooterDoc.data() } as Shooter;
             }
@@ -498,6 +513,10 @@ export default function AdminTeamsPage() {
     
     setExpandedTeams(newExpanded);
   };
+
+  if (loadError && !isLoadingPageData) {
+    return <AdminLadeFehler titel="Basisdaten konnten nicht geladen werden" meldung={loadError} onRetry={fetchInitialData} />;
+  }
 
   if (isLoadingPageData) { 
     return <div className="flex justify-center items-center py-12"><Loader2 className="h-12 w-12 animate-spin text-primary" /> <p className="ml-2">Lade Basisdaten...</p></div>;
@@ -599,6 +618,8 @@ export default function AdminTeamsPage() {
             Neue Mannschaft
         </Button>
       </div>
+
+      {teamsLoadError && <AdminLadeFehler titel="Mannschaften konnten nicht geladen werden" meldung={teamsLoadError} onRetry={handleSearchTeams} />}
 
       {/* Altersübersicht */}
       {ageStats && (
@@ -876,7 +897,7 @@ export default function AdminTeamsPage() {
               </Button>
               <Button 
                 type="submit" 
-                disabled={isSubmittingForm || isLoadingDialogData}
+                disabled={isSubmittingForm || isLoadingDialogData || !!dialogLoadError}
                 className="flex-1 sm:flex-none"
                 form="admin-team-form"
               >
@@ -924,41 +945,39 @@ export default function AdminTeamsPage() {
               const shootersToAdd = selectedShooterIdsInForm.filter(id => !originalShooterIds.includes(id));
               const shootersToRemove = originalShooterIds.filter(id => !selectedShooterIdsInForm.includes(id) && allClubShootersForDialog.some(s => s.id === id));
               
+              // Mannschaft und Schützen-Verknüpfungen in EINEM Batch: entweder alles oder nichts
+              const batch = writeBatch(db);
+              let teamRefForBatch;
               if (formMode === 'new') {
-                const newTeamRef = doc(collection(db, TEAMS_COLLECTION));
-                teamIdForShooterUpdates = newTeamRef.id;
-                await setDoc(newTeamRef, {...teamDataToSave, shooterIds: selectedShooterIdsInForm});
-                toast({ title: "✅ Mannschaft erstellt!", description: `"${teamDataToSave.name}" wurde angelegt.`, duration: 5000 });
+                teamRefForBatch = doc(collection(db, TEAMS_COLLECTION));
+                teamIdForShooterUpdates = teamRefForBatch.id;
+                batch.set(teamRefForBatch, {...teamDataToSave, shooterIds: selectedShooterIdsInForm});
               } else if (formMode === 'edit' && currentTeam.id) {
                 teamIdForShooterUpdates = currentTeam.id;
-                const teamDocRef = doc(db, TEAMS_COLLECTION, teamIdForShooterUpdates);
-                await updateDoc(teamDocRef, {...teamDataToSave, shooterIds: selectedShooterIdsInForm} as Partial<Team>);
-                toast({ 
-                  title: "✅ Mannschaft erfolgreich gespeichert!", 
+                teamRefForBatch = doc(db, TEAMS_COLLECTION, teamIdForShooterUpdates);
+                batch.update(teamRefForBatch, {...teamDataToSave, shooterIds: selectedShooterIdsInForm} as Partial<Team>);
+              } else {
+                throw new Error('Mannschaft ohne ID kann nicht gespeichert werden.');
+              }
+
+              for (const shooterId of shootersToAdd) {
+                batch.update(doc(db, SHOOTERS_COLLECTION, shooterId), { teamIds: arrayUnion(teamIdForShooterUpdates) });
+              }
+              for (const shooterId of shootersToRemove) {
+                batch.update(doc(db, SHOOTERS_COLLECTION, shooterId), { teamIds: arrayRemove(teamIdForShooterUpdates) });
+              }
+
+              await batch.commit();
+
+              if (formMode === 'new') {
+                toast({ title: "✅ Mannschaft erstellt!", description: `"${teamDataToSave.name}" wurde angelegt.`, duration: 5000 });
+              } else {
+                toast({
+                  title: "✅ Mannschaft erfolgreich gespeichert!",
                   description: `"${teamDataToSave.name}" wurde aktualisiert und Änderungen sind sofort sichtbar.`,
                   duration: 5000
                 });
               }
-              
-              // Update shooters
-              for (const shooterId of shootersToAdd) {
-                try {
-                  const shooterDocRef = doc(db, SHOOTERS_COLLECTION, shooterId);
-                  await updateDoc(shooterDocRef, { teamIds: arrayUnion(teamIdForShooterUpdates) });
-                } catch (error) {
-                  logError(`Error adding team to shooter ${shooterId}:`, error);
-                }
-              }
-              
-              for (const shooterId of shootersToRemove) {
-                try {
-                  const shooterDocRef = doc(db, SHOOTERS_COLLECTION, shooterId);
-                  await updateDoc(shooterDocRef, { teamIds: arrayRemove(teamIdForShooterUpdates) });
-                } catch (error) {
-                  logError(`Error removing team from shooter ${shooterId}:`, error);
-                }
-              }
-              
               setIsFormOpen(false);
               setCurrentTeam(null);
               setSelectedShooterIdsInForm([]);
@@ -975,6 +994,7 @@ export default function AdminTeamsPage() {
             }
           }}>
             <div className="space-y-4">
+                {dialogLoadError && <AdminLadeFehler titel="Schützen konnten nicht geladen werden" meldung={dialogLoadError} onRetry={fetchDialogData} />}
                 <Alert variant="default" className="mb-4 bg-blue-50 border-blue-300 text-blue-700">
                     <InfoIcon className="h-4 w-4 text-blue-600" />
                     <UiAlertDescription>

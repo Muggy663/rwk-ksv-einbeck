@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { formatGender } from '@/lib/utils/altersklassen';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,7 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy, deleteDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
+import { collection, query, where, orderBy, deleteDoc, doc, getDocFromServer, updateDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { mitWiederholung } from '@/lib/utils/retry';
 import { SubstitutionDialog } from '@/components/admin/SubstitutionDialog';
 import { TeamRestructureDialog } from '@/components/admin/TeamRestructureDialog';
 import { UserPlus, Search, Trash2, Calendar, AlertCircle, ChevronDown, ChevronRight, Wrench, Pencil, Check, X } from 'lucide-react';
@@ -26,6 +28,9 @@ export default function SubstitutionsPage() {
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  // Ladefehler statt leerer Listen; veraltete Antworten bei Saisonwechsel werden verworfen
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadRequestIdRef = useRef(0);
   const [leagues, setLeagues] = useState<any[]>([]);
   const [showDialog, setShowDialog] = useState(false);
   const [expandedTeams, setExpandedTeams] = useState<Set<string>>(new Set());
@@ -56,11 +61,12 @@ export default function SubstitutionsPage() {
 
   const loadSeasons = async () => {
     try {
+      setLoadError(null);
       const seasonsQuery = query(
         collection(db, 'seasons'),
         orderBy('competitionYear', 'desc')
       );
-      const seasonsSnapshot = await getDocs(seasonsQuery);
+      const seasonsSnapshot = await getDocsRobust(seasonsQuery);
       const seasonsData = seasonsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -76,13 +82,17 @@ export default function SubstitutionsPage() {
       }
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
+      setLoadError('Die Saisons konnten nicht geladen werden.');
     }
   };
 
   const loadData = async () => {
     if (!selectedSeasonId) return;
+    const requestId = ++loadRequestIdRef.current;
+    const istVeraltet = () => requestId !== loadRequestIdRef.current;
     
     setIsLoading(true);
+    setLoadError(null);
     try {
       const selectedSeason = seasons.find(s => s.id === selectedSeasonId);
       if (!selectedSeason) return;
@@ -92,7 +102,8 @@ export default function SubstitutionsPage() {
         collection(db, 'rwk_teams'),
         where('seasonId', '==', selectedSeasonId)
       );
-      const teamsSnapshot = await getDocs(teamsQuery);
+      const teamsSnapshot = await getDocsRobust(teamsQuery);
+      if (istVeraltet()) return;
       const teamsData = teamsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -115,7 +126,8 @@ export default function SubstitutionsPage() {
         where('seasonId', '==', selectedSeasonId),
         orderBy('order', 'asc')
       );
-      const leaguesSnapshot = await getDocs(leaguesQuery);
+      const leaguesSnapshot = await getDocsRobust(leaguesQuery);
+      if (istVeraltet()) return;
       const leaguesData = leaguesSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -127,7 +139,8 @@ export default function SubstitutionsPage() {
         where('competitionYear', '==', selectedSeason.competitionYear),
         orderBy('substitutionDate', 'desc')
       );
-      const substitutionsSnapshot = await getDocs(substitutionsQuery);
+      const substitutionsSnapshot = await getDocsRobust(substitutionsQuery);
+      if (istVeraltet()) return;
       const leagueIdsForSeason = new Set(leaguesData.map(l => l.id));
       const substitutionsData = substitutionsSnapshot.docs
         .map(doc => ({ id: doc.id, ...doc.data() } as TeamSubstitution))
@@ -136,14 +149,20 @@ export default function SubstitutionsPage() {
       setSubstitutions(substitutionsData);
 
     } catch (error) {
+      if (istVeraltet()) return;
       logError('Fehler beim Laden der Daten:', error);
+      // Keine leeren Listen als Ersatz anzeigen
+      setTeams([]);
+      setLeagues([]);
+      setSubstitutions([]);
+      setLoadError('Mannschaften und Ersatzschützen konnten nicht geladen werden.');
       toast({
         title: 'Fehler',
         description: 'Daten konnten nicht geladen werden.',
         variant: 'destructive'
       });
     } finally {
-      setIsLoading(false);
+      if (!istVeraltet()) setIsLoading(false);
     }
   };
 
@@ -224,7 +243,7 @@ export default function SubstitutionsPage() {
       if (!teamShooters.has(teamId) && shooterIds.length > 0) {
         try {
           const shooterPromises = shooterIds.map(async (shooterId) => {
-            const shooterDoc = await getDoc(doc(db, 'shooters', shooterId));
+            const shooterDoc = await mitWiederholung(() => getDocFromServer(doc(db, 'shooters', shooterId)), { versuche: 4, wartezeitenMs: [1500, 4000, 8000] });
             if (shooterDoc.exists()) {
               return { id: shooterDoc.id, ...shooterDoc.data() } as Shooter;
             }
@@ -235,6 +254,8 @@ export default function SubstitutionsPage() {
           setTeamShooters(prev => new Map(prev).set(teamId, shooters));
         } catch (error) {
           logError('Fehler beim Laden der Schützen:', error);
+          toast({ title: 'Fehler', description: 'Schützen konnten nicht geladen werden. Bitte erneut aufklappen.', variant: 'destructive' });
+          return;
         }
       }
     }
@@ -244,6 +265,14 @@ export default function SubstitutionsPage() {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <Card className="border-destructive">
+          <CardContent className="pt-6 space-y-3">
+            <p className="text-sm text-destructive">{loadError} Das ist keine leere Liste. Bitte Internetverbindung prüfen.</p>
+            <Button type="button" onClick={() => (seasons.length === 0 ? loadSeasons() : loadData())}>Erneut versuchen</Button>
+          </CardContent>
+        </Card>
+      )}
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold">Ersatzschützen-Verwaltung</h1>

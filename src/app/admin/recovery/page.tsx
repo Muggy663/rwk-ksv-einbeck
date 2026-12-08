@@ -9,7 +9,8 @@ import { Loader2, AlertTriangle, CheckCircle, Activity, Database, XCircle } from
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { auditDatabase, analyzeCriticalDataLoss, type DatabaseAuditResult } from '@/lib/services/database-audit';
 import type { Club } from '@/types/rwk';
 import Link from 'next/link';
@@ -27,7 +28,7 @@ export default function RecoveryPage() {
     const fetchClubs = async () => {
       try {
         const clubsQuery = query(collection(db, 'rwk_clubs'), orderBy('name', 'asc'));
-        const snapshot = await getDocs(clubsQuery);
+        const snapshot = await getDocsRobust(clubsQuery);
         const fetchedClubs = snapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()

@@ -3,11 +3,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { secureLogger } from '@/lib/utils/secure-logger';
-import { sanitizeInput, InputValidator } from '@/lib/utils/input-validator';
+import { InputValidator } from '@/lib/utils/input-validator';
+import { cleanText } from '@/lib/utils/text-clean';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { getServerMemberPermissions } from '@/app/api/members/route';
 import { isClubAllowed } from '@/lib/permissions/memberPermissions';
+import { findDuplicatesToDelete, findImportsToDelete, chunk, type CleanupShooter } from '@/lib/utils/shooter-cleanup';
 
 export async function POST(request: NextRequest) {
   // Authentifizierung erforderlich
@@ -19,12 +21,12 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const firstName = sanitizeInput(body.firstName);
-    const lastName = sanitizeInput(body.lastName);
-    const birthYear = parseInt(sanitizeInput(body.birthYear));
-    const gender = sanitizeInput(body.gender);
-    const mitgliedsnummer = sanitizeInput(body.mitgliedsnummer);
-    const clubId = sanitizeInput(body.clubId);
+    const firstName = cleanText(body.firstName, 100);
+    const lastName = cleanText(body.lastName, 100);
+    const birthYear = parseInt(cleanText(body.birthYear, 10), 10);
+    const gender = cleanText(body.gender, 20);
+    const mitgliedsnummer = cleanText(body.mitgliedsnummer, 50);
+    const clubId = cleanText(body.clubId, 100);
 
     // Sichere Validierung
     if (!firstName || !lastName || !birthYear || !gender || !clubId) {
@@ -102,7 +104,7 @@ export async function GET(request: NextRequest) {
   try {
     const url = new URL(request.url);
     const includeMembers = url.searchParams.get('includeMembers') === 'true';
-    const clubId = sanitizeInput(url.searchParams.get('clubId') || ''); // Vereins-Filter
+    const clubId = cleanText(url.searchParams.get('clubId') || '', 100); // Vereins-Filter
     
     let allShooters: any[] = [];
     
@@ -180,7 +182,9 @@ export async function DELETE(request: NextRequest) {
     secureLogger.warn('Unauthorized access attempt to DELETE /api/shooters', 'shooters-api');
     return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
   }
-  if (user.email !== 'admin@rwk-einbeck.de') {
+  // Nur Admin (E-Mail oder SUPER_ADMIN) darf bereinigen.
+  const perms = await getServerMemberPermissions(user.uid, user.email);
+  if (perms.role !== 'admin') {
     secureLogger.warn(`Forbidden DELETE /api/shooters attempt by ${user.email}`, 'shooters-api');
     return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
   }
@@ -188,72 +192,55 @@ export async function DELETE(request: NextRequest) {
   try {
     const url = new URL(request.url);
     const action = url.searchParams.get('action');
-    
-    if (action === 'cleanup-duplicates') {
-      const snapshot = await adminDb.collection('shooters').get();
-      const shooters = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })) as Array<{ id: string; [key: string]: any }>;
-      
-      // Finde Duplikate (gleicher Name)
-      const nameGroups = shooters.reduce((acc: Record<string, any[]>, s) => {
-        if (!acc[s.name]) acc[s.name] = [];
-        acc[s.name].push(s);
-        return acc;
-      }, {});
-      
-      const toDelete: any[] = [];
-      Object.values(nameGroups).forEach((group: any) => {
-        if (group.length > 1) {
-          // Behalte RWK-Teilnehmer (mit rwkClubId), lösche Excel-Importe
-          const rwkShooter = group.find((s: any) => s.rwkClubId);
-          const duplicates = group.filter((s: any) => !s.rwkClubId && s.id !== rwkShooter?.id);
-          toDelete.push(...duplicates);
-        }
-      });
-      
-      if (toDelete.length > 0) {
-        const batch = adminDb.batch();
-        toDelete.forEach(s => {
-          batch.delete(adminDb.collection('shooters').doc(s.id));
-        });
-        
-        await batch.commit();
-      }
-      
+    // Standard ist Trockenlauf: gelöscht wird nur mit ausdrücklichem confirm=true.
+    const confirm = url.searchParams.get('confirm') === 'true';
+
+    if (action !== 'cleanup-duplicates' && action !== 'cleanup-imports') {
+      return NextResponse.json({
+        success: false,
+        error: 'Ungültiger action Parameter'
+      }, { status: 400 });
+    }
+
+    const snapshot = await adminDb.collection('shooters').get();
+    const shooters = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })) as CleanupShooter[];
+    const toDelete = action === 'cleanup-duplicates'
+      ? findDuplicatesToDelete(shooters)
+      : findImportsToDelete(shooters);
+
+    const list = toDelete.map(s => ({
+      id: s.id,
+      name: [s.firstName, s.lastName].filter(Boolean).join(' ') || s.name || '',
+      birthYear: s.birthYear ?? null,
+      clubId: s.clubId ?? null
+    }));
+
+    if (!confirm) {
       return NextResponse.json({
         success: true,
-        message: `${toDelete.length} Duplikate entfernt`
+        dryRun: true,
+        message: `Trockenlauf: ${toDelete.length} Datensätze würden gelöscht (von ${shooters.length}). Zum Löschen confirm=true angeben.`,
+        count: toDelete.length,
+        candidates: list
       });
     }
-    
-    if (action === 'cleanup-imports') {
-      // Lösche shooters mit createdAt (Excel-Importe)
-      const snapshot = await adminDb.collection('shooters').get();
-      const shooters = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })) as Array<{ id: string; [key: string]: any }>;
-      
-      // Lösche nur Schützen mit createdAt (= Excel-Importe)
-      const toDelete = shooters.filter(s => s.createdAt);
-      
-      if (toDelete.length > 0) {
-        // Verwende Batch für bessere Performance
-        const batch = adminDb.batch();
-        toDelete.forEach(s => {
-          batch.delete(adminDb.collection('shooters').doc(s.id));
-        });
-        
-        await batch.commit();
-      }
-      
-      return NextResponse.json({
-        success: true,
-        message: `${toDelete.length} Excel-Importe gelöscht, ${shooters.length - toDelete.length} RWK-Teilnehmer erhalten`
-      });
+
+    // Firestore-Batches sind auf 500 Operationen begrenzt, daher Blöcke zu 400.
+    for (const part of chunk(toDelete, 400)) {
+      const batch = adminDb.batch();
+      part.forEach(s => batch.delete(adminDb.collection('shooters').doc(s.id)));
+      await batch.commit();
     }
-    
+    secureLogger.warn(`Shooters cleanup ${action} by ${user.email}: ${toDelete.length} gelöscht`, 'shooters-api');
+
     return NextResponse.json({
-      success: false,
-      error: 'Ungültiger action Parameter'
-    }, { status: 400 });
-    
+      success: true,
+      dryRun: false,
+      count: toDelete.length,
+      message: action === 'cleanup-duplicates'
+        ? `${toDelete.length} Duplikate entfernt`
+        : `${toDelete.length} Excel-Importe gelöscht, ${shooters.length - toDelete.length} Schützen erhalten`
+    });
   } catch (error) {
     secureLogger.error('Shooters cleanup failed', error instanceof Error ? error : undefined, 'shooters-api');
     return NextResponse.json({

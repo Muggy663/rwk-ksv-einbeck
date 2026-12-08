@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { ShooterComparisonSelector, Shooter } from '@/components/statistics/ShooterComparisonSelector';
 import { ShooterComparisonChart } from '@/components/statistics/ShooterComparisonChart';
@@ -9,7 +9,11 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { ChevronLeft, Users } from 'lucide-react';
 import Link from 'next/link';
-import { fetchSeasons, fetchLeagues, fetchShooterPerformanceData } from '@/lib/services/statistics-service';
+import { fetchSeasons, fetchLeagues, fetchShooterPerformanceData, type ShooterPerformanceData } from '@/lib/services/statistics-service';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
+import { mitZeitlimit } from '@/lib/utils/retry';
+import { durchgangsNummern } from '@/lib/utils/statistik-aufbereitung';
 
 export default function ShooterComparisonPage() {
   // Filter-States
@@ -20,108 +24,112 @@ export default function ShooterComparisonPage() {
   const [selectedLeague, setSelectedLeague] = useState<string>('all');
   
   // Daten-States
-  const [allShooters, setAllShooters] = useState<Shooter[]>([]);
+  const [performanceData, setPerformanceData] = useState<ShooterPerformanceData[]>([]);
   const [selectedShooters, setSelectedShooters] = useState<Shooter[]>([]);
-  const [chartData, setChartData] = useState<Array<{ name: string; [key: string]: any }>>([]);
   
-  // Loading-States
+  // Loading- und Fehler-States
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [filterFehler, setFilterFehler] = useState<string | null>(null);
+  const [datenFehler, setDatenFehler] = useState<string | null>(null);
+  const [filterVersuch, setFilterVersuch] = useState(0);
+  const [datenVersuch, setDatenVersuch] = useState(0);
   
-  // Lade Saisons beim ersten Rendern
+  // Lade Saisons (wiederholbar)
   useEffect(() => {
-    const loadSeasons = async () => {
-      const seasonsData = await fetchSeasons();
-      setSeasons(seasonsData);
-      
-      if (seasonsData.length > 0) {
-        setSelectedSeason(seasonsData[0].id);
-      }
-    };
-    
-    loadSeasons();
-  }, []);
+    let aktuell = true;
+    setFilterFehler(null);
+    mitZeitlimit(fetchSeasons(), 60000)
+      .then(seasonsData => {
+        if (!aktuell) return;
+        setSeasons(seasonsData);
+        if (seasonsData.length > 0) {
+          setSelectedSeason(prev => prev || seasonsData[0].id);
+        }
+      })
+      .catch(error => {
+        if (!aktuell) return;
+        logError('Fehler beim Laden der Saisons:', error);
+        setFilterFehler(behandleLadefehler(error));
+      });
+    return () => { aktuell = false; };
+  }, [filterVersuch]);
   
   // Lade Ligen, wenn sich die Saison ändert
   useEffect(() => {
-    const loadLeagues = async () => {
-      if (!selectedSeason) return;
-      
-      const leaguesData = await fetchLeagues(selectedSeason);
-      setLeagues(leaguesData);
-      setSelectedLeague('all');
-    };
-    
-    loadLeagues();
-  }, [selectedSeason]);
+    if (!selectedSeason) return;
+    let aktuell = true;
+    mitZeitlimit(fetchLeagues(selectedSeason), 60000)
+      .then(leaguesData => {
+        if (!aktuell) return;
+        setLeagues(leaguesData);
+        setSelectedLeague('all');
+      })
+      .catch(error => {
+        if (!aktuell) return;
+        logError('Fehler beim Laden der Ligen:', error);
+        setFilterFehler(behandleLadefehler(error));
+      });
+    return () => { aktuell = false; };
+  }, [selectedSeason, filterVersuch]);
   
-  // Lade Schützen, wenn sich die Filter ändern
+  // Lade die Leistungsdaten einmal je Filter; veraltete Antworten werden verworfen
   useEffect(() => {
     if (!selectedSeason) return;
-    
-    const loadShooters = async () => {
-      setIsLoading(true);
-      
-      const shooterPerformanceData = await fetchShooterPerformanceData(
-        selectedSeason,
-        selectedLeague !== 'all' ? selectedLeague : undefined
-      );
-      
-      // Schützen für die Auswahl aufbereiten
-      const shooters = shooterPerformanceData.map(shooter => ({
-        id: shooter.shooterId,
-        name: shooter.shooterName,
-        teamName: shooter.teamName,
-        averageScore: shooter.averageScore
-      }));
-      
-      setAllShooters(shooters);
-      setIsLoading(false);
-    };
-    
-    loadShooters();
-  }, [selectedSeason, selectedLeague]);
-  
-  // Aktualisiere Diagrammdaten, wenn sich die ausgewählten Schützen ändern
-  useEffect(() => {
-    if (selectedShooters.length === 0) {
-      setChartData([]);
-      return;
-    }
-    
-    const loadShooterData = async () => {
-      setIsLoading(true);
-      
-      const shooterPerformanceData = await fetchShooterPerformanceData(
-        selectedSeason,
-        selectedLeague !== 'all' ? selectedLeague : undefined
-      );
-      
-      // Finde die vollständigen Daten für die ausgewählten Schützen
-      const selectedShooterData = shooterPerformanceData.filter(shooter => 
-        selectedShooters.some(s => s.id === shooter.shooterId)
-      );
-      
-      // Daten für das Liniendiagramm aufbereiten
-      const formattedData = [];
-      const maxDurchgang = 5; // Maximal 5 Durchgänge
-      
-      for (let dg = 1; dg <= maxDurchgang; dg++) {
-        const dataPoint: any = { name: `DG ${dg}` };
-        
-        selectedShooterData.forEach(shooter => {
-          const key = `dg${dg}`;
-          dataPoint[shooter.shooterId] = shooter.results[key] || null;
-        });
-        
-        formattedData.push(dataPoint);
-      }
-      
-      setChartData(formattedData);
-      setIsLoading(false);
-    };
-    
-    loadShooterData();
-  }, [selectedShooters, selectedSeason, selectedLeague]);
+    let aktuell = true;
+    setIsLoading(true);
+    setDatenFehler(null);
+    mitZeitlimit(
+      fetchShooterPerformanceData(selectedSeason, selectedLeague !== 'all' ? selectedLeague : undefined),
+      90000
+    )
+      .then(daten => {
+        if (!aktuell) return;
+        setPerformanceData(daten);
+      })
+      .catch(error => {
+        if (!aktuell) return;
+        logError('Fehler beim Laden der Schützendaten:', error);
+        setPerformanceData([]);
+        setDatenFehler(behandleLadefehler(error));
+      })
+      .finally(() => { if (aktuell) setIsLoading(false); });
+    return () => { aktuell = false; };
+  }, [selectedSeason, selectedLeague, datenVersuch]);
+
+  // Auswahlliste: je Schützen-ID ein Eintrag (bei mehreren Disziplinen der mit den meisten Durchgängen)
+  const besteMap = useMemo(() => {
+    const beste = new Map<string, ShooterPerformanceData>();
+    performanceData.forEach(s => {
+      const bisher = beste.get(s.shooterId);
+      if (!bisher || s.roundsShot > bisher.roundsShot) beste.set(s.shooterId, s);
+    });
+    return beste;
+  }, [performanceData]);
+
+  const allShooters: Shooter[] = useMemo(() => {
+    return Array.from(besteMap.values()).map(shooter => ({
+      id: shooter.shooterId,
+      name: shooter.shooterName,
+      teamName: shooter.teamName,
+      averageScore: shooter.averageScore
+    }));
+  }, [besteMap]);
+
+  // Diagrammdaten: aus den bereits geladenen Daten, Durchgänge aus den Schlüsseln dgN abgeleitet
+  const chartData = useMemo(() => {
+    const ausgewaehlt = selectedShooters
+      .map(s => besteMap.get(s.id))
+      .filter((s): s is ShooterPerformanceData => !!s);
+    if (ausgewaehlt.length === 0) return [];
+    return durchgangsNummern(ausgewaehlt).map(dg => {
+      const dataPoint: { name: string; [key: string]: any } = { name: `DG ${dg}` };
+      ausgewaehlt.forEach(shooter => {
+        const wert = shooter.results[`dg${dg}`];
+        dataPoint[shooter.shooterId] = typeof wert === 'number' ? wert : null;
+      });
+      return dataPoint;
+    });
+  }, [selectedShooters, besteMap]);
   
   // Funktion zum Exportieren des Diagramms als PNG
   const exportChart = () => {
@@ -211,6 +219,22 @@ export default function ShooterComparisonPage() {
         </div>
       </div>
       
+      {!filterFehler && seasons.length === 0 && (
+        <p className="mb-4 rounded-md bg-muted p-3 text-sm text-muted-foreground">
+          Es sind noch keine laufenden oder abgeschlossenen Saisons vorhanden.
+        </p>
+      )}
+      {filterFehler && (
+        <div className="mb-4">
+          <FehlerKarte titel="Saisons oder Ligen konnten nicht geladen werden" meldung={filterFehler} onRetry={() => setFilterVersuch(v => v + 1)} />
+        </div>
+      )}
+      {datenFehler && (
+        <div className="mb-4">
+          <FehlerKarte titel="Schützendaten konnten nicht geladen werden" meldung={datenFehler} onRetry={() => setDatenVersuch(v => v + 1)} />
+        </div>
+      )}
+
       <ShooterComparisonSelector 
         shooters={allShooters}
         maxSelections={6}

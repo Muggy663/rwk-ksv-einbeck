@@ -1,6 +1,7 @@
 import { db } from '@/lib/firebase/config';
-import { logError } from '@/lib/utils/secure-logger';
-import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, orderBy, Timestamp } from 'firebase/firestore';
+import { logError, logWarn } from '@/lib/utils/secure-logger';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { collection, query, where, addDoc, updateDoc, deleteDoc, doc, orderBy, Timestamp } from 'firebase/firestore';
 import { format } from 'date-fns';
 
 export interface Event {
@@ -15,72 +16,70 @@ export interface Event {
   description?: string;
   isKreisverband: boolean;
   createdBy: string;
-  createdAt: Date;
+  /** Fehlt bei Terminen ohne Erstellzeitpunkt (kein Ersatzwert) */
+  createdAt?: Date;
 }
 
+/**
+ * Lädt Termine im Datumsbereich (Bereich wird in der Abfrage begrenzt). Wirft bei Ladefehlern.
+ * Termine ohne gültiges Datum werden übersprungen (kein erfundenes "Heute").
+ */
 export async function fetchEvents(
   startDate?: Date,
   endDate?: Date,
   leagueId?: string
 ): Promise<Event[]> {
-  try {
-    const eventsRef = collection(db, 'events');
-    const constraints: any[] = [];
+  const eventsRef = collection(db, 'events');
+  const constraints: any[] = [];
 
-    if (leagueId && leagueId !== 'all') {
-      constraints.push(where('leagueId', '==', leagueId));
+  if (leagueId && leagueId !== 'all') {
+    constraints.push(where('leagueId', '==', leagueId));
+  }
+  if (startDate) constraints.push(where('date', '>=', Timestamp.fromDate(startDate)));
+  if (endDate) constraints.push(where('date', '<=', Timestamp.fromDate(endDate)));
+
+  constraints.push(orderBy('date', 'asc'));
+
+  const snapshot = await getDocsRobust(query(eventsRef, ...constraints));
+
+  const events: Event[] = [];
+  snapshot.docs.forEach(doc => {
+    const data = doc.data();
+
+    let eventDate: Date | null = null;
+    if (data.date?.toDate) {
+      eventDate = data.date.toDate();
+    } else if (typeof data.date === 'string') {
+      eventDate = new Date(data.date);
+    }
+    if (!eventDate || Number.isNaN(eventDate.getTime())) {
+      logWarn(`Termin ${doc.id} ohne gültiges Datum übersprungen`);
+      return;
     }
 
-    constraints.push(orderBy('date', 'asc'));
+    events.push({
+      id: doc.id,
+      title: data.title || 'Unbenannter Termin',
+      date: eventDate,
+      time: data.time || '00:00',
+      location: data.location || 'Kein Ort angegeben',
+      leagueId: data.leagueId || '',
+      leagueName: data.leagueName || '',
+      type: data.type || 'sonstiges',
+      description: data.description || '',
+      isKreisverband: data.isKreisverband || false,
+      createdBy: data.createdBy || '',
+      createdAt: data.createdAt?.toDate?.() ?? undefined
+    } as Event);
+  });
 
-    const eventsQuery = query(eventsRef, ...constraints);
-    const snapshot = await getDocs(eventsQuery);
-
-    const events = snapshot.docs.map(doc => {
-      const data = doc.data();
-
-      let eventDate: Date;
-      try {
-        if (data.date?.toDate) {
-          eventDate = data.date.toDate();
-        } else if (typeof data.date === 'string') {
-          eventDate = new Date(data.date);
-        } else {
-          eventDate = new Date();
-        }
-      } catch (error) {
-        eventDate = new Date();
-      }
-
-      return {
-        id: doc.id,
-        title: data.title || 'Unbenannter Termin',
-        date: eventDate,
-        time: data.time || '00:00',
-        location: data.location || 'Kein Ort angegeben',
-        leagueId: data.leagueId || '',
-        leagueName: data.leagueName || '',
-        type: data.type || 'sonstiges',
-        description: data.description || '',
-        isKreisverband: data.isKreisverband || false,
-        createdBy: data.createdBy || '',
-        createdAt: data.createdAt?.toDate() || new Date()
-      } as Event;
-    });
-
-    // Client-seitiger Filter - funktioniert auch bei String-Daten
-    return events.filter(event => {
-      if (startDate && event.date < startDate) return false;
-      if (endDate && event.date > endDate) return false;
-      return true;
-    });
-
-  } catch (error) {
-    logError('Fehler beim Laden der Termine:', error);
-    return [];
-  }
+  // Zusätzlicher Client-Filter (Sicherheitsnetz)
+  return events.filter(event => {
+    if (startDate && event.date < startDate) return false;
+    if (endDate && event.date > endDate) return false;
+    return true;
+  });
 }
-
 export async function createEvent(event: Omit<Event, 'id' | 'createdAt'>): Promise<string | null> {
   try {
     const eventData = {

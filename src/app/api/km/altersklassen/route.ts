@@ -40,13 +40,10 @@ export async function GET() {
     const snapshot = await adminDb.collection('km_altersklassen').get();
     let data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     
-    // Falls leer, initialisiere mit Standard-Daten
+    // Falls leer: Standard-Daten nur als Antwort liefern, nicht speichern (GET schreibt nichts).
+    // Eine KM-Orga speichert sie bei Bedarf über die Seite km-orga/altersklassen.
     if (data.length === 0) {
-      for (const item of defaultData) {
-        await adminDb.collection('km_altersklassen').add(item);
-      }
-      const newSnapshot = await adminDb.collection('km_altersklassen').get();
-      data = newSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      data = defaultData.map((item) => ({ id: `default-${item.klassenId}`, ...item, istStandard: true })) as typeof data;
     }
     
     return NextResponse.json({ success: true, data });

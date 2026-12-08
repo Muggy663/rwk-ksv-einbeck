@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 import { NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { MongoClient } from 'mongodb';
@@ -60,7 +61,9 @@ async function checkStorageUsage(mongoUri: string) {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     const mongoUri = process.env.MONGODB_URI;
     

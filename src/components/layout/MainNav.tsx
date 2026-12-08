@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/use-auth';
+import { useInaktivitaetsRestzeit } from '@/components/auth/AuthContext';
 import { 
   CalendarDays, 
   FileBarChart, 
@@ -37,7 +38,8 @@ export function MainNav() {
   const pathname = usePathname();
   // timeLeft kommt zentral aus dem AuthProvider (echte Inaktivitäts-Restzeit).
   // Kein eigener, divergierender Timer mehr – Anzeige ist mit dem echten Logout gekoppelt.
-  const { user, signOut, resetInactivityTimer, timeLeft = 0 } = useAuth();
+  const { user, signOut, resetInactivityTimer } = useAuth();
+  const timeLeft = useInaktivitaetsRestzeit();
 
   const isAdmin = user && user.email === 'admin@rwk-einbeck.de';
 

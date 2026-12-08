@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { cleanText, escapeHtml } from '@/lib/utils/text-clean';
+import { checkRateLimit, getClientIp, tooManyRequests } from '@/lib/utils/rate-limit';
 import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -12,12 +14,26 @@ const ANMELDUNGEN_COLLECTION = 'ausbildung_anmeldungen';
 
 export async function POST(request: NextRequest) {
   try {
+    // Rate-Limit je IP (öffentliches Formular)
+    const rl = checkRateLimit(`ausbildung-anmeldung:${getClientIp(request)}`, 5, 10 * 60_000);
+    if (!rl.ok) return tooManyRequests(rl.retryAfterSec);
+
     const body = await request.json();
-    const { kursId, vorname, nachname, email, telefon, verein, mitgliedsnummer, anmerkung } = body;
+    const kursId = cleanText(body?.kursId, 100);
+    const vorname = cleanText(body?.vorname, 100);
+    const nachname = cleanText(body?.nachname, 100);
+    const email = cleanText(body?.email, 200).toLowerCase();
+    const telefon = cleanText(body?.telefon, 50);
+    const verein = cleanText(body?.verein, 150);
+    const mitgliedsnummer = cleanText(body?.mitgliedsnummer, 50);
+    const anmerkung = cleanText(body?.anmerkung, 1000, true);
 
     // Validierung
     if (!kursId || !vorname || !nachname || !email || !verein) {
       return NextResponse.json({ success: false, error: 'Pflichtfelder fehlen' }, { status: 400 });
+    }
+    if (kursId.includes('/')) {
+      return NextResponse.json({ success: false, error: 'Kurs nicht gefunden' }, { status: 404 });
     }
 
     // E-Mail-Format prüfen
@@ -27,7 +43,8 @@ export async function POST(request: NextRequest) {
     }
 
     // Kurs laden
-    const kursSnap = await adminDb.collection(KURSE_COLLECTION).doc(kursId).get();
+    const kursRef = adminDb.collection(KURSE_COLLECTION).doc(kursId);
+    const kursSnap = await kursRef.get();
     if (!kursSnap.exists) {
       return NextResponse.json({ success: false, error: 'Kurs nicht gefunden' }, { status: 404 });
     }
@@ -38,39 +55,43 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Anmeldeschluss ist abgelaufen' }, { status: 400 });
     }
 
-    // Aktuelle Anmeldezahl prüfen
-    const anmeldungenSnap = await adminDb.collection(ANMELDUNGEN_COLLECTION)
-      .where('kursId', '==', kursId)
-      .where('status', 'in', ['angemeldet', 'anwesend'])
-      .get();
-    const anzahl = anmeldungenSnap.size;
-    const istWarteliste = anzahl >= kurs.maxTeilnehmer;
-
-    // Doppelte Anmeldung prüfen
-    const duplikatSnap = await adminDb.collection(ANMELDUNGEN_COLLECTION)
-      .where('kursId', '==', kursId)
-      .where('email', '==', email.toLowerCase())
-      .where('status', 'in', ['angemeldet', 'warteliste', 'anwesend'])
-      .get();
-
-    if (!duplikatSnap.empty) {
+    // Kapazität und Duplikat in einer Transaktion prüfen, damit parallele Anmeldungen
+    // weder den Kurs überbuchen noch doppelt gespeichert werden.
+    const anmeldungRef = adminDb.collection(ANMELDUNGEN_COLLECTION).doc();
+    const ergebnis = await adminDb.runTransaction(async (tx) => {
+      const aktiv = await tx.get(
+        adminDb.collection(ANMELDUNGEN_COLLECTION)
+          .where('kursId', '==', kursId)
+          .where('status', 'in', ['angemeldet', 'anwesend'])
+      );
+      const duplikat = await tx.get(
+        adminDb.collection(ANMELDUNGEN_COLLECTION)
+          .where('kursId', '==', kursId)
+          .where('email', '==', email)
+          .where('status', 'in', ['angemeldet', 'warteliste', 'anwesend'])
+      );
+      if (!duplikat.empty) return { duplikat: true as const };
+      const anzahl = aktiv.size;
+      const istWarteliste = anzahl >= kurs.maxTeilnehmer;
+      tx.set(anmeldungRef, {
+        kursId,
+        kursTitel: kurs.titel,
+        vorname,
+        nachname,
+        email,
+        telefon,
+        verein,
+        mitgliedsnummer,
+        anmerkung,
+        status: istWarteliste ? 'warteliste' : 'angemeldet',
+        angemeldetAm: FieldValue.serverTimestamp(),
+      });
+      return { duplikat: false as const, anzahl, istWarteliste };
+    });
+    if (ergebnis.duplikat) {
       return NextResponse.json({ success: false, error: 'Du bist bereits für diesen Kurs angemeldet.' }, { status: 409 });
     }
-
-    // Anmeldung speichern
-    const anmeldungRef = await adminDb.collection(ANMELDUNGEN_COLLECTION).add({
-      kursId,
-      kursTitel: kurs.titel,
-      vorname: vorname.trim(),
-      nachname: nachname.trim(),
-      email: email.toLowerCase().trim(),
-      telefon: telefon?.trim() || '',
-      verein: verein.trim(),
-      mitgliedsnummer: mitgliedsnummer?.trim() || '',
-      anmerkung: anmerkung?.trim() || '',
-      status: istWarteliste ? 'warteliste' : 'angemeldet',
-      angemeldetAm: FieldValue.serverTimestamp(),
-    });
+    const { anzahl, istWarteliste } = ergebnis;
 
     logInfo('Neue Anmeldung:', { data: anmeldungRef.id });
 
@@ -79,6 +100,8 @@ export async function POST(request: NextRequest) {
       ? `Sa. ${new Date(kurs.datum).toLocaleDateString('de-DE')} & So. ${new Date(kurs.datumBis).toLocaleDateString('de-DE')}`
       : new Date(kurs.datum).toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
+    // E-Mail-Fehler lassen die bereits gespeicherte Anmeldung nicht scheitern.
+    try {
     // Bestätigungs-E-Mail an Teilnehmer
     await resend.emails.send({
       from: 'KSV Einbeck Ausbildung <noreply@rwk-einbeck.de>',
@@ -90,13 +113,13 @@ export async function POST(request: NextRequest) {
             <h1 style="margin: 0; font-size: 20px;">🎓 KSV Einbeck – Ausbildung</h1>
           </div>
           <div style="background: #f9fafb; padding: 24px; border-radius: 0 0 8px 8px; border: 1px solid #e5e7eb;">
-            <p>Hallo ${vorname},</p>
+            <p>Hallo ${escapeHtml(vorname)},</p>
             ${istWarteliste
               ? `<p>du wurdest auf die <strong>Warteliste</strong> für den folgenden Kurs gesetzt. Wir melden uns, sobald ein Platz frei wird.</p>`
               : `<p>deine Anmeldung ist eingegangen. Wir freuen uns auf dich!</p>`
             }
             <div style="background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 16px 0;">
-              <h2 style="margin: 0 0 8px 0; font-size: 16px; color: #1f2937;">${kurs.titel}</h2>
+              <h2 style="margin: 0 0 8px 0; font-size: 16px; color: #1f2937;">${escapeHtml(kurs.titel)}</h2>
               <p style="margin: 4px 0; color: #6b7280;">📅 ${datumText}</p>
               <p style="margin: 4px 0; color: #6b7280;">🕘 ${kurs.startzeit}–${kurs.endzeit} Uhr</p>
               <p style="margin: 4px 0; color: #6b7280;">📍 ${kurs.ort}, ${kurs.adresse}</p>
@@ -127,17 +150,20 @@ export async function POST(request: NextRequest) {
       to: 'rwk-leiter-ksve@gmx.de',
       subject: `Neue Anmeldung${istWarteliste ? ' (Warteliste)' : ''}: ${kurs.titel}`,
       html: `
-        <p><strong>Neue Anmeldung für: ${kurs.titel}</strong></p>
-        <p>Name: ${vorname} ${nachname}</p>
-        <p>E-Mail: ${email}</p>
-        <p>Telefon: ${telefon || '–'}</p>
-        <p>Verein: ${verein}</p>
-        <p>Mitgliedsnummer: ${mitgliedsnummer || '–'}</p>
-        <p>Anmerkung: ${anmerkung || '–'}</p>
+        <p><strong>Neue Anmeldung für: ${escapeHtml(kurs.titel)}</strong></p>
+        <p>Name: ${escapeHtml(vorname)} ${escapeHtml(nachname)}</p>
+        <p>E-Mail: ${escapeHtml(email)}</p>
+        <p>Telefon: ${escapeHtml(telefon) || '–'}</p>
+        <p>Verein: ${escapeHtml(verein)}</p>
+        <p>Mitgliedsnummer: ${escapeHtml(mitgliedsnummer) || '–'}</p>
+        <p>Anmerkung: ${escapeHtml(anmerkung).replace(/\r?\n/g, '<br>') || '–'}</p>
         <p>Status: ${istWarteliste ? '⚠️ Warteliste' : '✅ Angemeldet'}</p>
         <p>Anmeldungen gesamt: ${anzahl + 1} / ${kurs.maxTeilnehmer}</p>
       `,
     });
+    } catch (mailError) {
+      logError('Anmeldung gespeichert, E-Mail-Versand fehlgeschlagen:', mailError);
+    }
 
     return NextResponse.json({
       success: true,

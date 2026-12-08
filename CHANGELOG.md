@@ -4,6 +4,48 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.0 (08.12.2026)
+Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten Anwendung.
+
+**Schlechte Verbindung (vor allem iPhone)**
+- **📶 Keine leeren oder falschen Anzeigen mehr**: Bei fehlender Verbindung lieferte die Datenbank leere Listen statt eines Fehlers. Jetzt laden Startseite, Termine, Meldefrist-Banner, Vereine, Dokumente, Ligalisten, Statistik, Schießnachweis, KM-Seiten, Vereins- und Admin-Seiten direkt vom Server, versuchen es bei Störungen mehrmals und zeigen sonst „Konnte nicht geladen werden – Erneut versuchen“. Ein Hinweis „Schwache Verbindung“ erscheint, wenn Anfragen scheitern
+- **🔑 Berechtigungen bei schlechtem Netz**: Statt „Zugriffsproblem, bitte Administrator kontaktieren“ erscheint bei Verbindungsproblemen eine Meldung mit „Erneut versuchen“. Der KM-Orga-Bereich schickt beim Neuladen nicht mehr fälschlich auf die Startseite
+- **⏱ Zeitlimit für Server-Anfragen**: Anfragen hängen nicht mehr endlos (Standard 20 Sekunden, KI-Funktionen 90 Sekunden)
+- **🧯 Fehlerseite mit „Neu laden“**: Stürzt eine Seite ab oder fehlen nach einem Update Programmteile, erscheint eine Seite mit „Erneut versuchen“ und „Neu laden“ statt einer leeren Seite. Nach einem Update wird einmalig automatisch neu geladen
+
+**Ergebniseingabe**
+- **💾 Zwischenliste wird auf dem Gerät gesichert**: Noch nicht gespeicherte Ergebnisse gehen bei automatischer Abmeldung, Sperren des iPhones oder App-Neustart nicht mehr verloren und werden beim nächsten Öffnen wiederhergestellt
+- **👆 Kein doppeltes Speichern**: Der Speichern-Knopf ist ab dem ersten Tippen gesperrt
+- **🔢 Durchgänge je Liga**: Bei Luftdruck werden nur noch 4 Durchgänge angeboten (bisher 5, ein Ergebnis in „Durchgang 5“ tauchte nirgends auf)
+- Nach dem Speichern überschreibt die verspätete Aktualisierung nicht mehr die Mannschaftsliste einer inzwischen gewählten anderen Liga
+
+**Daten können nicht mehr versehentlich verloren gehen**
+- **Mannschaft bearbeiten (Verein)**: Bei schlechter Verbindung konnte das Speichern alle Schützen aus der Mannschaft entfernen. Jetzt wird der Dialog gesperrt, wenn die Schützen nicht geladen werden konnten, und es werden nur die tatsächlich geänderten Schützen hinzugefügt oder entfernt
+- **Mannschafts-Umbau und Ersatzschützen**: Ergebnisse werden vor dem Umbau sicher geladen, alle Änderungen in einem Schritt geschrieben (kein halber Zustand), Ersatzschützen-Ergebnisse kommen aus der richtigen Saison-Sammlung
+- **Admin**: Benutzerverwaltung überschreibt keine Berechtigungen mehr komplett und speichert die Rolle je Verein; Team-Bereinigung, Saisonwechsel und Mitglieder-Import prüfen gegen den Server, zeigen vorher eine Vorschau und brechen bei unplausiblen Daten ab; Saisonwechsel legt keine doppelten Saisons an; Ergebnisse bearbeiten meldet nicht mehr „gelöscht“, wenn nichts gelöscht wurde, und verhindert doppelte Ergebnisse im selben Durchgang; Schützen löschen läuft über die Server-Schnittstelle
+- **Tabellen**: Eine öffentliche Tabellenseite legt keine Schützen mehr in der Datenbank an; PDF-Exporte werden nicht mehr mit fehlenden Einzelschützen als „erstellt“ gemeldet; 0 Ringe zählen als gültiges Ergebnis (Handzettel, fehlende Ergebnisse)
+
+**Kreismeisterschaft**
+- **Meldungen**: Fehlgeschlagene Meldungen werden einzeln mit Grund angezeigt und bleiben in der Liste, statt still zu verschwinden; Meldungen ohne Startberechtigung lassen sich nicht abschicken; doppelte Meldungen durch gleichzeitiges Senden sind ausgeschlossen
+- **KM-Orga**: Bearbeiten, Löschen und Verschieben von Meldungen funktionieren wieder und melden Fehler (Bearbeiten scheiterte bisher still). Beim Verschieben wird die Altersklasse im Zieljahr neu berechnet
+- **David21-Export**: rechnet mit dem Jahr der Saison statt fest mit 2026 und erfindet keine Ersatzdaten mehr; bei fehlenden Angaben kommt eine Liste der betroffenen Starter
+- **Startlisten-Tool**: überschreibt eine gespeicherte Startliste nur noch bei gleichem Datum und gleichen Disziplinen und nur nach Rückfrage
+- **Mannschaften generieren**: nennt übersprungene Schützen mit Grund und arbeitet auch bei vielen Mannschaften zuverlässig
+- Anzeigen von Altersklassen nutzen überall die gespeicherte bzw. aus der Datenbank berechnete Klasse statt eigener fest eingebauter Tabellen. Die doppelte, wirkungslose Seite „Mannschaftsregeln“ unter /km ist entfernt (maßgeblich bleibt KM-Orga > Mannschaftsregeln)
+
+**Statistik**
+- „Alle Ligen“ wertet alle Disziplinen aus (bisher nur Kleinkaliber), Kennzahlen beruhen auf allen Mannschaften statt nur den besten 8, Diagrammachsen passen sich an, Trends und Prognosen nur bei ausreichender Datengrundlage; die saisonübergreifende Suche lädt nicht mehr alle Schützen
+
+**Sicherheit**
+- Server-Schnittstellen ohne Anmeldung abgesichert (u. a. Schützen ändern/löschen, Dokumente, Datei-Upload, E-Mail-Versand, KI-Funktionen, Admin- und Diagnose-Routen, Ersatzschützen); Uploads werden auf Dateityp und Größe geprüft; Begrenzung der Anfragen je Nutzer bzw. Gerät; Erinnerungs-Mails gehen als Blindkopie. Ungenutzte und unsichere Routen und Werkzeuge wurden entfernt
+- Vorschläge für strengere Datenbank-Regeln (`docs/FIRESTORE-RULES-VORSCHLAG.md`) und eine Übersicht der Rollen und Rechte (`docs/ROLLEN-UND-RECHTE.md`). Die Datenbank-Regeln selbst sind unverändert und müssen gesondert in Firebase veröffentlicht werden
+
+**Handy-Darstellung und Leistung**
+- Die App-Hülle gilt jetzt für alle Touch-Geräte (auch iPhone im Querformat und iPad); Einrückungen für Notch und Home-Indikator werden nur noch einmal angewendet; Drucken schneidet nicht mehr nach einer Seite ab
+- Buttons, Links und Eingabefelder werden auf dem Handy nicht mehr pauschal vergrößert (Kalender und Symbol-Buttons passen wieder); Meldungen erscheinen über Dialogen; Eingabefelder werden beim Antippen über die Tastatur geschoben
+- Die App rendert nicht mehr jede Sekunde komplett neu (Abmelde-Countdown), und mehrere Hintergrund-Beobachter, die lange Listen bremsten, sind entfernt oder gedrosselt
+- Die automatische Abmeldung nach 10 Minuten greift jetzt zuverlässig und führt nach dem erneuten Anmelden zur vorherigen Seite zurück
+---
 ## Version 3.3.11 (23.11.2026)
 - **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben
 - **⚡ iPhone: Tabellen laden flüssiger**: Auf Touch-Geräten wird die Glas-Unschärfe auf Karten, Buttons und Eingabefeldern abgeschaltet, sie bremste Safari bei langen Tabellen stark. Zusätzlich schaltet die Datenverbindung bei Störungen selbst auf eine robustere Übertragung um, wenn die normale auf dem iPhone hängt

@@ -1,11 +1,13 @@
 "use client";
 
 import { useAuth } from '@/hooks/use-auth';
+import { useInaktivitaetsRestzeit } from '@/components/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Clock } from 'lucide-react';
 
 export function InactivityTimer() {
-  const { resetInactivityTimer, timeLeft = 0 } = useAuth();
+  const { resetInactivityTimer } = useAuth();
+  const timeLeft = useInaktivitaetsRestzeit();
   
   // Zeit formatieren (mm:ss)
   const minutes = Math.floor(timeLeft / 60);

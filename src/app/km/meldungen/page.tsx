@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { logError, logWarn, logDebug } from '@/lib/utils/secure-logger';
+import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,10 @@ import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/l
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { istDisziplinFuerTyp } from '@/lib/utils/km-disziplin-filter';
 import { authFetch } from '@/lib/auth/authFetch';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { mitZeitlimit } from '@/lib/utils/retry';
+import { fehlertextAusAntwort } from '@/lib/km/api-fehler';
+import { entferneDuplikate, entferneErfolgreiche, sendeMitBegrenzung, type MeldungsEintrag, type SendeErgebnis, type SendeStatus } from '@/lib/km/meldungen-senden';
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
 import { loginUrlMitRueckkehr } from '@/lib/auth/login-redirect';
@@ -40,7 +44,6 @@ function KMMeldungenContent() {
   
   const [schuetzen, setSchuetzen] = useState<Shooter[]>([]);
   const [disziplinen, setDisziplinen] = useState<KMDisziplin[]>([]);
-  const [, setMeldungen] = useState<KMMeldung[]>([]);
   const [clubs, setClubs] = useState<any[]>([]);
   const [altersklassenListe, setAltersklassenListe] = useState<KmAltersklasse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,133 +78,128 @@ function KMMeldungenContent() {
     });
   })();
 
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  // Ergebnis des letzten Sendens: nicht gespeicherte Meldungen mit Name und Grund
+  const [sendeFehler, setSendeFehler] = useState<Array<{ name: string; grund: string; status: SendeStatus }>>([]);
+
   useEffect(() => {
     loadData();
   }, []);
-  
-  useEffect(() => {
-    if (selectedSaison) {
-      loadDisziplinen();
-    }
-  }, [selectedSaison]);
-
-  const loadDisziplinen = async () => {
-    if (!selectedSaison) return;
-    
-    try {
-      const { getDocs, collection } = await import('firebase/firestore');
-      const { db } = await import('@/lib/firebase/config');
-      
-      const saison = saisons.find(s => s.id === selectedSaison);
-      const disziplinTyp = saison?.disziplinTyp?.toLowerCase() || 'kk';
-      
-      const meldungenSnapshot = await getDocs(collection(db, `km_meldungen_${saison?.jahr || 2027}_${disziplinTyp}`));
-      const saisonMeldungen = meldungenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as KMMeldung[];
-      setMeldungen(saisonMeldungen);
-    } catch (error) {
-      logWarn('Fehler beim Laden der Disziplinen:', error instanceof Error ? error.message : String(error));
-    }
-  };
 
   const loadData = async () => {
+    setLoading(true);
+    setLadeFehler(null);
     try {
-      // Lade direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const { collection, query, orderBy } = await import('firebase/firestore');
       const { db } = await import('@/lib/firebase/config');
-      
-      // Lade alle Daten parallel
-      const [shootersSnapshot, disziplinenSnapshot, saisonSnapshot, clubsSnapshot] = await Promise.all([
-        getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
-        getDocs(collection(db, 'km_disziplinen')),
-        getDocs(collection(db, 'km_saisons')),
-        getDocs(collection(db, 'clubs'))
-      ]);
-      
+
+      // Altersklassen über die Server-API (für km_altersklassen gibt es keine Client-Freigabe).
+      // Ohne Altersklassen kann keine Berechtigung bewertet werden: Fehler zeigen statt
+      // alle Schützen als "nicht teilnahmeberechtigt" zu markieren.
+      const ladeAltersklassen = async (): Promise<KmAltersklasse[]> => {
+        const akRes = await authFetch('/api/km/altersklassen', { cache: 'no-store' });
+        if (!akRes.ok) {
+          throw new Error(`Altersklassen konnten nicht geladen werden: ${await fehlertextAusAntwort(akRes)}`);
+        }
+        const akJson = await akRes.json();
+        if (!akJson?.success || !Array.isArray(akJson.data) || akJson.data.length === 0) {
+          throw new Error('Altersklassen sind nicht hinterlegt oder konnten nicht geladen werden.');
+        }
+        return akJson.data as KmAltersklasse[];
+      };
+
+      // Gesamtzeitlimit, damit der Spinner nie von einem hängenden Aufruf abhängt
+      const [shootersSnapshot, disziplinenSnapshot, saisonSnapshot, clubsSnapshot, allAltersklassen] = await mitZeitlimit(
+        Promise.all([
+          getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
+          getDocsRobust(collection(db, 'km_disziplinen')),
+          getDocsRobust(collection(db, 'km_saisons')),
+          getDocsRobust(collection(db, 'clubs')),
+          ladeAltersklassen()
+        ]),
+        60000
+      );
+
       const allSchuetzen = shootersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Shooter[];
       const allDisziplinen = disziplinenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as KMDisziplin[];
       const allSaisons = saisonSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Array<{ id: string; jahr: number; status: string; meldeschluss?: string; disziplinTyp?: string; [key: string]: any }>;
       const allClubs = clubsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as Array<{ id: string; name: string; [key: string]: any }>;
-      // Altersklassen über die Server-API laden. Für km_altersklassen gibt es keine
-      // Client-Freigabe in den Firestore-Regeln: der direkte Zugriff scheiterte mit
-      // "permission-denied" und legte die ganze Meldeseite lahm (keine Saison-Auswahl).
-      // Fällt das Laden aus, bleibt die Seite benutzbar; die endgültige Altersklasse
-      // berechnet ohnehin der Server beim Speichern der Meldung.
-      let allAltersklassen: KmAltersklasse[] = [];
-      try {
-        const akRes = await fetch('/api/km/altersklassen', { cache: 'no-store' });
-        if (akRes.ok) {
-          const akJson = await akRes.json();
-          if (akJson?.success && Array.isArray(akJson.data)) {
-            allAltersklassen = akJson.data as KmAltersklasse[];
-          }
-        } else {
-          logWarn(`Altersklassen konnten nicht geladen werden (HTTP ${akRes.status})`);
-        }
-      } catch (akError) {
-        logWarn('Altersklassen konnten nicht geladen werden:', akError instanceof Error ? akError.message : String(akError));
-      }
+
       setAltersklassenListe(allAltersklassen);
-      
-      logDebug(`DEBUG: Disziplinen aus Firebase: ${allDisziplinen.length}`);
-      logDebug(`DEBUG: Vereine aus Firebase: ${allClubs.length}`);
-      logDebug(`DEBUG: Beispiel Disziplinen IDs: ${JSON.stringify(allDisziplinen.slice(0, 5).map(d => ({ id: d.id, name: d.name })))}`);
-      logDebug(`DEBUG: Suche nach Disziplin Zlnqwo6I1KYyOzeO0CPU: ${JSON.stringify(allDisziplinen.find(d => d.id === 'Zlnqwo6I1KYyOzeO0CPU'))}`);
-      logDebug(`DEBUG: Alle Disziplin IDs: ${JSON.stringify(allDisziplinen.map(d => d.id))}`);
-      
       setSchuetzen(allSchuetzen);
       setDisziplinen(allDisziplinen);
       setClubs(allClubs);
-      
-      // Sortiere Saisons — nur aktive anzeigen
-      const sortedSaisons = sortiereSaisons(allSaisons.filter(s => s.status === 'aktiv' || s.status === 'Aktiv'));
-      
-      setSaisons(sortedSaisons);
-      
-      // Lade Meldungen aus allen Collections für das aktive Jahr
-      const aktiveSaisonDaten = sortedSaisons.length > 0 ? sortedSaisons[0] : null;
-      const jahr = aktiveSaisonDaten?.jahr || new Date().getFullYear() + (new Date().getMonth() >= 6 ? 1 : 0);
-      const collections = ['kk', 'kkp', 'ld'];
-      let alleMeldungen: KMMeldung[] = [];
-      
-      for (const typ of collections) {
-        try {
-          const collectionName = `km_meldungen_${jahr}_${typ}`;
-          const meldungenSnapshot = await getDocs(collection(db, collectionName));
-          const meldungen = meldungenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as KMMeldung[];
-          alleMeldungen.push(...meldungen);
-        } catch (e) {
-          logWarn(`Collection km_meldungen_${jahr}_${typ} nicht gefunden`);
-        }
-      }
-      
-      setMeldungen(alleMeldungen);
-      
-      logDebug(`DEBUG: Rohe Meldungen aus Firebase: ${alleMeldungen.length}`);
-      if (alleMeldungen.length > 0) {
-        logDebug(`DEBUG: Erste Meldung: ${JSON.stringify(alleMeldungen[0])}`);
-      }
-      
-      // Debug: Prüfe Mapping
-      alleMeldungen.forEach(meldung => {
-        const schuetze = allSchuetzen.find(s => s.id === meldung.schuetzeId);
-        const disziplin = allDisziplinen.find(d => d.id === meldung.disziplinId);
-        logDebug(`DEBUG: Prüfe Meldung: ${meldung.id} SchuetzeId: ${meldung.schuetzeId} DisziplinId: ${meldung.disziplinId}`);
-        logDebug(`DEBUG: Mapping - Schütze: ${schuetze?.name || (schuetze?.firstName + ' ' + schuetze?.lastName)} Disziplin: ${disziplin?.name} DisziplinId: ${meldung.disziplinId}`);
-      });
-      
-      const verarbeitete = alleMeldungen.filter(meldung => {
-        const schuetze = allSchuetzen.find(s => s.id === meldung.schuetzeId);
-        const disziplin = allDisziplinen.find(d => d.id === meldung.disziplinId);
-        return schuetze && disziplin;
-      });
-      
-      logDebug(`DEBUG: Verarbeitete Meldungen: ${verarbeitete.length}`);
-      
+
+      // Nur aktive Saisons anzeigen
+      setSaisons(sortiereSaisons(allSaisons.filter(s => s.status === 'aktiv' || s.status === 'Aktiv')));
     } catch (error) {
       logError('Fehler beim Laden der Daten:', error);
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden', variant: 'destructive' });
+      setLadeFehler(error instanceof Error ? error.message : 'Daten konnten nicht geladen werden');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const schuetzeAnzeigeName = (id: string) => {
+    const s = schuetzen.find(x => x.id === id);
+    return s?.firstName && s?.lastName ? `${s.firstName} ${s.lastName}` : s?.name || 'Unbekannter Schütze';
+  };
+  const disziplinAnzeigeName = (id: string) => {
+    const d = disziplinen.find(x => x.id === id);
+    return d ? `${d.spoNummer || ''} ${d.name || ''}`.trim() : 'Unbekannte Disziplin';
+  };
+
+  /** Grund, warum eine Meldung nicht erlaubt ist (kmErlaubt === false); sonst null. */
+  const pruefeKmErlaubt = (schuetzeId: string, disziplinId: string): string | null => {
+    if (!schuetzeId || !disziplinId) return null;
+    const s = schuetzen.find(x => x.id === schuetzeId);
+    const d = disziplinen.find(x => x.id === disziplinId);
+    if (!s || !d) return 'Schütze oder Disziplin nicht gefunden';
+    const info = getWettkampfklasse(s, d.auflage, d.spoNummer);
+    return info.kmErlaubt ? null : (info.warnung || info.klasse);
+  };
+
+  /** Sendet Meldungen (ohne Duplikate, höchstens 3 parallel) und liefert je Meldung ein Ergebnis. */
+  const sendeEintraege = async (eintraege: MeldungsEintrag[]): Promise<SendeErgebnis[]> => {
+    const { eindeutig } = entferneDuplikate(eintraege);
+    const gesperrt: SendeErgebnis[] = [];
+    const sendbar: MeldungsEintrag[] = [];
+    for (const e of eindeutig) {
+      const grund = pruefeKmErlaubt(e.schuetzeId, e.disziplinId);
+      if (grund) gesperrt.push({ eintrag: e, status: 'fehler', grund: `Nicht teilnahmeberechtigt: ${grund}` });
+      else sendbar.push(e);
+    }
+    const gesendet = await sendeMitBegrenzung(sendbar, async (e) => {
+      const res = await authFetch('/api/km/meldungen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...e, saisonId: selectedSaison })
+      });
+      let body: any = null;
+      try { body = await res.json(); } catch { /* keine JSON-Antwort */ }
+      return { status: res.status, body };
+    });
+    return [...gesendet, ...gesperrt];
+  };
+
+  /** Zeigt Ergebnis (Toast + Liste der nicht gespeicherten Meldungen mit Grund). */
+  const zeigeSendeErgebnis = (ergebnisse: SendeErgebnis[]) => {
+    const ok = ergebnisse.filter(r => r.status === 'ok').length;
+    const fehl = ergebnisse.filter(r => r.status !== 'ok');
+    setSendeFehler(fehl.map(r => ({
+      name: `${schuetzeAnzeigeName(r.eintrag.schuetzeId)} – ${disziplinAnzeigeName(r.eintrag.disziplinId)}`,
+      grund: r.grund || 'Unbekannter Fehler',
+      status: r.status
+    })));
+    if (fehl.length === 0) {
+      toast({ title: 'Erfolg', description: `${ok} Meldung(en) gespeichert` });
+    } else {
+      toast({
+        title: ok > 0 ? 'Teilweise gespeichert' : 'Nicht gespeichert',
+        description: `${ok} gespeichert, ${fehl.length} nicht gespeichert (Details unter den Buttons).`,
+        variant: 'destructive',
+        duration: 7000
+      });
     }
   };
 
@@ -223,7 +221,7 @@ function KMMeldungenContent() {
       };
     });
     
-    setPendingMeldungen(prev => [...prev, ...newPending]);
+    setPendingMeldungen(prev => entferneDuplikate([...prev, ...newPending]).eindeutig);
     
     // Form zurücksetzen
     setSelectedSchuetze('');
@@ -236,64 +234,24 @@ function KMMeldungenContent() {
   };
   
   const handleBulkSubmit = async () => {
-    logDebug('handleBulkSubmit called, pending:', pendingMeldungen.length);
-    if (pendingMeldungen.length === 0) {
-      logDebug('No pending meldungen, returning');
+    if (pendingMeldungen.length === 0) return;
+    if (!selectedSaison) {
+      toast({ title: 'Fehler', description: 'Bitte zuerst eine Saison wählen', variant: 'destructive' });
       return;
     }
-    
-    logDebug('Starting bulk submit...');
+
     setIsSubmitting(true);
     try {
-      logDebug(`Creating promises for ${pendingMeldungen.length} meldungen`);
-      const promises = pendingMeldungen.map((meldung, index) => {
-        logDebug(`Creating promise ${index + 1}: ${JSON.stringify(meldung)}`);
-        return authFetch('/api/km/meldungen', {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            ...meldung,
-            saisonId: selectedSaison
-          })
-        });
-      });
-      
-      logDebug('Waiting for all promises...');
-      const results = await Promise.all(promises);
-      logDebug('All promises resolved:', results.length);
-      const successful = results.filter(r => r.ok).length;
-      const duplicates = results.filter(r => r.status === 409).length;
-      
-      if (successful === pendingMeldungen.length) {
-        toast({ 
-          title: 'Erfolg', 
-          description: `${successful} Meldungen gespeichert - Liste wird aktualisiert` 
-        });
-        setPendingMeldungen([]);
-        loadData();
-      } else if (duplicates > 0) {
-        toast({ 
-          title: '⚠️ Duplikat erkannt', 
-          description: `${duplicates} Meldung(en) bereits vorhanden. ${successful} neue Meldung(en) erstellt.`, 
-          variant: 'destructive',
-          duration: 5000
-        });
-        
-        // Nur erfolgreich gespeicherte aus Zwischenspeicher entfernen
-        if (successful > 0) {
-          setPendingMeldungen(prev => prev.slice(successful));
-          loadData();
-        }
-      } else {
-        toast({ title: 'Teilweise Fehler', description: `${successful}/${pendingMeldungen.length} Meldungen gespeichert`, variant: 'destructive' });
-      }
+      const ergebnisse = await sendeEintraege(pendingMeldungen);
+      // Nur erfolgreich gespeicherte Einträge (und doppelte im Zwischenspeicher) entfernen;
+      // fehlgeschlagene bleiben stehen.
+      setPendingMeldungen(prev => entferneErfolgreiche(entferneDuplikate(prev).eindeutig, ergebnisse));
+      zeigeSendeErgebnis(ergebnisse);
+      if (ergebnisse.some(r => r.status === 'ok')) loadData();
     } catch (error) {
       logError('Bulk submit error:', error);
       toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
     } finally {
-      logDebug('Bulk submit finished, setting isSubmitting to false');
       setIsSubmitting(false);
     }
   };
@@ -349,76 +307,43 @@ function KMMeldungenContent() {
           });
           setEditingMeldung(null);
         } else {
-          toast({ title: 'Fehler', description: 'Aktualisierung fehlgeschlagen', variant: 'destructive' });
+          toast({ title: 'Fehler', description: `Aktualisierung fehlgeschlagen: ${await fehlertextAusAntwort(response)}`, variant: 'destructive' });
         }
       } else {
-        // Erstelle neue Meldungen
-        const meldungsPromises = selectedDisziplinen.map(disziplinId => {
+        // Neue Meldungen: Ergebnis je Disziplin merken
+        const eintraege: MeldungsEintrag[] = selectedDisziplinen.map(disziplinId => {
           const vmData = vmErgebnisse[disziplinId];
-          return authFetch('/api/km/meldungen', {
-            method: 'POST',
-            headers: { 
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              schuetzeId: selectedSchuetze,
-              disziplinId,
-              saisonId: selectedSaison,
-              lmTeilnahme: lmTeilnahme[disziplinId] || false,
-              anmerkung,
-              vmErgebnis: vmData?.ringe ? {
-                ringe: parseFloat(vmData.ringe),
-                datum: new Date(vmData.datum || Date.now()),
-                bemerkung: vmData.bemerkung || ''
-              } : undefined
-            })
-          });
+          return {
+            schuetzeId: selectedSchuetze,
+            disziplinId,
+            lmTeilnahme: lmTeilnahme[disziplinId] || false,
+            anmerkung,
+            vmErgebnis: vmData?.ringe ? {
+              ringe: parseFloat(vmData.ringe),
+              datum: new Date(vmData.datum || Date.now()),
+              bemerkung: vmData.bemerkung || ''
+            } : undefined
+          };
         });
-        
-        let successful = 0;
-        let duplicates = 0;
-        
-        for (const promise of meldungsPromises) {
-          try {
-            const response = await promise;
-            const data = await response.json();
-            
-            if (response.ok && data.success) {
-              successful++;
-            } else if (response.status === 409 && data.duplicate) {
-              duplicates++;
-            }
-          } catch (error) {
-            // Fehler ignorieren und weitermachen
-          }
-        }
-        
-        if (successful > 0 && duplicates === 0) {
-          toast({ title: 'Erfolg', description: `${successful} Meldung(en) erfolgreich erstellt` });
-          // Reset form nur bei vollem Erfolg
+
+        const ergebnisse = await sendeEintraege(eintraege);
+        zeigeSendeErgebnis(ergebnisse);
+        const offen = ergebnisse.filter(r => r.status !== 'ok').map(r => r.eintrag.disziplinId);
+        if (ergebnisse.some(r => r.status === 'ok')) loadData();
+        if (offen.length === 0) {
+          // Formular nur leeren, wenn alles gespeichert wurde
           setSelectedSchuetze('');
           setSelectedDisziplinen([]);
           setLmTeilnahme({});
           setAnmerkung('');
           setVmErgebnisse({});
-          loadData();
-        } else if (duplicates > 0) {
-          toast({ 
-            title: '⚠️ Duplikat erkannt', 
-            description: `${duplicates} Meldung(en) bereits vorhanden${successful > 0 ? `. ${successful} neue Meldung(en) erstellt` : ''}.`, 
-            variant: 'destructive',
-            duration: 5000
-          });
-          // Formular NICHT zurücksetzen bei Duplikaten
-          if (successful > 0) loadData(); // Nur Daten neu laden wenn etwas erfolgreich war
-          return; // Früh beenden, kein Reset
         } else {
-          toast({ title: 'Fehler', description: 'Meldungen konnten nicht erstellt werden', variant: 'destructive' });
-          return; // Früh beenden, kein Reset
+          // Fehlgeschlagene Disziplinen bleiben ausgewählt
+          setSelectedDisziplinen(offen);
         }
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Meldungen konnten nicht erstellt werden', variant: 'destructive' });
+      toast({ title: 'Fehler', description: error instanceof Error ? error.message : 'Meldungen konnten nicht erstellt werden', variant: 'destructive' });
     } finally {
       setIsSubmitting(false);
     }
@@ -497,6 +422,23 @@ function KMMeldungenContent() {
           <p className="text-lg text-gray-600">Lade Meldungsformular...</p>
           <p className="text-sm text-gray-400 mt-2">Disziplinen und Schützendaten werden geladen</p>
         </div>
+      </div>
+    );
+  }
+
+  if (ladeFehler) {
+    return (
+      <div className="container py-8 max-w-4xl mx-auto">
+        <Card className="border-red-200 bg-red-50">
+          <CardContent className="pt-6">
+            <p className="text-red-800 font-semibold mb-1">Daten konnten nicht geladen werden</p>
+            <p className="text-sm text-red-700 mb-4">{ladeFehler}</p>
+            <div className="flex gap-2">
+              <Button onClick={() => loadData()}>Erneut laden</Button>
+              <Link href="/km"><Button variant="outline">Zurück</Button></Link>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -1415,8 +1357,19 @@ function KMMeldungenContent() {
                 isExpired = istMeldeschlussAbgelaufen(selectedSaisonData);
                 
                 const canEdit = !isExpired || userRole === 'admin' || userRole === 'km_organisator';
+                // Meldungen mit kmErlaubt === false dürfen nicht abgeschickt werden
+                const nichtBerechtigt = (meldeModus === 'schuetze-disziplinen'
+                  ? selectedDisziplinen.map(did => pruefeKmErlaubt(selectedSchuetze, did))
+                  : selectedSchuetzen.map(sid => pruefeKmErlaubt(sid, selectedDisziplin))
+                ).filter((g): g is string => !!g);
                 
                 return (
+                  <>
+                  {!editingMeldung && nichtBerechtigt.length > 0 && (
+                    <div className="mb-3 p-3 rounded border border-red-200 bg-red-50 text-sm text-red-800">
+                      Mindestens eine Auswahl ist nicht teilnahmeberechtigt und kann nicht gemeldet werden: {Array.from(new Set(nichtBerechtigt)).join('; ')}
+                    </div>
+                  )}
                   <div className="flex flex-col sm:flex-row gap-2">
                     {editingMeldung ? (
                   <>
@@ -1449,7 +1402,7 @@ function KMMeldungenContent() {
                       <>
                         <Button 
                           onClick={handleAddToPending}
-                          disabled={!selectedSchuetze || selectedDisziplinen.length === 0 || !canEdit}
+                          disabled={!selectedSchuetze || selectedDisziplinen.length === 0 || !canEdit || nichtBerechtigt.length > 0}
                           className="w-full sm:w-auto"
                           title={!canEdit ? 'Meldeschluss abgelaufen' : ''}
                         >
@@ -1457,7 +1410,7 @@ function KMMeldungenContent() {
                         </Button>
                         <Button 
                           onClick={handleSubmit}
-                          disabled={!selectedSchuetze || selectedDisziplinen.length === 0 || isSubmitting || !canEdit}
+                          disabled={!selectedSchuetze || selectedDisziplinen.length === 0 || isSubmitting || !canEdit || nichtBerechtigt.length > 0}
                           variant="outline"
                           className="w-full sm:w-auto"
                           title={!canEdit ? 'Meldeschluss abgelaufen' : ''}
@@ -1493,7 +1446,7 @@ function KMMeldungenContent() {
                           });
                           
                           logDebug('New pending:', newPending);
-                          setPendingMeldungen(prev => [...prev, ...newPending]);
+                          setPendingMeldungen(prev => entferneDuplikate([...prev, ...newPending]).eindeutig);
                           
                           // Reset
                           setSelectedSchuetzen([]);
@@ -1503,7 +1456,7 @@ function KMMeldungenContent() {
                           
                           toast({ title: 'Hinzugefügt', description: `${newPending.length} Meldungen zum Zwischenspeicher hinzugefügt` });
                         }}
-                        disabled={!selectedDisziplin || selectedSchuetzen.length === 0 || !canEdit}
+                        disabled={!selectedDisziplin || selectedSchuetzen.length === 0 || !canEdit || nichtBerechtigt.length > 0}
                         className="w-full sm:w-auto"
                         title={!canEdit ? 'Meldeschluss abgelaufen' : ''}
                       >
@@ -1516,9 +1469,23 @@ function KMMeldungenContent() {
                   </>
                 )}
                   </div>
+                  </>
                 );
               })()}
               
+              {/* Nicht gespeicherte Meldungen mit Grund */}
+              {sendeFehler.length > 0 && (
+                <div className="mt-4 p-3 rounded border border-red-200 bg-red-50 text-sm">
+                  <p className="font-semibold text-red-800 mb-2">Nicht gespeichert ({sendeFehler.length}):</p>
+                  <ul className="space-y-1 text-red-800">
+                    {sendeFehler.map((f, i) => (
+                      <li key={i}><span className="font-medium">{f.name}</span>: {f.status === 'duplikat' ? 'Bereits gemeldet' : f.grund}</li>
+                    ))}
+                  </ul>
+                  <button className="mt-2 text-xs underline text-red-700" onClick={() => setSendeFehler([])}>Hinweis ausblenden</button>
+                </div>
+              )}
+
               {/* Zwischenspeicher - unter den Buttons */}
               {selectedSaison && pendingMeldungen.length > 0 && (
                 <div className="mt-6 p-4 bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800 rounded">

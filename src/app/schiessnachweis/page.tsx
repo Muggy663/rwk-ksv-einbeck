@@ -12,6 +12,8 @@ import { SchießStatistik, SchießEintrag } from "@/types/schiessnachweis";
 import Link from "next/link";
 import { format } from "date-fns";
 import { de } from "date-fns/locale";
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 // Komponenten für neue Features
 function LetzteEinträgeCard() {
@@ -98,6 +100,7 @@ function TippDesTagesCard() {
 export default function SchießnachweisPage() {
   const [statistik, setStatistik] = useState<SchießStatistik | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   
   usePullToRefresh(async () => {
     await loadStatistik();
@@ -109,11 +112,14 @@ export default function SchießnachweisPage() {
 
   const loadStatistik = async () => {
     setIsLoading(true);
+    setLadeFehler(null);
     try {
       const stats = await SchießnachweisService.getStatistik();
       setStatistik(stats);
     } catch (error) {
       logError('Fehler beim Laden der Statistik:', error);
+      setStatistik(null);
+      setLadeFehler(error instanceof Error && (error as any).code === 'auth-timeout' ? error.message : behandleLadefehler(error));
     } finally {
       setIsLoading(false);
     }
@@ -245,6 +251,16 @@ export default function SchießnachweisPage() {
           )}
         </p>
       </div>
+
+      {!isLoading && ladeFehler && (
+        <div className="mb-6">
+          <FehlerKarte
+            titel="Statistik konnte nicht geladen werden"
+            meldung={ladeFehler}
+            onRetry={loadStatistik}
+          />
+        </div>
+      )}
 
       {/* Schnellaktionen */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 sm:mb-8">

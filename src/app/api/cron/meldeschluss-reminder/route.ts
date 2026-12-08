@@ -7,6 +7,7 @@
 // Absicherung über CRON_SECRET (Vercel sendet automatisch Authorization: Bearer $CRON_SECRET).
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
+import { createHash, timingSafeEqual } from 'crypto';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { parseMeldeschluss } from '@/lib/utils/km-meldeschluss';
@@ -21,6 +22,13 @@ const REMINDER_MAX_DAYS = 8;
 const REMINDERS_COLLECTION = 'meldeschluss_reminders';
 const RESEND_FROM = process.env.RESEND_FROM_EMAIL || 'RWK Einbeck <noreply@rwk-einbeck.de>';
 const RESEND_REPLY_TO = 'rwk-leiter-ksve@gmx.de';
+
+/** Zeitkonstanter Vergleich (verhindert Timing-Angriffe auf das Secret). */
+function secureEquals(a: string, b: string): boolean {
+  const ha = createHash('sha256').update(a).digest();
+  const hb = createHash('sha256').update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
 
 interface Empfaenger {
   email: string;
@@ -287,7 +295,8 @@ async function oeffneFaelligeRwkFenster(
           try {
             await resend.emails.send({
               from: RESEND_FROM,
-              to: batch.map((e) => e.email),
+              to: [RESEND_REPLY_TO],
+              bcc: batch.map((e) => e.email),
               subject: `📣 Meldefenster geöffnet: ${name}`,
               text,
               html,
@@ -421,8 +430,8 @@ async function schliesseAbgelaufeneRwkFenster(jetzt: Date, resend: Resend): Prom
 export async function GET(request: NextRequest) {
   // Absicherung: nur mit gültigem CRON_SECRET aufrufbar
   const secret = process.env.CRON_SECRET;
-  const authHeader = request.headers.get('authorization');
-  if (!secret || authHeader !== `Bearer ${secret}`) {
+  const authHeader = request.headers.get('authorization') || '';
+  if (!secret || !secureEquals(authHeader, `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -459,10 +468,21 @@ export async function GET(request: NextRequest) {
 
     // Bereits versendete Erinnerungen herausfiltern (einmalig pro Saison)
     const offene: SaisonReminder[] = [];
+    // Bei Teilfehlern gespeicherte, noch nicht erreichte Empfänger (Schlüssel -> E-Mails)
+    const nachzuliefern = new Map<string, string[]>();
     for (const s of faellige) {
       const flagRef = adminDb.collection(REMINDERS_COLLECTION).doc(s.key);
       const flagSnap = await flagRef.get();
-      if (!flagSnap.exists) offene.push(s);
+      if (!flagSnap.exists) {
+        offene.push(s);
+      } else {
+        // Dokumente ohne "abgeschlossen" stammen aus dem alten Ablauf und gelten als erledigt.
+        const data = flagSnap.data() as any;
+        if (data?.abgeschlossen === false && Array.isArray(data.offeneEmpfaenger) && data.offeneEmpfaenger.length > 0) {
+          offene.push(s);
+          nachzuliefern.set(s.key, data.offeneEmpfaenger as string[]);
+        }
+      }
     }
 
     if (offene.length === 0) {
@@ -487,45 +507,65 @@ export async function GET(request: NextRequest) {
     }
 
     let versendet = 0;
-
     for (const s of offene) {
       const { subject, text, html } = buildEmail(s, jetzt, signature);
 
-      // Versand in Batches à 25 (Resend-Limit / gute Praxis)
+      // Bei Teilfehlern am Vortag nur die noch nicht erreichten Empfänger anschreiben.
+      const nachliste = nachzuliefern.get(s.key);
+      const zielEmpfaenger = nachliste
+        ? empfaenger.filter((e) => nachliste.includes(e.email))
+        : empfaenger;
+
+      // Versand in Batches à 25 (Resend-Limit / gute Praxis), Empfänger per BCC
       const batchSize = 25;
-      let saisonErfolg = true;
-      for (let i = 0; i < empfaenger.length; i += batchSize) {
-        const batch = empfaenger.slice(i, i + batchSize);
+      const fehlgeschlagen: string[] = [];
+      for (let i = 0; i < zielEmpfaenger.length; i += batchSize) {
+        const batch = zielEmpfaenger.slice(i, i + batchSize);
         try {
           await resend.emails.send({
             from: RESEND_FROM,
-            to: batch.map((e) => e.email),
+            to: [RESEND_REPLY_TO],
+            bcc: batch.map((e) => e.email),
             subject,
             text,
             html,
             replyTo: RESEND_REPLY_TO,
           });
         } catch (mailErr) {
-          saisonErfolg = false;
+          fehlgeschlagen.push(...batch.map((e) => e.email));
           logError(`Cron Meldeschluss: Versand-Batch fehlgeschlagen (${s.key})`, mailErr);
         }
       }
 
-      // "Gesendet"-Flag nur setzen, wenn der Versand erfolgreich war,
-      // damit bei einem Fehler am Folgetag erneut versucht wird.
-      // "Gesendet"-Flag nur setzen, wenn der Versand erfolgreich war,
-      // damit bei einem Fehler am Folgetag erneut versucht wird.
-      if (saisonErfolg) {
+      if (fehlgeschlagen.length === 0) {
+        // "Erinnert"-Kennzeichen erst setzen, wenn ALLE Batches erfolgreich waren.
         await adminDb.collection(REMINDERS_COLLECTION).doc(s.key).set({
           key: s.key,
           bereich: s.bereich,
           titel: s.titel,
           meldeschluss: formatDatum(s.deadline),
           empfaengerAnzahl: empfaenger.length,
+          abgeschlossen: true,
           gesendetAm: FieldValue.serverTimestamp(),
         });
         versendet += 1;
-        logInfo(`Cron Meldeschluss: Erinnerung versendet (${s.key}) an ${empfaenger.length} Empfänger`);
+        logInfo(`Cron Meldeschluss: Erinnerung versendet (${s.key}) an ${zielEmpfaenger.length} Empfänger`);
+      } else {
+        // Teilfehler: nur die fehlgeschlagenen Empfänger für den nächsten Lauf merken
+        // (kein "erinnert"-Kennzeichen, die bereits erreichten Empfänger bekommen keine zweite Mail).
+        try {
+          await adminDb.collection(REMINDERS_COLLECTION).doc(s.key).set({
+            key: s.key,
+            bereich: s.bereich,
+            titel: s.titel,
+            meldeschluss: formatDatum(s.deadline),
+            abgeschlossen: false,
+            offeneEmpfaenger: fehlgeschlagen,
+            letzterVersuchAm: FieldValue.serverTimestamp(),
+          });
+        } catch (flagErr) {
+          logError(`Cron Meldeschluss: Teilstatus konnte nicht gespeichert werden (${s.key})`, flagErr);
+        }
       }
     }
 

@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { logError } from '@/lib/utils/secure-logger';
 import { parseMeldeschluss } from '@/lib/utils/km-meldeschluss';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 interface Meldefenster {
   key: string;
@@ -34,10 +35,13 @@ function formatDatum(d: Date): string {
 
 export function MeldefensterBanner() {
   const [fenster, setFenster] = useState<Meldefenster[]>([]);
+  const [ladeFehler, setLadeFehler] = useState(false);
+  const [versuch, setVersuch] = useState(0);
 
   useEffect(() => {
     const load = async () => {
       const jetzt = new Date();
+      let fehler = false;
       const gefunden: Meldefenster[] = [];
 
       // Prüft eine Frist und nimmt sie auf, wenn offen oder < 1 Woche beendet.
@@ -61,41 +65,42 @@ export function MeldefensterBanner() {
 
       try {
         // RWK-Saisons (Firestore) mit Status "Anmeldung möglich" + Meldeschluss
-        const { getDocs, collection, query, where } = await import('firebase/firestore');
+        // Eine Abfrage für beide Status (Meldefenster + laufende Saisons mit Abgabetermin)
+        const { collection, query, where } = await import('firebase/firestore');
+        const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
         const { db } = await import('@/lib/firebase/config');
-        const rwkSnap = await getDocs(
-          query(collection(db, 'seasons'), where('status', '==', 'Anmeldung möglich'))
+        const rwkSnap = await getDocsRobust(
+          query(collection(db, 'seasons'), where('status', 'in', ['Anmeldung möglich', 'Laufend']))
         );
         rwkSnap.docs.forEach((d) => {
           const s = d.data() as any;
-          pruefe(`rwk_${d.id}`, 'RWK', s.name || 'Rundenwettkampf', s.meldeschluss, '/verein/mannschaften');
-        });
-
-        // Laufende RWK-Saisons mit gepflegtem Abgabetermin (wettkampfende)
-        const laufendSnap = await getDocs(
-          query(collection(db, 'seasons'), where('status', '==', 'Laufend'))
-        );
-        laufendSnap.docs.forEach((d) => {
-          const s = d.data() as any;
-          if (s.wettkampfende) {
-            pruefe(`rwk_abgabe_${d.id}`, 'RWK', s.name || 'Rundenwettkampf', s.wettkampfende, '/rwk-tabellen', 'abgabe');
+          if (s.status === 'Laufend') {
+            // Laufende RWK-Saisons mit gepflegtem Abgabetermin (wettkampfende)
+            if (s.wettkampfende) {
+              pruefe(`rwk_abgabe_${d.id}`, 'RWK', s.name || 'Rundenwettkampf', s.wettkampfende, '/rwk-tabellen', 'abgabe');
+            }
+          } else {
+            pruefe(`rwk_${d.id}`, 'RWK', s.name || 'Rundenwettkampf', s.meldeschluss, '/verein/mannschaften');
           }
         });
       } catch (error) {
         logError('Meldefenster: RWK-Saisons konnten nicht geladen werden', error);
+        behandleLadefehler(error);
+        fehler = true;
       }
 
       try {
         // KM-Saisons (API) mit Meldeschluss
-        const res = await fetch('/api/km/saisons');
-        if (res.ok) {
-          const data = await res.json();
-          (data.data || []).forEach((s: any) => {
-            pruefe(`km_${s.id}`, 'KM', s.name || 'Kreismeisterschaft', s.meldeschluss, '/km/meldungen');
-          });
-        }
+        const res = await fetch('/api/km/saisons', { signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { code: `http-${res.status}` });
+        const data = await res.json();
+        (data.data || []).forEach((s: any) => {
+          pruefe(`km_${s.id}`, 'KM', s.name || 'Kreismeisterschaft', s.meldeschluss, '/km/meldungen');
+        });
       } catch (error) {
         logError('Meldefenster: KM-Saisons konnten nicht geladen werden', error);
+        behandleLadefehler(error);
+        fehler = true;
       }
 
       // Reihenfolge: Meldefenster vor Abgabeterminen; darin offene zuerst, dann nach Frist
@@ -107,14 +112,30 @@ export function MeldefensterBanner() {
         return a.deadline.getTime() - b.deadline.getTime();
       });
       setFenster(gefunden);
+      setLadeFehler(fehler);
     };
     load();
-  }, []);
+  }, [versuch]);
 
-  if (fenster.length === 0) return null;
+  if (fenster.length === 0 && !ladeFehler) return null;
 
   return (
     <div className="mb-6 space-y-2">
+      {ladeFehler && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/50 bg-destructive/5 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm"
+        >
+          <span className="text-destructive">Meldefristen konnten nicht geladen werden.</span>
+          <button
+            type="button"
+            onClick={() => setVersuch((v) => v + 1)}
+            className="font-medium underline whitespace-nowrap"
+          >
+            Erneut versuchen
+          </button>
+        </div>
+      )}
       {fenster.map((f) => {
         const istAbgabe = f.art === 'abgabe';
         // Farbschema: Meldung offen = grün, beendet = amber, Abgabetermin = blau

@@ -16,6 +16,19 @@ export interface SubstitutionInfo {
   fromRound: number;
   reason?: string;
   type: 'replaced_shooter' | 'new_shooter';
+  /**
+   * Nur bei Ersatzketten (A durch B, B durch C): beim ersetzten SchÃ¼tzen B die Runde, ab der er selbst
+   * eingewechselt wurde. Seine Ergebnisse zÃ¤hlen dann nur von activeFromRound bis vor fromRound.
+   */
+  activeFromRound?: number;
+  /** Liga der Ersetzung (falls im Dokument gespeichert) */
+  leagueId?: string | null;
+}
+
+/** Rohdaten eines team_substitutions-Dokuments (fÃ¼r baueSubstitutionsMap) */
+export interface SubstitutionDokument {
+  id: string;
+  data: Record<string, any>;
 }
 
 /**
@@ -46,55 +59,86 @@ export class SubstitutionService {
    * falsch werten, dort ist ein Fehler mit erneutem Versuch richtig.
    */
   static async loadSubstitutionsStrikt(competitionYear: number): Promise<Map<string, SubstitutionInfo>> {
+    const substitutionsQuery = query(
+      collection(db, 'team_substitutions'),
+      where('competitionYear', '==', competitionYear)
+    );
+    // Direkt vom Server: getDocs liefert offline stillschweigend ein leeres Ergebnis aus dem Zwischenspeicher.
+    // Die Sortierung nach fromRound erfolgt im Speicher (orderBy wÃ¼rde einen zusÃ¤tzlichen Index benÃ¶tigen).
+    const snapshot = await getDocsFromServer(substitutionsQuery);
+    const substitutionsMap = this.baueSubstitutionsMap(snapshot.docs.map(d => ({ id: d.id, data: d.data() })));
+    logDebug(`Substitutions geladen: ${substitutionsMap.size} EintrÃ¤ge fÃ¼r Jahr ${competitionYear}`);
+    return substitutionsMap;
+  }
+
+  /**
+   * Baut die Map "teamId-shooterId" -> SubstitutionInfo aus den Rohdokumenten (reine Funktion).
+   *
+   * Eindeutige SchlÃ¼ssel auch in SonderfÃ¤llen:
+   * - Ersatz == Original (Umbau-Dialog): kein zweiter Eintrag, der den ersten Ã¼berschreibt.
+   *   Typ 'replaced_shooter' (SchÃ¼tze verlÃ¤sst das Team): nur Original-Eintrag, Ergebnisse vor fromRound zÃ¤hlen.
+   *   Sonst (z. B. 'individual_to_team'): nur ein Eintrag mit dem gespeicherten Typ, alle Ergebnisse zÃ¤hlen.
+   * - Ersatzketten (A durch B ab DG2, B durch C ab DG4): nach fromRound aufsteigend aufgelÃ¶st.
+   *   B bleibt 'replaced_shooter' und erhÃ¤lt activeFromRound = 2, zÃ¤hlt also nur in DG2 und DG3.
+   */
+  static baueSubstitutionsMap(docs: SubstitutionDokument[]): Map<string, SubstitutionInfo> {
     const substitutionsMap = new Map<string, SubstitutionInfo>();
-    
-    {
-      const substitutionsQuery = query(
-        collection(db, 'team_substitutions'),
-        where('competitionYear', '==', competitionYear)
-      );
-      
-      // Direkt vom Server: getDocs liefert offline stillschweigend ein leeres Ergebnis aus dem Zwischenspeicher
-      const snapshot = await getDocsFromServer(substitutionsQuery);
-      
-      snapshot.docs.forEach(doc => {
-        const data = doc.data();
-        
-        if (!data.teamId || !data.originalShooterId || !data.replacementShooterId || !data.fromRound) {
-          logError(`Ungültige Substitution-Daten in Dokument ${doc.id}:`, data);
-          return;
+
+    const gueltig = docs.filter(({ id, data }) => {
+      if (!data.teamId || !data.originalShooterId || !data.replacementShooterId || !data.fromRound) {
+        logError(`UngÃ¼ltige Substitution-Daten in Dokument ${id}:`, data);
+        return false;
+      }
+      return true;
+    });
+    // Reihenfolge nach fromRound, bei Gleichstand nach Dokument-ID (deterministisch)
+    gueltig.sort((a, b) => (a.data.fromRound - b.data.fromRound) || a.id.localeCompare(b.id));
+
+    for (const { data } of gueltig) {
+      const replacementKey = `${data.teamId}-${data.replacementShooterId}`;
+      const originalKey = `${data.teamId}-${data.originalShooterId}`;
+      const basis = {
+        teamId: data.teamId,
+        originalShooterId: data.originalShooterId,
+        replacementShooterId: data.replacementShooterId,
+        originalShooterName: data.originalShooterName,
+        replacementShooterName: data.replacementShooterName,
+        fromRound: data.fromRound,
+        reason: data.reason,
+        leagueId: data.leagueId || null,
+      };
+
+      if (data.replacementShooterId === data.originalShooterId) {
+        if (data.type === 'replaced_shooter') {
+          // SchÃ¼tze verlÃ¤sst das Team (Platzhalter-Eintrag des Umbau-Dialogs)
+          const vorher = substitutionsMap.get(originalKey);
+          substitutionsMap.set(originalKey, {
+            ...basis,
+            type: 'replaced_shooter',
+            ...(vorher?.type === 'new_shooter' ? { activeFromRound: vorher.fromRound } : {}),
+          });
+        } else if (!substitutionsMap.has(originalKey)) {
+          // SchÃ¼tze wechselt in dieses Team: kein Ersatz-Eintrag, der Ergebnisse ausblendet
+          substitutionsMap.set(originalKey, { ...basis, type: data.type || 'new_shooter' });
         }
-        
-        // Key für Ersatzschützen (neue Schützen)
-        const replacementKey = `${data.teamId}-${data.replacementShooterId}`;
-        substitutionsMap.set(replacementKey, {
-          teamId: data.teamId,
-          originalShooterId: data.originalShooterId,
-          replacementShooterId: data.replacementShooterId,
-          originalShooterName: data.originalShooterName,
-          replacementShooterName: data.replacementShooterName,
-          fromRound: data.fromRound,
-          reason: data.reason,
-          type: data.type || 'new_shooter'
-        });
-        
-        // Key für ersetzte Schützen (alte Schützen)
-        const originalKey = `${data.teamId}-${data.originalShooterId}`;
-        substitutionsMap.set(originalKey, {
-          teamId: data.teamId,
-          originalShooterId: data.originalShooterId,
-          replacementShooterId: data.replacementShooterId,
-          originalShooterName: data.originalShooterName,
-          replacementShooterName: data.replacementShooterName,
-          fromRound: data.fromRound,
-          reason: data.reason,
-          type: 'replaced_shooter'
-        });
+        continue;
+      }
+
+      // Kette: Der Original-SchÃ¼tze wurde selbst zuvor eingewechselt
+      const vorherOriginal = substitutionsMap.get(originalKey);
+      const aktivAb = vorherOriginal && vorherOriginal.type === 'new_shooter' ? vorherOriginal.fromRound : undefined;
+
+      // ErsatzschÃ¼tze (neuer SchÃ¼tze)
+      substitutionsMap.set(replacementKey, { ...basis, type: data.type || 'new_shooter' });
+
+      // Ersetzter SchÃ¼tze (alter SchÃ¼tze)
+      substitutionsMap.set(originalKey, {
+        ...basis,
+        type: 'replaced_shooter',
+        ...(aktivAb !== undefined ? { activeFromRound: aktivAb } : {}),
       });
-      
-      logDebug(`Substitutions geladen: ${substitutionsMap.size} Einträge für Jahr ${competitionYear}`);
     }
-    
+
     return substitutionsMap;
   }
   
@@ -131,7 +175,8 @@ export class SubstitutionService {
       
       // Ersetzter Schütze: Nur Scores VOR fromRound
       if (substitution.type === 'replaced_shooter') {
-        return score.durchgang < substitution.fromRound;
+        return score.durchgang < substitution.fromRound
+          && score.durchgang >= (substitution.activeFromRound ?? 0);
       }
       
       // Ersatzschütze: Nur Scores AB fromRound

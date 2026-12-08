@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Download, X, ExternalLink } from 'lucide-react';
 import { isMobileDevice } from '@/lib/utils/is-mobile';
 import { openWithAppChooser } from '@/lib/utils/open-external';
+import { resolveDocumentUrl } from '@/lib/utils/document-url';
 
 interface DocumentPreviewProps {
   document: Document;
@@ -58,6 +59,8 @@ export function DocumentPreview({ document, isOpen, onClose }: DocumentPreviewPr
       
       // Tracking
       await trackDownload();
+      // Eingeschränkte Dokumente: signierten Kurzzeit-Link holen
+      const documentPath = await resolveDocumentUrl({ path: getDocumentPath(document.path), restricted: document.restricted });
       
       // Kurze Verzögerung
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -108,6 +111,8 @@ export function DocumentPreview({ document, isOpen, onClose }: DocumentPreviewPr
       
       // Tracking
       await trackDownload();
+      // Eingeschränkte Dokumente: signierten Kurzzeit-Link holen
+      const documentPath = await resolveDocumentUrl({ path: getDocumentPath(document.path), restricted: document.restricted });
       
       // Kurze Verzögerung
       await new Promise(resolve => setTimeout(resolve, 100));

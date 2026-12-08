@@ -54,6 +54,8 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
     userAppPermissions,
     loadingAppPermissions,
     appPermissionsError: authProviderPermissionError,
+    appPermissionsNetworkError,
+    reloadAppPermissions,
     signOut
   } = useAuth();
 
@@ -116,12 +118,16 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
     const timer3 = setTimeout(removeOnboardingDialogs, 2000);
     
     // Beobachter für DOM-Änderungen einrichten
+    // Höchstens einmal pro Bildaufbau prüfen (vorher: pro Änderung alle Buttons durchsucht,
+    // das bremste lange Listen auf dem Handy)
+    let geplant = false;
     const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.addedNodes.length > 0) {
-          removeOnboardingDialogs();
-        }
-      }
+      if (geplant || !mutations.some(m => m.addedNodes.length > 0)) return;
+      geplant = true;
+      requestAnimationFrame(() => {
+        geplant = false;
+        removeOnboardingDialogs();
+      });
     });
     
     // Beobachter starten
@@ -289,7 +295,11 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
             <CardHeader><CardTitle className="text-amber-700 flex items-center gap-2"><ShieldAlert className="h-6 w-6" /> Zugriffsproblem im Vereinsbereich</CardTitle></CardHeader>
             <CardContent>
               <p>{derivedPermissionError}</p>
-              <p className="text-sm mt-2">Bitte kontaktiere den Administrator, um diese Zuweisung vorzunehmen oder zu korrigieren.</p>
+              {appPermissionsNetworkError ? (
+                <Button onClick={() => reloadAppPermissions?.()} className="mt-4">Erneut versuchen</Button>
+              ) : (
+                <p className="text-sm mt-2">Bitte kontaktiere den Administrator, um diese Zuweisung vorzunehmen oder zu korrigieren.</p>
+              )}
             </CardContent>
           </Card>
         </main>

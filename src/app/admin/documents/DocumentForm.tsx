@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
+import { authFetch } from '@/lib/auth/authFetch';
 import { useForm } from 'react-hook-form';
 import { 
   Form, 
@@ -75,7 +76,7 @@ export function DocumentForm({ initialData, onSubmit, isSubmitting }: DocumentFo
       formData.append('file', file);
       formData.append('category', category);
       
-      const response = await fetch('/api/upload', {
+      const response = await authFetch('/api/upload', {
         method: 'POST',
         body: formData,
       });

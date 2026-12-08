@@ -1,13 +1,13 @@
 import { db } from '@/lib/firebase/config';
-import { logError, logWarn } from '@/lib/utils/secure-logger';
-import { collection, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { collection, query, where, orderBy } from 'firebase/firestore';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 
 export interface ShooterPerformanceData {
   shooterId: string;
   shooterName: string;
   teamName: string;
-  gender: 'male' | 'female';
+  gender: 'male' | 'female' | 'unbekannt';
   results: { [key: string]: number | null };
   totalScore: number;
   roundsShot: number;
@@ -26,36 +26,56 @@ export interface TeamComparisonData {
 export interface GenderDistributionData {
   male: number;
   female: number;
+  /** Schützen ohne Geschlechtsangabe im Datensatz */
+  unbekannt: number;
 }
 
-// Verfügbare Collections basierend auf deiner Datenbank
-const AVAILABLE_COLLECTIONS = [
-  'rwk_scores_2025_KK',
-  'rwk_scores_2025_KKP',
-  'rwk_scores_2026_KK',
-  'rwk_scores_2026_KKP',
-  'rwk_scores_2026_LD'
-];
+// Disziplin-Collections einer Saison (siehe getSeasonSpecificScoresCollection)
+const DISZIPLIN_TYPEN = ['KK', 'LG', 'KKP'] as const;
 
-async function findWorkingCollection(competitionYear: number, leagueType: string): Promise<string | null> {
-  // Erst gewünschte Collection versuchen
-  const preferredCollection = getSeasonSpecificScoresCollection(competitionYear, leagueType as any);
-  
-  const collectionsToTry = [preferredCollection, ...AVAILABLE_COLLECTIONS];
-  
-  for (const collName of collectionsToTry) {
-    try {
-      const testQuery = query(collection(db, collName), where('competitionYear', '==', competitionYear));
-      const testSnapshot = await getDocs(testQuery);
-      if (!testSnapshot.empty) {
-        return collName;
-      }
-    } catch (e) {
-      // Collection existiert nicht
-    }
+type LigaTyp = string;
+
+/** Fehler, wenn ein angefragtes Dokument (Saison, Liga) nicht existiert. Verhält sich wie Firestore 'not-found'. */
+function nichtGefunden(was: string): Error & { code: string } {
+  return Object.assign(new Error(`${was} nicht gefunden`), { code: 'not-found' });
+}
+
+/** Collection-Name für eine Saison und einen Liga-Typ. Der Name ist eindeutig bestimmt, keine Abfrage nötig. */
+export function scoresCollectionFuer(competitionYear: number, leagueType: LigaTyp): string {
+  return getSeasonSpecificScoresCollection(competitionYear, leagueType as any);
+}
+
+/** Alle Disziplin-Collections einer Saison (KK, LD, KKP) ohne Doppelte. */
+export function alleScoresCollections(competitionYear: number): string[] {
+  return Array.from(new Set(DISZIPLIN_TYPEN.map(t => scoresCollectionFuer(competitionYear, t))));
+}
+
+export async function ladeSaisonJahr(seasonId: string): Promise<number> {
+  const seasonSnapshot = await getDocsRobust(
+    query(collection(db, 'seasons'), where('__name__', '==', seasonId))
+  );
+  if (seasonSnapshot.empty) throw nichtGefunden('Saison');
+  const jahr = Number(seasonSnapshot.docs[0].data().competitionYear);
+  if (!Number.isFinite(jahr)) throw new Error('Saison hat kein gültiges Wettkampfjahr');
+  return jahr;
+}
+
+/** Collections für die Auswahl: eine Liga -> deren Disziplin, "Alle" -> alle Disziplinen der Saison. */
+export async function ermittleCollections(competitionYear: number, leagueId?: string): Promise<string[]> {
+  if (leagueId && leagueId !== 'all') {
+    const leagueSnapshot = await getDocsRobust(
+      query(collection(db, 'rwk_leagues'), where('__name__', '==', leagueId))
+    );
+    if (leagueSnapshot.empty) throw nichtGefunden('Liga');
+    const typ = leagueSnapshot.docs[0].data().type;
+    if (!typ) throw new Error('Die Liga hat keinen Disziplin-Typ');
+    return [scoresCollectionFuer(competitionYear, typ)];
   }
-  
-  return null;
+  return alleScoresCollections(competitionYear);
+}
+
+export function istRinge(wert: unknown): wert is number {
+  return typeof wert === 'number' && Number.isFinite(wert);
 }
 
 export async function fetchShooterPerformanceData(
@@ -63,192 +83,139 @@ export async function fetchShooterPerformanceData(
   leagueId?: string,
   clubId?: string
 ): Promise<ShooterPerformanceData[]> {
-  try {
-    const seasonQuery = query(
-      collection(db, 'seasons'),
-      where('__name__', '==', seasonId)
-    );
-    const seasonSnapshot = await getDocs(seasonQuery);
-    
-    if (seasonSnapshot.empty) return [];
-    
-    const seasonData = seasonSnapshot.docs[0].data();
-    const competitionYear = seasonData.competitionYear;
-    
-    let leagueType = 'KK';
-    if (leagueId && leagueId !== 'all') {
-      const leagueQuery = query(
-        collection(db, 'rwk_leagues'),
-        where('__name__', '==', leagueId)
-      );
-      const leagueSnapshot = await getDocs(leagueQuery);
-      if (!leagueSnapshot.empty) {
-        leagueType = leagueSnapshot.docs[0].data().type;
+  const competitionYear = await ladeSaisonJahr(seasonId);
+  const collections = await ermittleCollections(competitionYear, leagueId);
+  const nurLiga = !!leagueId && leagueId !== 'all';
+
+  const snapshots = await Promise.all(collections.map(async name => {
+    const constraints = [where('competitionYear', '==', competitionYear)];
+    if (nurLiga) constraints.push(where('leagueId', '==', leagueId));
+    const snap = await getDocsRobust(query(collection(db, name), ...constraints));
+    return { name, snap };
+  }));
+
+  // Je Schütze und Disziplin ein Eintrag; Summen werden aus den Durchgängen berechnet (keine Doppelzählung).
+  const shootersMap = new Map<string, ShooterPerformanceData>();
+  for (const { name, snap } of snapshots) {
+    snap.forEach(scoreDoc => {
+      const scoreData = scoreDoc.data();
+      const shooterId = scoreData.shooterId;
+      if (!shooterId) return;
+      if (clubId && clubId !== 'all' && clubId !== scoreData.clubId) return;
+
+      const schluessel = `${name}|${shooterId}`;
+      if (!shootersMap.has(schluessel)) {
+        shootersMap.set(schluessel, {
+          shooterId,
+          shooterName: scoreData.shooterName || 'Unbekannter Schütze',
+          teamName: scoreData.teamName || 'Unbekanntes Team',
+          gender: scoreData.shooterGender === 'female' ? 'female' : scoreData.shooterGender === 'male' ? 'male' : 'unbekannt',
+          results: {},
+          totalScore: 0,
+          roundsShot: 0,
+          averageScore: 0
+        });
       }
-    }
-    
-    const workingCollection = await findWorkingCollection(competitionYear, leagueType);
-    if (!workingCollection) return [];
-    
-    let scoresQuery;
-    if (leagueId && leagueId !== 'all') {
-      scoresQuery = query(
-        collection(db, workingCollection),
-        where('competitionYear', '==', competitionYear),
-        where('leagueId', '==', leagueId)
-      );
-    } else {
-      scoresQuery = query(
-        collection(db, workingCollection),
-        where('competitionYear', '==', competitionYear)
-      );
-    }
-    
-    const scoresSnapshot = await getDocs(scoresQuery);
-    
-    if (!scoresSnapshot.empty) {
-      const shootersMap = new Map<string, ShooterPerformanceData>();
-      
-      scoresSnapshot.forEach(scoreDoc => {
-        const scoreData = scoreDoc.data();
-        const shooterId = scoreData.shooterId;
-        const scoreClubId = scoreData.clubId;
-        
-        if (clubId && clubId !== 'all' && clubId !== scoreClubId) {
-          return;
-        }
-        
-        if (!shooterId) return;
-        
-        if (!shootersMap.has(shooterId)) {
-          shootersMap.set(shooterId, {
-            shooterId,
-            shooterName: scoreData.shooterName || 'Unbekannter Schütze',
-            teamName: scoreData.teamName || 'Unbekanntes Team',
-            gender: scoreData.shooterGender || 'male',
-            results: {},
-            totalScore: 0,
-            roundsShot: 0,
-            averageScore: 0
-          });
-        }
-        
-        const shooter = shootersMap.get(shooterId)!;
-        const durchgang = scoreData.durchgang;
-        
-        if (durchgang && scoreData.totalRinge) {
-          shooter.results[`dg${durchgang}`] = scoreData.totalRinge;
-          shooter.totalScore += scoreData.totalRinge;
-          shooter.roundsShot++;
-        }
-      });
-      
-      return Array.from(shootersMap.values()).map(shooter => {
-        shooter.averageScore = shooter.roundsShot > 0 ? shooter.totalScore / shooter.roundsShot : 0;
-        return shooter;
-      });
-    }
-    
-    return [];
-  } catch (error) {
-    logError('Fehler beim Laden der Schützenleistungsdaten:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return [];
+      const shooter = shootersMap.get(schluessel)!;
+      const durchgang = Number(scoreData.durchgang);
+      // 0 Ringe ist ein gültiges Ergebnis; nur fehlende/ungültige Werte werden übersprungen
+      if (Number.isFinite(durchgang) && durchgang > 0 && istRinge(scoreData.totalRinge)) {
+        shooter.results[`dg${durchgang}`] = scoreData.totalRinge;
+      }
+    });
   }
+
+  return Array.from(shootersMap.values()).map(shooter => {
+    const werte = Object.values(shooter.results).filter(istRinge);
+    shooter.roundsShot = werte.length;
+    shooter.totalScore = werte.reduce((a, b) => a + b, 0);
+    shooter.averageScore = shooter.roundsShot > 0 ? shooter.totalScore / shooter.roundsShot : 0;
+    return shooter;
+  });
+}
+
+export interface TeamComparisonResult {
+  teams: TeamComparisonData[];
+  /** Teams, die nicht ausgewertet werden konnten (z. B. ohne Liga). Nie still übersprungen. */
+  warnungen: string[];
+}
+
+export async function fetchTeamComparisonDataMitWarnungen(
+  seasonId: string,
+  leagueId?: string
+): Promise<TeamComparisonResult> {
+  const competitionYear = await ladeSaisonJahr(seasonId);
+
+  const leaguesSnapshot = await getDocsRobust(
+    query(collection(db, 'rwk_leagues'), where('seasonId', '==', seasonId))
+  );
+  const leaguesMap = new Map(leaguesSnapshot.docs.map(d => [d.id, d.data()]));
+
+  const teamsQuery = leagueId && leagueId !== 'all'
+    ? query(collection(db, 'rwk_teams'), where('seasonId', '==', seasonId), where('leagueId', '==', leagueId))
+    : query(collection(db, 'rwk_teams'), where('seasonId', '==', seasonId));
+  const teamsSnapshot = await getDocsRobust(teamsQuery);
+
+  const warnungen: string[] = [];
+  const teamsMitCollection: { id: string; data: any; collection: string; leagueName: string }[] = [];
+  for (const teamDoc of teamsSnapshot.docs) {
+    const teamData = teamDoc.data();
+    const teamName = teamData.name || teamDoc.id;
+    const leagueData = leaguesMap.get(teamData.leagueId);
+    if (!leagueData) {
+      warnungen.push(`${teamName}: keine Liga gefunden`);
+      continue;
+    }
+    if (!leagueData.type) {
+      warnungen.push(`${teamName}: Liga "${leagueData.name ?? teamData.leagueId}" hat keinen Disziplin-Typ`);
+      continue;
+    }
+    teamsMitCollection.push({
+      id: teamDoc.id,
+      data: teamData,
+      collection: scoresCollectionFuer(competitionYear, leagueData.type),
+      leagueName: teamData.leagueName || leagueData.name || 'Unbekannte Liga'
+    });
+  }
+
+  // Pro Disziplin-Collection genau eine Abfrage, danach im Speicher nach teamId gruppieren
+  const benoetigt = Array.from(new Set(teamsMitCollection.map(t => t.collection)));
+  const summen = new Map<string, Map<string, { total: number; runden: number }>>();
+  await Promise.all(benoetigt.map(async name => {
+    const snap = await getDocsRobust(
+      query(collection(db, name), where('competitionYear', '==', competitionYear))
+    );
+    const proTeam = new Map<string, { total: number; runden: number }>();
+    snap.forEach(scoreDoc => {
+      const s = scoreDoc.data();
+      if (!s.teamId || !istRinge(s.totalRinge)) return;
+      const eintrag = proTeam.get(s.teamId) ?? { total: 0, runden: 0 };
+      eintrag.total += s.totalRinge;
+      eintrag.runden++;
+      proTeam.set(s.teamId, eintrag);
+    });
+    summen.set(name, proTeam);
+  }));
+
+  const teams: TeamComparisonData[] = teamsMitCollection.map(t => {
+    const s = summen.get(t.collection)?.get(t.id) ?? { total: 0, runden: 0 };
+    return {
+      teamId: t.id,
+      teamName: t.data.name || 'Unbekanntes Team',
+      leagueName: t.leagueName,
+      totalScore: s.total,
+      roundsShot: s.runden,
+      averageScore: s.runden > 0 ? s.total / s.runden : 0
+    };
+  });
+  return { teams, warnungen };
 }
 
 export async function fetchTeamComparisonData(
   seasonId: string,
   leagueId?: string
 ): Promise<TeamComparisonData[]> {
-  try {
-    const seasonQuery = query(
-      collection(db, 'seasons'),
-      where('__name__', '==', seasonId)
-    );
-    const seasonSnapshot = await getDocs(seasonQuery);
-    
-    if (seasonSnapshot.empty) return [];
-    
-    const seasonData = seasonSnapshot.docs[0].data();
-    const competitionYear = seasonData.competitionYear;
-    
-    const leaguesQuery = query(
-      collection(db, 'rwk_leagues'),
-      where('seasonId', '==', seasonId)
-    );
-    const leaguesSnapshot = await getDocs(leaguesQuery);
-    const leaguesMap = new Map(leaguesSnapshot.docs.map(doc => [doc.id, doc.data()]));
-    
-    let teamsQuery;
-    if (leagueId && leagueId !== 'all') {
-      teamsQuery = query(
-        collection(db, 'rwk_teams'),
-        where('seasonId', '==', seasonId),
-        where('leagueId', '==', leagueId)
-      );
-    } else {
-      teamsQuery = query(
-        collection(db, 'rwk_teams'),
-        where('seasonId', '==', seasonId)
-      );
-    }
-    
-    const teamsSnapshot = await getDocs(teamsQuery);
-    
-    if (!teamsSnapshot.empty) {
-      const teamsData: TeamComparisonData[] = [];
-      
-      for (const teamDoc of teamsSnapshot.docs) {
-        const teamData = teamDoc.data();
-        
-        const leagueData = leaguesMap.get(teamData.leagueId);
-        if (!leagueData) continue;
-        
-        const workingCollection = await findWorkingCollection(competitionYear, leagueData.type);
-        if (!workingCollection) continue;
-        
-        const scoresQuery = query(
-          collection(db, workingCollection),
-          where('teamId', '==', teamDoc.id),
-          where('competitionYear', '==', competitionYear)
-        );
-        
-        const scoresSnapshot = await getDocs(scoresQuery);
-        let totalScore = 0;
-        let roundsShot = 0;
-        
-        scoresSnapshot.forEach(scoreDoc => {
-          const scoreData = scoreDoc.data();
-          if (scoreData.totalRinge) {
-            totalScore += scoreData.totalRinge;
-            roundsShot++;
-          }
-        });
-        
-        teamsData.push({
-          teamId: teamDoc.id,
-          teamName: teamData.name || 'Unbekanntes Team',
-          leagueName: teamData.leagueName || 'Unbekannte Liga',
-          totalScore,
-          roundsShot,
-          averageScore: roundsShot > 0 ? totalScore / roundsShot : 0
-        });
-      }
-      
-      return teamsData;
-    }
-    
-    return [];
-  } catch (error) {
-    logError('Fehler beim Laden der Mannschaftsvergleichsdaten:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return [];
-  }
+  return (await fetchTeamComparisonDataMitWarnungen(seasonId, leagueId)).teams;
 }
 
 export async function fetchGenderDistributionData(
@@ -256,188 +223,76 @@ export async function fetchGenderDistributionData(
   leagueId?: string,
   clubId?: string
 ): Promise<GenderDistributionData> {
-  try {
-    const seasonQuery = query(
-      collection(db, 'seasons'),
-      where('__name__', '==', seasonId)
-    );
-    const seasonSnapshot = await getDocs(seasonQuery);
-    
-    if (seasonSnapshot.empty) return { male: 0, female: 0 };
-    
-    const seasonData = seasonSnapshot.docs[0].data();
-    const competitionYear = seasonData.competitionYear;
-    
-    let leagueType = 'KK';
-    if (leagueId && leagueId !== 'all') {
-      const leagueQuery = query(
-        collection(db, 'rwk_leagues'),
-        where('__name__', '==', leagueId)
-      );
-      const leagueSnapshot = await getDocs(leagueQuery);
-      if (!leagueSnapshot.empty) {
-        leagueType = leagueSnapshot.docs[0].data().type;
-      }
-    }
-    
-    const workingCollection = await findWorkingCollection(competitionYear, leagueType);
-    if (!workingCollection) return { male: 0, female: 0 };
-    
-    let genderScoresQuery;
-    if (leagueId && leagueId !== 'all') {
-      genderScoresQuery = query(
-        collection(db, workingCollection),
-        where('competitionYear', '==', competitionYear),
-        where('leagueId', '==', leagueId)
-      );
-    } else {
-      genderScoresQuery = query(
-        collection(db, workingCollection),
-        where('competitionYear', '==', competitionYear)
-      );
-    }
-    
-    const scoresSnapshot = await getDocs(genderScoresQuery);
-    
-    if (!scoresSnapshot.empty) {
-      const shootersMap = new Map<string, { gender: 'male' | 'female' }>();
-      
-      scoresSnapshot.forEach(scoreDoc => {
-        const scoreData = scoreDoc.data();
-        const shooterId = scoreData.shooterId;
-        const scoreClubId = scoreData.clubId;
-        
-        if (clubId && clubId !== 'all' && clubId !== scoreClubId) {
-          return;
-        }
-        
-        if (!shooterId) return;
-        
-        shootersMap.set(shooterId, {
-          gender: scoreData.shooterGender || 'male'
-        });
-      });
-      
-      let male = 0;
-      let female = 0;
-      
-      shootersMap.forEach(shooter => {
-        if (shooter.gender === 'female') {
-          female++;
-        } else {
-          male++;
-        }
-      });
-      
-      return { male, female };
-    }
-    
-    return { male: 0, female: 0 };
-  } catch (error) {
-    logError('Fehler beim Laden der Geschlechterverteilungsdaten:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return { male: 0, female: 0 };
+  const competitionYear = await ladeSaisonJahr(seasonId);
+  const collections = await ermittleCollections(competitionYear, leagueId);
+  const nurLiga = !!leagueId && leagueId !== 'all';
+
+  const snapshots = await Promise.all(collections.map(name => {
+    const constraints = [where('competitionYear', '==', competitionYear)];
+    if (nurLiga) constraints.push(where('leagueId', '==', leagueId));
+    return getDocsRobust(query(collection(db, name), ...constraints));
+  }));
+
+  // Je Schütze zählt eine Person (auch bei mehreren Disziplinen)
+  const geschlechter = new Map<string, 'male' | 'female' | 'unbekannt'>();
+  for (const snap of snapshots) {
+    snap.forEach(scoreDoc => {
+      const s = scoreDoc.data();
+      if (!s.shooterId) return;
+      if (clubId && clubId !== 'all' && clubId !== s.clubId) return;
+      const g = s.shooterGender === 'female' ? 'female' : s.shooterGender === 'male' ? 'male' : 'unbekannt';
+      const bisher = geschlechter.get(s.shooterId);
+      if (!bisher || bisher === 'unbekannt') geschlechter.set(s.shooterId, g);
+    });
   }
+
+  const ergebnis: GenderDistributionData = { male: 0, female: 0, unbekannt: 0 };
+  geschlechter.forEach(g => { ergebnis[g]++; });
+  return ergebnis;
 }
 
 export async function fetchSeasons() {
-  try {
-    const seasonsQuery = query(
+  const snapshot = await getDocsRobust(
+    query(
       collection(db, 'seasons'),
       where('status', 'in', ['Laufend', 'Abgeschlossen']),
       orderBy('competitionYear', 'desc')
-    );
-    
-    const snapshot = await getDocs(seasonsQuery);
-    
-    if (!snapshot.empty) {
-      return snapshot.docs.map(doc => ({
-        id: doc.id,
-        name: doc.data().name,
-        year: doc.data().competitionYear,
-        status: doc.data().status
-      }));
-    }
-    
-    return [];
-  } catch (error) {
-    logError('Fehler beim Laden der Saisons:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return [];
-  }
+    )
+  );
+  return snapshot.docs.map(doc => ({
+    id: doc.id,
+    name: doc.data().name,
+    year: doc.data().competitionYear,
+    status: doc.data().status
+  }));
 }
 
 export async function fetchLeagues(seasonId: string) {
-  try {
-    const seasonDoc = await getDocs(
-      query(
-        collection(db, 'seasons'),
-        where('__name__', '==', seasonId)
-      )
-    );
-    
-    if (seasonDoc.empty) {
-      return [];
-    }
-    
-    const seasonData = seasonDoc.docs[0].data();
-    if (seasonData.status !== 'Laufend' && seasonData.status !== 'Abgeschlossen') {
-      return [];
-    }
-    
-    const leaguesQuery = query(
-      collection(db, 'rwk_leagues'),
-      where('seasonId', '==', seasonId),
-      orderBy('order', 'asc')
-    );
-    
-    const snapshot = await getDocs(leaguesQuery);
-    
-    if (!snapshot.empty) {
-      return snapshot.docs.map(doc => ({
-        id: doc.id,
-        name: doc.data().name,
-        type: doc.data().type
-      }));
-    }
-    
-    return [];
-  } catch (error) {
-    logError('Fehler beim Laden der Ligen:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return [];
-  }
+  const seasonDoc = await getDocsRobust(
+    query(collection(db, 'seasons'), where('__name__', '==', seasonId))
+  );
+  if (seasonDoc.empty) return [];
+
+  const seasonData = seasonDoc.docs[0].data();
+  if (seasonData.status !== 'Laufend' && seasonData.status !== 'Abgeschlossen') return [];
+
+  const snapshot = await getDocsRobust(
+    query(collection(db, 'rwk_leagues'), where('seasonId', '==', seasonId), orderBy('order', 'asc'))
+  );
+  return snapshot.docs.map(doc => ({
+    id: doc.id,
+    name: doc.data().name,
+    type: doc.data().type
+  }));
 }
 
 export async function fetchClubs() {
-  try {
-    const clubsQuery = query(
-      collection(db, 'clubs'),
-      orderBy('name', 'asc')
-    );
-    
-    const snapshot = await getDocs(clubsQuery);
-    
-    if (!snapshot.empty) {
-      return snapshot.docs.map(doc => ({
-        id: doc.id,
-        name: doc.data().name,
-        shortName: doc.data().shortName
-      }));
-    }
-    
-    return [];
-  } catch (error) {
-    logError('Fehler beim Laden der Vereine:', error);
-    if (error && typeof error === 'object' && 'code' in error && error.code === '5') {
-      logWarn('Firestore-Collection nicht gefunden (Build-Zeit)');
-    }
-    return [];
-  }
+  const snapshot = await getDocsRobust(
+    query(collection(db, 'clubs'), orderBy('name', 'asc'))
+  );
+  return snapshot.docs.map(doc => ({
+    id: doc.id,
+    name: doc.data().name,
+    shortName: doc.data().shortName
+  }));
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { authFetch } from '@/lib/auth/authFetch';
 import React from 'react';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -79,7 +80,7 @@ export default function GeneratorPage() {
   const generiereGemini = async () => {
     setGeminiLoading(true);
     try {
-      const response = await fetch('/api/gemini/startlisten', {
+      const response = await authFetch('/api/gemini/startlisten', { timeoutMs: 90000,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -109,7 +110,7 @@ export default function GeneratorPage() {
     
     setGeminiLoading(true);
     try {
-      const response = await fetch('/api/gemini/startlisten', {
+      const response = await authFetch('/api/gemini/startlisten', { timeoutMs: 90000,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

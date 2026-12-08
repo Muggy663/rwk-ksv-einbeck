@@ -1,4 +1,5 @@
 "use client";
+import { authFetch } from '@/lib/auth/authFetch';
 import { useEffect, useState } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -46,7 +47,7 @@ export default function StoragePage() {
         setLoadingMongoDB(true);
         setMongoDBError(null);
         
-        const response = await fetch('/api/admin/storage-check');
+        const response = await authFetch('/api/admin/storage-check');
         
         if (!response.ok) {
           throw new Error('Fehler beim Abrufen der MongoDB-Speicherinformationen');
@@ -67,7 +68,7 @@ export default function StoragePage() {
         setLoadingFirestore(true);
         setFirestoreError(null);
         
-        const response = await fetch('/api/admin/firebase-storage-check');
+        const response = await authFetch('/api/admin/firebase-storage-check');
         
         if (!response.ok) {
           throw new Error('Fehler beim Abrufen der Firestore-Speicherinformationen');

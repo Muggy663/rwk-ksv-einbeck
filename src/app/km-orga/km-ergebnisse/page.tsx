@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { logError, logWarn, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
-import { getShooterClubId } from '@/lib/utils/altersklassen';
+import { getShooterClubId, ermittleEinzelklasse } from '@/lib/utils/altersklassen';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { authFetch } from '@/lib/auth/authFetch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,9 @@ export default function KMErgebnissePage() {
   const [disziplinen, setDisziplinen] = useState<string[]>([]);
   const [searchName, setSearchName] = useState<string>('');
   const [selectedJahr, setSelectedJahr] = useState<string>('');
-  const [jahre, setJahre] = useState<{id: string, name: string}[]>([]);
+  const [jahre, setJahre] = useState<{id: string, name: string, jahr?: number}[]>([]);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -65,7 +68,8 @@ export default function KMErgebnissePage() {
           const data = await response.json();
           const saisonData = (data.data || []).map((saison: any) => ({
             id: saison.id,
-            name: saison.name
+            name: saison.name,
+            jahr: saison.jahr
           }));
           // Sortiere Saisons: Neueste zuerst (LD 2026 > KKP 2026 > KK 2026)
           const sortedSaisons = saisonData.sort((a: any, b: any) => {
@@ -96,27 +100,31 @@ export default function KMErgebnissePage() {
     if (!hasKMAccess || authLoading || !selectedJahr || selectedJahr === '') return;
     
     setLoading(true);
+    setLadeFehler(null);
     const loadData = async () => {
       try {
         // Lade Schützen direkt aus Firebase
-        const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+        const { collection, query, orderBy } = await import('firebase/firestore');
         const { db } = await import('@/lib/firebase/config');
+        const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
         
         const [meldungenRes, shootersSnapshot, disziplinenRes, clubsRes, altersklassenRes] = await Promise.all([
           authFetch(`/api/km/meldungen?saison=${selectedJahr}`),
-          getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
+          getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
           fetch('/api/km/disziplinen'),
           fetch('/api/clubs'),
           fetch('/api/km/altersklassen')
         ]);
         
-        logDebug('🔍 Meldungen Response Status:', meldungenRes.status);
-        
-        const meldungenData = meldungenRes.ok ? (await meldungenRes.json()).data || [] : [];
-        const altersklassenData = altersklassenRes.ok ? (await altersklassenRes.json()).data || [] : [];
+        if (!meldungenRes.ok || !disziplinenRes.ok || !clubsRes.ok || !altersklassenRes.ok) {
+          throw new Error('Antwort der API unvollständig');
+        }
+        const meldungenData = (await meldungenRes.json()).data || [];
+        const altersklassenData = (await altersklassenRes.json()).data || [];
 
         const kmErgebnisseRes = await authFetch(`/api/km/ergebnisse?saison=${selectedJahr}`);
-        const kmErgebnisseData = kmErgebnisseRes.ok ? (await kmErgebnisseRes.json()).data || [] : [];
+        if (!kmErgebnisseRes.ok) throw new Error('Ergebnisse konnten nicht geladen werden');
+        const kmErgebnisseData = (await kmErgebnisseRes.json()).data || [];
         
         logDebug('🔍 Geladene KM-Ergebnisse:', kmErgebnisseData.length);
         logDebug('🔍 Geladene Meldungen:', meldungenData.length);
@@ -183,8 +191,22 @@ export default function KMErgebnissePage() {
           const schuetze = schuetzenMap.get(meldung.schuetzeId);
           const disziplinName = disziplinenMap.get(meldung.disziplinId) || 'Unbekannte Disziplin';
           
-          // Berechne Altersklasse basierend auf Geburtsjahr und Geschlecht
-          const altersklasseName = schuetze ? getAltersklasseForSchuetze(schuetze, disziplinName) : 'Herren I';
+          // Altersklasse: bei der Meldung gespeichert, sonst datengetrieben (km_altersklassen, Saisonjahr)
+          const disziplinObj = disziplinenData.find((d: any) => d.id === meldung.disziplinId);
+          const saisonJahr = Number(jahre.find((j: any) => j.id === selectedJahr)?.jahr);
+          const altersklasseName: string =
+            meldung.altersklasse ||
+            (schuetze && saisonJahr
+              ? ermittleEinzelklasse({
+                  birthYear: schuetze.birthYear,
+                  gender: schuetze.gender,
+                  auflage: !!disziplinObj?.auflage,
+                  spoNummer: disziplinObj?.spoNummer,
+                  saisonJahr,
+                  altersklassen: altersklassenData
+                })
+              : null) ||
+            'Unbekannt';
           
           let vereinsname = meldung.vereinsname || 'Unbekannter Verein';
           if (!meldung.vereinsname && schuetze && schuetze.clubId) {
@@ -233,13 +255,13 @@ export default function KMErgebnissePage() {
 
       } catch (error) {
         logError('Fehler beim Laden:', error);
-        toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden.', variant: 'destructive' });
+        setLadeFehler('Meldungen, Ergebnisse oder Schützen konnten nicht geladen werden.');
       } finally {
         setLoading(false);
       }
     };
     loadData();
-  }, [hasKMAccess, authLoading, selectedJahr, toast]);
+  }, [hasKMAccess, authLoading, selectedJahr, toast, ladeVersuch]);
 
   // Disziplin-spezifische Schusszahlen
   const getDisciplineShots = (disziplinName: string) => {
@@ -279,37 +301,6 @@ export default function KMErgebnissePage() {
     return series.flat().reduce((sum, shot) => sum + shot, 0);
   };
 
-  // Altersklassen-Berechnung (kopiert von mannschaften/page.tsx)
-  const getAltersklasseForSchuetze = (schuetze: any, disziplin: string) => {
-    if (!schuetze?.birthYear || !schuetze?.gender) return 'Herren I';
-    
-    const age = 2026 - schuetze.birthYear;
-    const isAuflage = disziplin?.toLowerCase().includes('auflage');
-    const isMale = schuetze.gender === 'male';
-    
-    if (age <= 14) return 'Schüler';
-    if (age <= 16) return 'Jugend';
-    if (age <= 18) return `Junioren II ${isMale ? 'm' : 'w'}`;
-    if (age <= 20) return `Junioren I ${isMale ? 'm' : 'w'}`;
-    
-    if (isAuflage) {
-      if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-      if (age <= 50) return isMale ? 'Senioren 0' : 'Seniorinnen 0';
-      const isMaleAuflage = schuetze.gender === 'male';
-      if (age <= 60) return isMaleAuflage ? 'Senioren I m' : 'Seniorinnen I';
-      if (age <= 65) return isMaleAuflage ? 'Senioren II m' : 'Seniorinnen II';
-      if (age <= 70) return isMaleAuflage ? 'Senioren III m' : 'Seniorinnen III';
-      if (age <= 75) return isMaleAuflage ? 'Senioren IV m' : 'Seniorinnen IV';
-      if (age <= 80) return isMaleAuflage ? 'Senioren V m' : 'Seniorinnen V';
-      return isMaleAuflage ? 'Senioren VI m' : 'Seniorinnen VI';
-    } else {
-      if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-      if (age <= 50) return `${isMale ? 'Herren' : 'Damen'} II`;
-      if (age <= 60) return `${isMale ? 'Herren' : 'Damen'} III`;
-      if (age <= 70) return `${isMale ? 'Herren' : 'Damen'} IV`;
-      return `${isMale ? 'Herren' : 'Damen'} V`;
-    }
-  };
 
   const sanitizeText = (text: string): string => {
     if (!text) return '';
@@ -684,6 +675,13 @@ export default function KMErgebnissePage() {
     );
   }
 
+  if (ladeFehler && hasKMAccess) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
+      </div>
+    );
+  }
   if (!hasKMAccess) {
     return (
       <div className="container py-8 max-w-6xl mx-auto">
@@ -1139,7 +1137,7 @@ export default function KMErgebnissePage() {
       {/* PDF Export Dialog */}
       {showPDFDialog && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg max-w-md w-full mx-4">
+          <div className="bg-white p-6 rounded-lg max-w-md w-full mx-4 max-h-[100dvh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">PDF Export - Disziplinen wählen</h3>
             <div className="space-y-2 mb-4">
               {disziplinen.map(disziplin => (
@@ -1173,7 +1171,7 @@ export default function KMErgebnissePage() {
       {/* Import Progress Dialog */}
       {importProgress.show && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg max-w-md w-full mx-4">
+          <div className="bg-white p-6 rounded-lg max-w-md w-full mx-4 max-h-[100dvh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">📤 Importiere Ergebnisse...</h3>
             <div className="space-y-4">
               <div className="text-center">

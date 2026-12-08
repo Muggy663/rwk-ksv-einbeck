@@ -43,10 +43,6 @@ export async function GET(_request: NextRequest) {
   } catch (error) {
     logError('Fehler beim Laden der Disziplinen:', error);
     
-    return NextResponse.json({
-      success: true,
-      data: [],
-      message: 'Keine Disziplinen gefunden'
-    });
+    return NextResponse.json({ success: false, error: 'Disziplinen konnten nicht geladen werden' }, { status: 500 });
   }
 }

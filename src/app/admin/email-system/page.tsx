@@ -13,8 +13,10 @@ import { Badge } from '@/components/ui/badge';
 import { Mail, Users, FileText, Send, Plus, Trash2, Edit, Save, X, Search, UserCog } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, addDoc, query, orderBy, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, addDoc, query, orderBy, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import Link from 'next/link';
+import { authFetch } from '@/lib/auth/authFetch';
 
 interface EmailContact {
   id: string;
@@ -88,7 +90,7 @@ export default function EmailSystemPage() {
       const byEmail = new Map<string, EmailContact>(); // E-Mail (lowercase) -> Kontakt
 
       // 1. App-Benutzer aus user_permissions laden — das ist die "Wahrheit" für Rollen.
-      const userPermissionsSnapshot = await getDocs(query(collection(db, 'user_permissions')));
+      const userPermissionsSnapshot = await getDocsRobust(query(collection(db, 'user_permissions')));
 
       userPermissionsSnapshot.docs.forEach(doc => {
         const data = doc.data();
@@ -133,7 +135,7 @@ export default function EmailSystemPage() {
       });
 
       // 2. Manuelle Liste (email_contacts) laden und mit App-Benutzern zusammenführen.
-      const emailContactsSnapshot = await getDocs(
+      const emailContactsSnapshot = await getDocsRobust(
         query(collection(db, 'email_contacts'), orderBy('name', 'asc'))
       );
 
@@ -349,7 +351,7 @@ export default function EmailSystemPage() {
         formData.append(`attachment-${index}`, file);
       });
       
-      const response = await fetch('/api/send-email', {
+      const response = await authFetch('/api/send-email', {
         method: 'POST',
         body: formData
       });

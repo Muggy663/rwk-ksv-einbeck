@@ -36,9 +36,16 @@ export function ResponsiveDialog({
   // verhindert, dass die Hintergrundseite scrollt ("Fenster springt nach oben").
   useEffect(() => {
     if (isMobile && open) {
+      // Auch den Inhaltsbereich sperren: Das Dokument scrollt in der App-Hülle nicht, nur #app-scroll
+      const bereich = document.getElementById('app-scroll');
       const prev = document.body.style.overflow;
+      const prevBereich = bereich?.style.overflow ?? '';
       document.body.style.overflow = 'hidden';
-      return () => { document.body.style.overflow = prev; };
+      if (bereich) bereich.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prev;
+        if (bereich) bereich.style.overflow = prevBereich;
+      };
     }
     return undefined;
   }, [isMobile, open]);

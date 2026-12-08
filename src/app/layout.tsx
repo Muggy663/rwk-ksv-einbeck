@@ -11,6 +11,8 @@ import { SiteFooter } from '@/components/layout/SiteFooter';
 import { Header } from '@/components/layout/Header';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { AndroidLayoutFix } from '@/components/mobile/AndroidLayoutFix';
+import { FokusSichtbarMachen } from '@/components/mobile/FokusSichtbarMachen';
+import { ChunkReloadGuard } from '@/components/ChunkReloadGuard';
 import { Metadata } from 'next';
 import { ServiceWorkerRegistration } from '@/components/ServiceWorkerRegistration';
 import { ThemeProvider } from '@/components/ThemeProvider';
@@ -88,7 +90,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
                 <div className="safe-area-top"></div>
                 <Header />
                 
-                <div className="flex-1 overflow-auto">
+                <div id="app-scroll" className="flex-1 overflow-auto">
                   <main id="main-content" tabIndex={-1} className="focus:outline-none">
                     {children}
                   </main>
@@ -97,6 +99,8 @@ export default function RootLayout({ children }: RootLayoutProps) {
               </div>
               
               <AndroidLayoutFix />
+              <FokusSichtbarMachen />
+              <ChunkReloadGuard />
               <Toaster />
               <ServiceWorkerRegistration />
               <OfflineIndicator />

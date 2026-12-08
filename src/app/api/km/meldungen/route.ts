@@ -6,6 +6,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { sendKMMeldungNotificationEmail } from '@/lib/services/email-notification-service';
 import { requireKMAuth, requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 import { pruefeMeldungsZugriff } from '@/lib/km/meldung-rechte';
+import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 
 const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
@@ -113,6 +114,16 @@ export async function POST(request: NextRequest) {
       }
     } catch (e) {
       logWarn('Altersklasse konnte bei Meldung nicht berechnet werden:', getErrorMessage(e));
+      return NextResponse.json({
+        success: false,
+        error: 'Altersklasse konnte nicht ermittelt werden (Stammdaten nicht ladbar). Bitte erneut versuchen.'
+      }, { status: 500 });
+    }
+    if (!altersklasse) {
+      return NextResponse.json({
+        success: false,
+        error: 'Altersklasse nicht ermittelbar: Geschlecht oder Geburtsjahr des Schützen fehlt oder der Schütze ist in dieser Disziplin nicht startberechtigt.'
+      }, { status: 422 });
     }
 
     // Echte Firestore-Speicherung
@@ -131,10 +142,25 @@ export async function POST(request: NextRequest) {
       vmErgebnis: vmErgebnis || null
     };
 
-    const docRef = await adminDb.collection(getKMMeldungenCollection(aktivesJahr, disziplinKuerzel)).add({
-      ...meldung,
-      meldedatum: FieldValue.serverTimestamp()
-    });
+    // Deterministische ID + create(): parallele POSTs können nicht doppelt anlegen.
+    const docRef = adminDb
+      .collection(getKMMeldungenCollection(aktivesJahr, disziplinKuerzel))
+      .doc(bildeMeldungDokumentId(schuetzeId, disziplinId, saisonId));
+    try {
+      await docRef.create({
+        ...meldung,
+        meldedatum: FieldValue.serverTimestamp()
+      });
+    } catch (createError: any) {
+      if (createError?.code === 6 || /already exists|ALREADY_EXISTS/i.test(String(createError?.message))) {
+        return NextResponse.json({
+          success: false,
+          error: 'Schütze ist bereits für diese Disziplin gemeldet',
+          duplicate: true
+        }, { status: 409 });
+      }
+      throw createError;
+    }
 
     // E-Mail-Benachrichtigung senden
     try {
@@ -192,7 +218,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
     const { searchParams } = new URL(request.url);
-    const jahr = parseInt(searchParams.get('jahr') || '2026');
+    const jahr = parseInt(searchParams.get('jahr') || String(new Date().getFullYear()));
     const saisonId = searchParams.get('saison');
     const clubId = searchParams.get('clubId');
     
@@ -200,12 +226,15 @@ export async function GET(request: NextRequest) {
     if (saisonId) {
       const saisonDoc = await adminDb.collection('km_saisons').doc(saisonId).get();
       if (!saisonDoc.exists) {
-        return NextResponse.json({ success: true, data: [] });
+        return NextResponse.json({ success: false, data: [], error: 'Saison nicht gefunden' }, { status: 404 });
       }
       
       const saisonData = saisonDoc.data() as any;
       const disziplinTyp = saisonData.disziplinTyp || 'KK';
-      const saisonJahr = saisonData.jahr || 2026;
+      const saisonJahr = saisonData.jahr;
+      if (!saisonJahr) {
+        return NextResponse.json({ success: false, data: [], error: 'Saison ohne Jahr' }, { status: 422 });
+      }
       
       // Spezielle Collection-Namen für 2026
       let collectionName;
@@ -266,6 +295,7 @@ export async function GET(request: NextRequest) {
         alleMeldungen.push(...meldungen);
       } catch (e) {
         logError(`DEBUG: Fehler bei Collection ${disziplin}:`, getErrorMessage(e));
+        throw e;
       }
     }
     
@@ -295,9 +325,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     logError('Fehler beim Laden der Meldungen:', error);
     return NextResponse.json({
-      success: true,
+      success: false,
       data: [],
-      message: `Fehler beim Laden: ${getErrorMessage(error)}`
-    });
+      error: `Fehler beim Laden: ${getErrorMessage(error)}`
+    }, { status: 500 });
   }
 }

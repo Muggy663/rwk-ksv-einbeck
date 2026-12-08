@@ -45,9 +45,11 @@ import type { Shooter, Club, Team, League, TeamValidationInfo } from '@/types/rw
 import { MAX_SHOOTERS_PER_TEAM, leagueDisciplineOptions, calculateAgeClass } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
 import { 
-  collection, getDocs, doc, query, 
-  where, orderBy, documentId, writeBatch, getDoc as getFirestoreDoc, arrayRemove, arrayUnion
+  collection, doc, query, 
+  where, orderBy, documentId, writeBatch, getDocFromServer as getFirestoreDoc, arrayUnion
 } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { loescheSchuetzenUeberApi } from './_lib/loesche-schuetzen';
 import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 
@@ -121,9 +123,9 @@ export default function AdminShootersPage() {
 
     setIsLoading(true);
     try {
-      const clubsSnapshotPromise = getDocs(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
-      const teamsSnapshotPromise = getDocs(query(collection(db, TEAMS_COLLECTION), orderBy("name", "asc"))); // Fetch all teams
-      const leaguesSnapshotPromise = getDocs(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc"))); // Fetch all leagues
+      const clubsSnapshotPromise = getDocsRobust(query(collection(db, CLUBS_COLLECTION), orderBy("name", "asc")));
+      const teamsSnapshotPromise = getDocsRobust(query(collection(db, TEAMS_COLLECTION), orderBy("name", "asc"))); // Fetch all teams
+      const leaguesSnapshotPromise = getDocsRobust(query(collection(db, LEAGUES_COLLECTION), orderBy("name", "asc"))); // Fetch all leagues
 
       const [clubsSnapshot, teamsSnapshot, leaguesSnapshot] = await Promise.all([
         clubsSnapshotPromise, 
@@ -180,7 +182,7 @@ export default function AdminShootersPage() {
     try {
       // Lade alle Schützen da wir mehrere clubId Felder haben
       const shootersQuery = query(collection(db, SHOOTERS_COLLECTION), orderBy("lastName", "asc"), orderBy("firstName", "asc"));
-      const shootersSnapshot = await getDocs(shootersQuery);
+      const shootersSnapshot = await getDocsRobust(shootersQuery);
       let fetchedShooters = shootersSnapshot.docs.map(d => ({ id: d.id, ...d.data(), teamIds: (d.data().teamIds || []) } as Shooter));
       
       // Client-seitige Filterung
@@ -238,7 +240,7 @@ export default function AdminShootersPage() {
     setIsLoadingTeamsForDialog(true);
     try {
       const teamsQuery = query(collection(db, TEAMS_COLLECTION), where("clubId", "==", clubId), orderBy("name", "asc"));
-      const snapshot = await getDocs(teamsQuery);
+      const snapshot = await getDocsRobust(teamsQuery);
       
       const teamsData = snapshot.docs.map(teamDoc => {
         const teamData = teamDoc.data() as Team;
@@ -326,19 +328,14 @@ export default function AdminShootersPage() {
     }
     setIsDeleting(true);
     try {
-      const batch = writeBatch(db);
-      const shooterDocRef = doc(db, SHOOTERS_COLLECTION, shooterToDelete.id);
-      batch.delete(shooterDocRef);
-
-      (shooterToDelete.teamIds || []).forEach(teamId => {
-        if (teamId && typeof teamId === 'string' && teamId.trim() !== '') {
-            const teamDocRef = doc(db, TEAMS_COLLECTION, teamId);
-            batch.update(teamDocRef, { shooterIds: arrayRemove(shooterToDelete.id) });
-        }
-      });
-      
-      await batch.commit();
-      toast({ title: "Schütze gelöscht", description: `"${shooterToDelete.name}" wurde erfolgreich entfernt.` });
+      // Löschen über die Admin-API (die Rules verbieten delete auf "shooters" im Client)
+      const ergebnis = await loescheSchuetzenUeberApi([shooterToDelete], allTeamsData as any);
+      if (ergebnis.fehler.length > 0) throw new Error(ergebnis.fehler[0].message);
+      if (ergebnis.teamFehler) {
+        toast({ title: "Schütze gelöscht, Mannschaften nicht bereinigt", description: ergebnis.teamFehler, variant: "destructive" });
+      } else {
+        toast({ title: "Schütze gelöscht", description: `"${shooterToDelete.name}" wurde erfolgreich entfernt.` });
+      }
       fetchPageDataForActiveClub(); 
     } catch (error: any) {
       logError("ASP DELETE DEBUG: Error deleting shooter:", error);
@@ -364,7 +361,7 @@ export default function AdminShootersPage() {
       if (formMode === 'edit' && currentShooter.id) {
         qDuplicateName = query(shootersColRef, where("name", "==", combinedName), where(documentId(), "!=", currentShooter.id));
       }
-      const duplicateSnap = await getDocs(qDuplicateName);
+      const duplicateSnap = await getDocsRobust(qDuplicateName);
       const duplicateInSameClub = duplicateSnap.docs.some(doc => {
         const data = doc.data();
         const shooterClubId = getShooterClubId(data);
@@ -1058,29 +1055,27 @@ export default function AdminShootersPage() {
               onClick={async () => {
                 setIsDeleting(true);
                 try {
-                  const batch = writeBatch(db);
-                  
-                  for (const shooterId of selectedShootersForDelete) {
-                    const shooter = shootersOfActiveClub.find(s => s.id === shooterId);
-                    if (!shooter) continue;
-                    
-                    const shooterDocRef = doc(db, SHOOTERS_COLLECTION, shooterId);
-                    batch.delete(shooterDocRef);
-                    
-                    (shooter.teamIds || []).forEach(teamId => {
-                      if (teamId && typeof teamId === 'string' && teamId.trim() !== '') {
-                        const teamDocRef = doc(db, TEAMS_COLLECTION, teamId);
-                        batch.update(teamDocRef, { shooterIds: arrayRemove(shooterId) });
-                      }
+                  const zuLoeschen = shootersOfActiveClub.filter(s => s.id && selectedShootersForDelete.includes(s.id));
+                  const ergebnis = await loescheSchuetzenUeberApi(zuLoeschen as any, allTeamsData as any);
+                  if (ergebnis.fehler.length > 0) {
+                    toast({
+                      title: `${ergebnis.geloescht.length} gelöscht, ${ergebnis.fehler.length} fehlgeschlagen`,
+                      description: ergebnis.fehler.slice(0, 3).map(f => {
+                        const s = zuLoeschen.find(x => x.id === f.id);
+                        return `${s?.name || f.id}: ${f.message}`;
+                      }).join(' · '),
+                      variant: "destructive"
+                    });
+                  } else {
+                    toast({ 
+                      title: "Schützen gelöscht", 
+                      description: `${ergebnis.geloescht.length} Schützen wurden erfolgreich entfernt.` 
                     });
                   }
-                  
-                  await batch.commit();
-                  toast({ 
-                    title: "Schützen gelöscht", 
-                    description: `${selectedShootersForDelete.length} Schützen wurden erfolgreich entfernt.` 
-                  });
-                  setSelectedShootersForDelete([]);
+                  if (ergebnis.teamFehler) {
+                    toast({ title: "Mannschaften nicht bereinigt", description: ergebnis.teamFehler, variant: "destructive" });
+                  }
+                  setSelectedShootersForDelete(prev => prev.filter(id => !ergebnis.geloescht.includes(id)));
                   fetchPageDataForActiveClub();
                 } catch (error: any) {
                   logError('Bulk delete error:', error);

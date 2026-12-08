@@ -11,7 +11,9 @@ import { Loader2, Mail, Phone, Search } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useVereinAuth } from '@/app/verein/layout';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { Button } from '@/components/ui/button';
 import { BackButton } from '@/components/ui/back-button';
 
 interface TeamManager {
@@ -37,7 +39,7 @@ async function queryTeamsByLeagueIds(
     const block = leagueIds.slice(i, i + 30);
     const bedingungen = [where('leagueId', 'in', block)];
     if (clubId) bedingungen.push(where('clubId', '==', clubId));
-    const snap = await getDocs(query(collection(dbInstance, 'rwk_teams'), ...bedingungen));
+    const snap = await getDocsRobust(query(collection(dbInstance, 'rwk_teams'), ...bedingungen));
     snap.forEach((d) => treffer.push({ id: d.id, data: d.data() }));
   }
   return treffer;
@@ -57,6 +59,9 @@ export default function TeamManagersPage() {
   const [filteredManagers, setFilteredManagers] = useState<TeamManager[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  // Zähler für "Erneut versuchen"
+  const [neuLadenZaehler, setNeuLadenZaehler] = useState(0);
 
   // --- Effekt zum Laden der verfügbaren Saisons ---
   useEffect(() => {
@@ -68,7 +73,7 @@ export default function TeamManagersPage() {
           orderBy('competitionYear', 'desc')
         );
 
-        const snapshot = await getDocs(seasonsQuery);
+        const snapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = snapshot.docs.map(doc => ({
           id: doc.id,
           name: doc.data().name,
@@ -76,6 +81,7 @@ export default function TeamManagersPage() {
         }));
 
         setSeasons(seasonsData);
+        setLadeFehler(null);
 
         // Automatisch die neueste Saison auswählen und dabei den Liga-Filter zurücksetzen
         if (seasonsData.length > 0) {
@@ -84,6 +90,7 @@ export default function TeamManagersPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Saisons:', error);
+        setLadeFehler('Die Saisons konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Die Saisons konnten nicht geladen werden.',
@@ -93,14 +100,17 @@ export default function TeamManagersPage() {
     };
 
     fetchSeasons();
-  }, [toast]);
+  }, [toast, neuLadenZaehler]);
 
   // --- Effekt zum Laden von Ligen und Mannschaftsführern für die ausgewählte Saison/Liga ---
   useEffect(() => {
     if (!selectedSeason) return; // Nur ausführen, wenn eine Saison ausgewählt ist
 
+    // Veraltete Antworten bei schnellem Wechsel von Saison/Liga verwerfen
+    let abgebrochen = false;
     const fetchLeaguesAndManagers = async () => {
       setIsLoading(true);
+      setLadeFehler(null);
       try {
         // 1. Ligen für die ausgewählte Saison laden
         const leaguesQuery = query(
@@ -108,7 +118,8 @@ export default function TeamManagersPage() {
           where('seasonId', '==', selectedSeason)
         );
 
-        const leaguesSnapshot = await getDocs(leaguesQuery);
+        const leaguesSnapshot = await getDocsRobust(leaguesQuery);
+        if (abgebrochen) return;
         const leaguesData = leaguesSnapshot.docs.map(doc => ({
           id: doc.id,
           name: doc.data().name
@@ -133,6 +144,7 @@ export default function TeamManagersPage() {
           leagueIds,
           activeClubId
         );
+        if (abgebrochen) return;
         const ownLeagueIds = [...new Set(ownTeams.map(t => t.data.leagueId))];
 
         if (ownLeagueIds.length === 0) {
@@ -154,9 +166,11 @@ export default function TeamManagersPage() {
             return;
           }
           teams = await queryTeamsByLeagueIds(db, [selectedLeague]);
+          if (abgebrochen) return;
         } else {
           // Alle Teams in Ligen, in denen der Verein schießt
           teams = await queryTeamsByLeagueIds(db, ownLeagueIds);
+          if (abgebrochen) return;
         }
 
         const managersData: TeamManager[] = teams.map(({ id, data: teamData }) => ({
@@ -173,20 +187,25 @@ export default function TeamManagersPage() {
         setTeamManagers(managersData);
         setFilteredManagers(managersData); // Initial alle geladenen Manager anzeigen
       } catch (error) {
+        if (abgebrochen) return;
         logError('Fehler beim Laden der Mannschaftsführer:', error);
+        setTeamManagers([]);
+        setFilteredManagers([]);
+        setLadeFehler('Die Mannschaftsführer konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Die Mannschaftsführer konnten nicht geladen werden.',
           variant: 'destructive'
         });
       } finally {
-        setIsLoading(false);
+        if (!abgebrochen) setIsLoading(false);
       }
     };
 
     fetchLeaguesAndManagers();
+    return () => { abgebrochen = true; };
     // Abhängigkeiten: Führt diesen Effekt bei Änderungen der Saison oder der Liga aus
-  }, [selectedSeason, selectedLeague, activeClubId, toast]);
+  }, [selectedSeason, selectedLeague, activeClubId, toast, neuLadenZaehler]);
 
   // --- Effekt zur clientseitigen Filterung (Suche) ---
   useEffect(() => {
@@ -273,6 +292,16 @@ export default function TeamManagersPage() {
           <Loader2 className="h-8 w-8 animate-spin text-primary mb-4" />
           <p>Lade Mannschaftsführer...</p>
         </div>
+      ) : ladeFehler ? (
+        <Card className="border-destructive">
+          <CardHeader>
+            <CardTitle className="text-destructive">Daten konnten nicht geladen werden</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm">{ladeFehler} Bitte Internetverbindung prüfen. Das ist keine leere Liste.</p>
+            <Button type="button" onClick={() => setNeuLadenZaehler(z => z + 1)}>Erneut versuchen</Button>
+          </CardContent>
+        </Card>
       ) : filteredManagers.length > 0 ? (
         <Card>
           <CardHeader>

@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { DocumentCard } from './DocumentCard';
 import { Document } from '@/lib/services/document-service';
 import { useAuth } from '@/hooks/use-auth';
+import { authFetch } from '@/lib/auth/authFetch';
 import { BackButton } from '@/components/ui/back-button';
 import { EmptyState } from '@/components/ui/empty-state';
 
@@ -18,6 +19,7 @@ export default function DokumentePage() {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nurStatischeListe, setNurStatischeListe] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Auth-Kontext verwenden
@@ -65,10 +67,12 @@ export default function DokumentePage() {
       try {
         setLoading(true);
         setError(null);
+        setNurStatischeListe(false);
+        let apiFehler = false;
         
         // Versuche zuerst, Dokumente von der MongoDB-API zu laden
         try {
-          const apiResponse = await fetch('/api/documents');
+          const apiResponse = await authFetch('/api/documents');
           if (apiResponse.ok) {
             const apiData = await apiResponse.json();
             if (apiData.documents && apiData.documents.length > 0) {
@@ -89,13 +93,16 @@ export default function DokumentePage() {
               setLoading(false);
               return;
             }
+          } else {
+            apiFehler = true;
           }
         } catch (apiErr) {
+          apiFehler = true;
           logWarn('Fehler beim Laden der Dokumente aus MongoDB, fallback zu JSON:', apiErr instanceof Error ? apiErr.message : String(apiErr));
         }
         
         // Fallback: Lade Dokumente aus der JSON-Datei
-        const jsonResponse = await fetch('/data/documents.json');
+        const jsonResponse = await fetch('/data/documents.json', { signal: AbortSignal.timeout(15000) });
         if (!jsonResponse.ok) {
           throw new Error('Fehler beim Laden der Dokumente');
         }
@@ -114,6 +121,7 @@ export default function DokumentePage() {
         });
         
         setDocuments(filteredDocs);
+        if (apiFehler) setNurStatischeListe(true);
       } catch (err) {
         logError('Fehler beim Laden der Dokumente:', err);
         setError('Die Dokumente konnten nicht geladen werden.');
@@ -242,6 +250,8 @@ export default function DokumentePage() {
           </CardContent>
         </Card>
       ) : (
+        <>
+        {nurStatischeListe && <p role="alert" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">Die aktuelle Dokumentenliste konnte nicht vom Server geladen werden. Angezeigt wird eine gespeicherte Liste, die nicht auf dem neuesten Stand sein muss.</p>}
         <Tabs defaultValue="ausschreibungen" value={activeTab} onValueChange={setActiveTab} className="w-full">
           {/* Mobile Tabs - nur auf kleinen Bildschirmen sichtbar */}
           <div className="md:hidden mb-4 space-y-2">
@@ -303,6 +313,7 @@ export default function DokumentePage() {
             )}
           </TabsContent>
         </Tabs>
+        </>
       )}
 
       <Card className="mt-8 bg-muted/30">

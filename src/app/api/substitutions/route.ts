@@ -3,6 +3,8 @@ import { logError, logWarn } from '@/lib/utils/secure-logger';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { getServerMemberPermissions } from '@/app/api/members/route';
+import { isClubAllowed } from '@/lib/permissions/memberPermissions';
 
 export async function POST(request: NextRequest) {
   // Authentifizierung erforderlich – nur eingeloggte Benutzer mit Berechtigung
@@ -14,6 +16,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const { action, substitutionId, teamId } = await request.json();
+    if (typeof substitutionId !== 'string' || !substitutionId || typeof teamId !== 'string' || !teamId) {
+      return NextResponse.json({ error: 'substitutionId und teamId erforderlich' }, { status: 400 });
+    }
 
     if (action === 'apply_substitution') {
       const substitutionDoc = await adminDb.collection('team_substitutions').doc(substitutionId).get();
@@ -32,6 +37,21 @@ export async function POST(request: NextRequest) {
 
       const team = { id: teamDoc.id, ...teamDoc.data() } as { id: string; [key: string]: any };
 
+      // Nur Admin oder Berechtigte (Sportleiter) des Vereins der Mannschaft
+      const perms = await getServerMemberPermissions(user.uid, user.email);
+      const darf = perms.role === 'admin' || perms.canViewAllClubs || (perms.canEdit && !!team.clubId && isClubAllowed(perms, team.clubId));
+      if (!darf) {
+        logWarn('Forbidden substitution apply by ' + user.email, 'substitutions-api');
+        return NextResponse.json({ error: 'Keine Berechtigung für diesen Verein' }, { status: 403 });
+      }
+      if (substitution.teamId && substitution.teamId !== teamId) {
+        return NextResponse.json({ error: 'Substitution gehört nicht zu dieser Mannschaft' }, { status: 400 });
+      }
+      // Idempotent: bereits angewendete Substitution nicht erneut ausführen
+      if (substitution.appliedAt) {
+        return NextResponse.json({ success: true, alreadyApplied: true, message: 'Substitution wurde bereits angewendet.' });
+      }
+
       // RWK-Ordnung §12: Neuer Schütze übernimmt bisherige Ergebnisse
       const originalScoresQuery = adminDb.collection('rwk_scores')
         .where('shooterId', '==', substitution.originalShooterId)
@@ -45,7 +65,7 @@ export async function POST(request: NextRequest) {
       // Kopiere Hartmuts Ergebnisse auf Martin (RWK-Regel)
       originalScoresSnapshot.docs.forEach(scoreDoc => {
         const scoreData = scoreDoc.data();
-        const newScoreRef = adminDb.collection('rwk_scores').doc();
+        const newScoreRef = adminDb.collection('rwk_scores').doc(`sub_${substitution.id}_${scoreDoc.id}`);
         batch.set(newScoreRef, {
           ...scoreData,
           shooterId: substitution.replacementShooterId,
@@ -76,6 +96,11 @@ export async function POST(request: NextRequest) {
       const replacementShooterRef = adminDb.collection('shooters').doc(substitution.replacementShooterId);
       batch.update(replacementShooterRef, {
         teamIds: FieldValue.arrayUnion(teamId)
+      });
+
+      batch.update(adminDb.collection('team_substitutions').doc(substitutionId), {
+        appliedAt: FieldValue.serverTimestamp(),
+        appliedBy: user.uid
       });
 
       await batch.commit();

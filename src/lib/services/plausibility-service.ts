@@ -1,7 +1,8 @@
 // Live-Plausibilitätsprüfung für Ergebniserfassung
 import { db } from '@/lib/firebase/config';
 import { logError } from '@/lib/utils/secure-logger';
-import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 
 export interface PlausibilityWarning {
@@ -72,8 +73,8 @@ class PlausibilityService {
       warnings.push({
         type: 'info',
         severity: 'info',
-        title: 'ℹ️ Hinweis',
-        message: 'Plausibilitätsprüfung konnte nicht vollständig durchgeführt werden.',
+        title: 'ℹ️ Nicht prüfbar',
+        message: 'Die Plausibilitätsprüfung konnte nicht vollständig durchgeführt werden (Verbindungsproblem). Das Ergebnis wurde nicht mit früheren Ergebnissen verglichen.',
         suggestion: 'Bitte prüfen Sie die Eingabe manuell.'
       });
     }
@@ -84,7 +85,7 @@ class PlausibilityService {
   private checkImpossibleValues(score: number, leagueType: string): PlausibilityWarning | null {
     const maxScores: Record<string, number> = {
       'KK': 300, 'KKG': 300,
-      'LG': 400, 'LGA': 400,
+      'LG': 400, 'LGA': 400, 'LGS': 400,
       'LP': 400, 'LPA': 400
     };
 
@@ -236,7 +237,8 @@ class PlausibilityService {
         limit(20)
       );
 
-      const snapshot = await getDocs(scoresQuery);
+      // Zwei Versuche reichen für einen Hinweis; bei Fehler wird geworfen (kein stilles "keine Historie")
+      const snapshot = await getDocsRobust(scoresQuery, { versuche: 2, wartezeitenMs: [1500] });
       const scores = snapshot.docs.map(doc => doc.data().totalRinge as number);
 
       if (scores.length === 0) return null;
@@ -257,8 +259,9 @@ class PlausibilityService {
 
       return history;
     } catch (error) {
+      // Nicht als "keine Historie" melden: checkScorePlausibility kennzeichnet die Prüfung als nicht durchführbar
       logError('Fehler beim Laden der Schützen-Historie:', error);
-      return null;
+      throw error;
     }
   }
 
@@ -289,7 +292,7 @@ class PlausibilityService {
         limit(50) // Mehr Daten für Team-Analyse
       );
 
-      const snapshot = await getDocs(scoresQuery);
+      const snapshot = await getDocsRobust(scoresQuery, { versuche: 2, wartezeitenMs: [1500] });
       
       if (snapshot.empty) return null;
 
@@ -332,7 +335,7 @@ class PlausibilityService {
       return history;
     } catch (error) {
       logError('Fehler beim Laden der Team-Historie:', error);
-      return null;
+      throw error;
     }
   }
 

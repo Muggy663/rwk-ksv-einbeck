@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
@@ -6,6 +7,8 @@ import * as XLSX from 'xlsx';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   let scoresSnapshot = null;
   let teamsSnapshot = null;
   let shootersSnapshot = null;

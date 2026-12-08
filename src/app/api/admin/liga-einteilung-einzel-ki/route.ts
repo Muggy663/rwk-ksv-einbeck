@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 // src/app/api/admin/liga-einteilung-einzel-ki/route.ts
 // Ordnet Einzelstarter (Auflage) per Gemini den passenden Ligen zu.
 // Regeln (Prompt): Einzel kommt in die Liga der Mannschaft desselben Vereins ("wenige
@@ -81,6 +82,8 @@ function deterministisch(
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     const body = await request.json();
     const einzel: EinzelInput[] = Array.isArray(body.einzel) ? body.einzel : [];

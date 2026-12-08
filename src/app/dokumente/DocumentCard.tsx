@@ -12,6 +12,7 @@ import { DocumentPreview } from './DocumentPreview';
 import { isMobileDevice } from '@/lib/utils/is-mobile';
 import { downloadFile } from '@/lib/utils/download-file';
 import { useNativeApp } from '@/components/ui/native-app-detector';
+import { resolveDocumentUrl } from '@/lib/utils/document-url';
 
 // Funktion zur Generierung des korrekten Pfads
 function getDocumentPath(path: string): string {
@@ -105,6 +106,8 @@ export function DocumentCard({ document }: { document: Document }) {
                         await fetch(`/api/documents/${document.id}/download`, { method: 'POST' })
                           .catch(err => logWarn('Download-Tracking fehlgeschlagen:', err));
                         
+                        // Eingeschränkte Dokumente: signierten Kurzzeit-Link holen
+                        const documentPath = await resolveDocumentUrl({ path: getDocumentPath(document.path), restricted: document.restricted });
                         // Stelle sicher, dass die URL absolut ist
                         let fullPath = documentPath;
                         if (!fullPath.startsWith('http')) {

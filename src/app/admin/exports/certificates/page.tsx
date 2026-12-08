@@ -10,7 +10,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Award, Loader2, ArrowLeft } from 'lucide-react';
 import { CertificateGenerator } from '@/lib/utils/certificate-generator';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
+import { collection, query, where, orderBy, doc, getDoc } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 import { fetchTopShooters, fetchTopTeams, fetchBestOverallShooters } from '@/lib/utils/certificate-data-generator';
 import { format } from 'date-fns';
@@ -43,7 +44,7 @@ export default function CertificatesPage() {
           orderBy('competitionYear', 'desc')
         );
         
-        const snapshot = await getDocs(seasonsQuery);
+        const snapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = snapshot.docs.map(doc => ({
           id: doc.id,
           name: doc.data().name
@@ -80,7 +81,7 @@ export default function CertificatesPage() {
           orderBy('order', 'asc')
         );
         
-        const snapshot = await getDocs(leaguesQuery);
+        const snapshot = await getDocsRobust(leaguesQuery);
         const typeToDiscipline: Record<string, string> = {
           'LGA': 'Luftgewehr Auflage', 'LG': 'Luftgewehr Freihand',
           'LP': 'Luftpistole', 'LPA': 'Luftpistole Auflage',
@@ -160,7 +161,7 @@ export default function CertificatesPage() {
               where('competitionYear', '==', seasonData.competitionYear),
               where('leagueId', '==', leagueId)
             );
-            const substitutionsSnapshot = await getDocs(substitutionsQuery);
+            const substitutionsSnapshot = await getDocsRobust(substitutionsQuery);
             let displayName = shooter.name;
             if (!substitutionsSnapshot.empty) {
               const substitution = substitutionsSnapshot.docs[0].data();
@@ -189,14 +190,14 @@ export default function CertificatesPage() {
               // Erste Runde: Ersetzte Original-Schützen finden (nur für DIESES Team)
               for (const member of team.teamMembersWithScores) {
                 const q = query(collection(db, 'team_substitutions'), where('replacementShooterName', '==', member.name), where('competitionYear', '==', seasonData.competitionYear), where('teamId', '==', team.id));
-                const snap = await getDocs(q);
+                const snap = await getDocsRobust(q);
                 if (!snap.empty) replacedShooters.add(snap.docs[0].data().originalShooterName);
               }
               // Zweite Runde: Anzeige-Namen erstellen
               for (const member of team.teamMembersWithScores) {
                 if (replacedShooters.has(member.name)) continue;
                 const q = query(collection(db, 'team_substitutions'), where('replacementShooterName', '==', member.name), where('competitionYear', '==', seasonData.competitionYear), where('teamId', '==', team.id));
-                const snap = await getDocs(q);
+                const snap = await getDocsRobust(q);
                 let displayName = member.name;
                 if (!snap.empty) {
                   const sub = snap.docs[0].data();

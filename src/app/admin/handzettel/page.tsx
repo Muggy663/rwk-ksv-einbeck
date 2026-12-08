@@ -12,7 +12,8 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import type { Season, League, Team } from '@/types/rwk';
 
 export default function HandzettelPage() {
@@ -39,16 +40,20 @@ export default function HandzettelPage() {
   const [teams, setTeams] = useState<Array<Team & { shooters?: any[] }>>([]);
   const [, setEinzelschuetzen] = useState<any[]>([]);
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
+  // Ladefehler: Es wird nie mit leerer Schützenliste gedruckt
+  const [datenFehler, setDatenFehler] = useState<string | null>(null);
+  const [neuLadenZaehler, setNeuLadenZaehler] = useState(0);
 
   useEffect(() => {
     const loadData = async () => {
       try {
+        setDatenFehler(null);
         const seasonsQuery = query(
           collection(db, 'seasons'),
           where('status', '==', 'Laufend'),
           orderBy('competitionYear', 'desc')
         );
-        const seasonsSnapshot = await getDocs(seasonsQuery);
+        const seasonsSnapshot = await getDocsRobust(seasonsQuery);
         const seasonsData = seasonsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -60,7 +65,7 @@ export default function HandzettelPage() {
           collection(db, 'rwk_leagues'),
           orderBy('order', 'asc')
         );
-        const leaguesSnapshot = await getDocs(leaguesQuery);
+        const leaguesSnapshot = await getDocsRobust(leaguesQuery);
         const leaguesData = leaguesSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -73,6 +78,7 @@ export default function HandzettelPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Daten:', error);
+        setDatenFehler('Saisons und Ligen konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Daten konnten nicht geladen werden.',
@@ -82,13 +88,16 @@ export default function HandzettelPage() {
     };
 
     loadData();
-  }, [toast]);
+  }, [toast, neuLadenZaehler]);
 
   useEffect(() => {
+    // Veraltete Antworten bei schnellem Wechsel von Saison/Liga verwerfen
+    let abgebrochen = false;
     const loadTeams = async () => {
       if (!selectedSeasonId) return;
       
       setIsLoadingTeams(true);
+      setDatenFehler(null);
       try {
         let teamsQuery = query(
           collection(db, 'rwk_teams'),
@@ -110,7 +119,7 @@ export default function HandzettelPage() {
           return;
         }
         
-        const teamsSnapshot = await getDocs(teamsQuery);
+        const teamsSnapshot = await getDocsRobust(teamsQuery);
         const teamsData = teamsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -120,7 +129,8 @@ export default function HandzettelPage() {
           collection(db, 'shooters'),
           orderBy('name', 'asc')
         );
-        const shootersSnapshot = await getDocs(shootersQuery);
+        const shootersSnapshot = await getDocsRobust(shootersQuery);
+        if (abgebrochen) return;
         const shootersData = shootersSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -140,19 +150,24 @@ export default function HandzettelPage() {
         setEinzelschuetzen([]);
         
       } catch (error) {
+        if (abgebrochen) return;
         logError('Fehler beim Laden der Teams:', error);
+        // Keine leere Schützenliste drucken: Liste leeren und Drucken sperren
+        setTeams([]);
+        setDatenFehler('Mannschaften und Schützen konnten nicht geladen werden.');
         toast({
           title: 'Fehler',
           description: 'Teams konnten nicht geladen werden.',
           variant: 'destructive'
         });
       } finally {
-        setIsLoadingTeams(false);
+        if (!abgebrochen) setIsLoadingTeams(false);
       }
     };
     
     loadTeams();
-  }, [selectedSeasonId, selectedLeagueId, toast]);
+    return () => { abgebrochen = true; };
+  }, [selectedSeasonId, selectedLeagueId, toast, neuLadenZaehler]);
 
   const availableLeagues = leagues.filter(league => 
     !selectedSeasonId || league.seasonId === selectedSeasonId
@@ -411,6 +426,14 @@ export default function HandzettelPage() {
             </Card>
           </div>
 
+          {datenFehler && (
+            <Card className="border-destructive">
+              <CardContent className="pt-6 space-y-3">
+                <p className="text-sm text-destructive">{datenFehler} Drucken und PDF sind gesperrt, bis alles geladen ist (keine Ausgabe mit leeren Listen).</p>
+                <Button type="button" onClick={() => setNeuLadenZaehler(z => z + 1)}>Erneut versuchen</Button>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent className="pt-6">
               <div className="flex flex-wrap gap-3">
@@ -445,7 +468,7 @@ export default function HandzettelPage() {
                       });
                     }
                   }
-                }} disabled={!selectedSeasonId || !selectedLeagueId}>
+                }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams}>
                   <Download className="mr-2 h-4 w-4" />
                   Durchgangs-PDF
                 </Button>
@@ -508,7 +531,7 @@ export default function HandzettelPage() {
                     printWindow?.document.close();
                     printWindow?.print();
                   }
-                }} disabled={!selectedSeasonId || !selectedLeagueId}>
+                }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams}>
                   <Printer className="mr-2 h-4 w-4" />
                   Drucken
                 </Button>
@@ -625,7 +648,7 @@ export default function HandzettelPage() {
                       printWindow?.document.close();
                       printWindow?.print();
                     }
-                  }} disabled={!selectedSeasonId || !selectedLeagueId} size="sm">
+                  }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams} size="sm">
                     <Printer className="mr-2 h-4 w-4" />
                     Drucken
                   </Button>

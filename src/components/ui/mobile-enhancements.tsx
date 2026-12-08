@@ -1,54 +1,65 @@
 // src/components/ui/mobile-enhancements.tsx
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { ChevronUp, WifiOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+// Der Inhalt scrollt im Bereich #app-scroll (App-Hülle), nicht im Dokument.
+// window.scrollY ist dort immer 0 und darf nicht mehr verwendet werden.
+function scrollBereich(): HTMLElement | Window {
+  if (typeof document === 'undefined') return window;
+  return (document.getElementById('app-scroll') as HTMLElement | null) ?? window;
+}
+function scrollPosition(): number {
+  const ziel = scrollBereich();
+  return ziel instanceof Window ? ziel.scrollY : ziel.scrollTop;
+}
+
 // Pull-to-Refresh Hook
 export function usePullToRefresh(onRefresh: () => Promise<void>) {
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [, setStartY] = useState(0);
   const [pullDistance, setPullDistance] = useState(0);
+  // Refs statt State: Der Listener bleibt registriert, die Geste wird nicht bei jeder Bewegung zurückgesetzt
+  const startYRef = useRef(0);
+  const distanzRef = useRef(0);
+  const laeuftRef = useRef(false);
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
 
   useEffect(() => {
-    let touchStartY = 0;
-    let touchMoveY = 0;
-
     const handleTouchStart = (e: TouchEvent) => {
-      if (window.scrollY === 0) {
-        touchStartY = e.touches[0].clientY;
-        setStartY(touchStartY);
-      }
+      startYRef.current = scrollPosition() <= 0 ? e.touches[0].clientY : 0;
+      distanzRef.current = 0;
     };
 
     const handleTouchMove = (e: TouchEvent) => {
-      if (window.scrollY === 0 && touchStartY > 0) {
-        touchMoveY = e.touches[0].clientY;
-        const distance = Math.max(0, touchMoveY - touchStartY);
-        setPullDistance(Math.min(distance, 100));
-        
-        if (distance > 80) {
-          e.preventDefault();
-        }
-      }
+      if (!startYRef.current || scrollPosition() > 0) return;
+      const distance = Math.max(0, e.touches[0].clientY - startYRef.current);
+      distanzRef.current = distance;
+      setPullDistance(Math.min(distance, 100));
     };
 
     const handleTouchEnd = async () => {
-      if (pullDistance > 80 && !isRefreshing) {
+      const distanz = distanzRef.current;
+      startYRef.current = 0;
+      distanzRef.current = 0;
+      setPullDistance(0);
+      if (distanz > 80 && !laeuftRef.current) {
+        laeuftRef.current = true;
         setIsRefreshing(true);
         try {
-          await onRefresh();
+          await onRefreshRef.current();
         } finally {
+          laeuftRef.current = false;
           setIsRefreshing(false);
         }
       }
-      setPullDistance(0);
-      setStartY(0);
     };
 
+    // passive: Das Scrollen wird nie blockiert (früher preventDefault ab 80 px, das sperrte das Hochscrollen)
     document.addEventListener('touchstart', handleTouchStart, { passive: true });
-    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+    document.addEventListener('touchmove', handleTouchMove, { passive: true });
     document.addEventListener('touchend', handleTouchEnd);
 
     return () => {
@@ -56,7 +67,7 @@ export function usePullToRefresh(onRefresh: () => Promise<void>) {
       document.removeEventListener('touchmove', handleTouchMove);
       document.removeEventListener('touchend', handleTouchEnd);
     };
-  }, [onRefresh, isRefreshing, pullDistance]);
+  }, []);
 
   return { isRefreshing, pullDistance };
 }
@@ -66,16 +77,17 @@ export function ScrollToTopButton() {
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
+    const ziel = scrollBereich();
     const toggleVisibility = () => {
-      setIsVisible(window.scrollY > 300);
+      setIsVisible(scrollPosition() > 300);
     };
 
-    window.addEventListener('scroll', toggleVisibility);
-    return () => window.removeEventListener('scroll', toggleVisibility);
+    ziel.addEventListener('scroll', toggleVisibility, { passive: true });
+    return () => ziel.removeEventListener('scroll', toggleVisibility);
   }, []);
 
   const scrollToTop = () => {
-    window.scrollTo({
+    scrollBereich().scrollTo({
       top: 0,
       behavior: 'smooth'
     });

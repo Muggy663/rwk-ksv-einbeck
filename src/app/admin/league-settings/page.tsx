@@ -10,7 +10,8 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { Settings, Save, RotateCcw } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, doc, updateDoc, query, where, orderBy } from 'firebase/firestore';
+import { collection, doc, updateDoc, query, where, orderBy } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import type { League, Season } from '@/types/rwk';
 import { getDefaultShotConfigForType } from '@/lib/utils/league-shot-config';
 import Link from 'next/link';
@@ -85,7 +86,7 @@ export default function LeagueSettingsPage() {
     setIsLoading(true);
     try {
       const seasonsQuery = query(collection(db, 'seasons'), orderBy('competitionYear', 'desc'));
-      const seasonsSnapshot = await getDocs(seasonsQuery);
+      const seasonsSnapshot = await getDocsRobust(seasonsQuery);
       const seasonsData = seasonsSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -121,7 +122,7 @@ export default function LeagueSettingsPage() {
         collection(db, 'rwk_leagues'),
         where('seasonId', '==', selectedSeasonId)
       );
-      const leaguesSnapshot = await getDocs(leaguesQuery);
+      const leaguesSnapshot = await getDocsRobust(leaguesQuery);
       const leaguesData = leaguesSnapshot.docs
         .map(doc => ({ id: doc.id, ...doc.data() } as League))
         // Clientseitig sortieren: nach order (fehlendes order ans Ende), dann Name.

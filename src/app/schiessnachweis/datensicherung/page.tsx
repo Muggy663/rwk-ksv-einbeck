@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { format } from "date-fns";
 import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 export default function DatensicherungPage() {
   const { toast } = useToast();
@@ -38,9 +39,10 @@ export default function DatensicherungPage() {
       });
     } catch (error) {
       logError('Excel-Export fehlgeschlagen:', error);
+      // Daten konnten nicht geladen werden: nichts exportieren, klare Meldung
       toast({
         title: "Export fehlgeschlagen",
-        description: error instanceof Error ? error.message : "Unbekannter Fehler",
+        description: `Die Einträge konnten nicht geladen werden. ${(error as any)?.code === 'auth-timeout' && error instanceof Error ? error.message : behandleLadefehler(error)} Es wurde nichts exportiert.`,
         variant: "destructive"
       });
     }

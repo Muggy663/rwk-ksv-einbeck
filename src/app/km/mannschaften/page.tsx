@@ -11,7 +11,7 @@ import { useKMAuth } from '@/hooks/useKMAuth';
 import { BackButton } from '@/components/ui/back-button';
 import { KMProvider, useKMContext } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
-import { getShooterClubId } from '@/lib/utils/altersklassen';
+import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
 
 interface Mannschaft {
@@ -36,8 +36,6 @@ interface Shooter {
 }
 
 function KMMannschaftenContent() {
-  // Sportjahr dynamisch: ab 1. Juli gilt das Folgejahr
-  const sportjahr = (new Date().getMonth() >= 6) ? new Date().getFullYear() + 1 : new Date().getFullYear();
   const { toast } = useToast();
   const { hasKMAccess, userRole, loading: authLoading } = useKMAuth();
   const { currentClubId, userClubIds } = useKMContext();
@@ -54,6 +52,26 @@ function KMMannschaftenContent() {
 
   const [saisons, setSaisons] = useState<any[]>([]);
   const [selectedSaison, setSelectedSaison] = useState<string>('');
+  const [altersklassen, setAltersklassen] = useState<KmAltersklasse[]>([]);
+  // Saisonjahr der gewählten Saison (Alter = Saisonjahr - Geburtsjahr)
+  const sportjahr = Number(saisons.find(s => s.id === selectedSaison)?.jahr) || 0;
+  // Altersklasse: bei der Meldung gespeichert, sonst datengetrieben aus km_altersklassen.
+  const klasseFuer = (schuetze: any, disziplin: any): string => {
+    const meldung = meldungen.find(m => m.schuetzeId === schuetze?.id && m.disziplinId === disziplin?.id);
+    if (meldung?.altersklasse) return meldung.altersklasse as string;
+    if (!sportjahr || !disziplin) return 'Unbekannt';
+    return (
+      ermittleEinzelklasse({
+        birthYear: schuetze?.birthYear,
+        gender: schuetze?.gender,
+        auflage: !!disziplin.auflage,
+        spoNummer: disziplin.spoNummer,
+        saisonJahr: sportjahr,
+        altersklassen,
+        altersgenehmigung: !!schuetze?.sondergenehmigung
+      }) || 'Unbekannt'
+    );
+  };
 
   useEffect(() => {
     if (hasKMAccess && !authLoading && !dataLoaded) {
@@ -155,6 +173,14 @@ function KMMannschaftenContent() {
       }
 
       try {
+        const altersklassenRes = await fetch('/api/km/altersklassen');
+        if (altersklassenRes.ok) {
+          setAltersklassen((await altersklassenRes.json()).data || []);
+        }
+      } catch (e) {
+        logError('Altersklassen API failed:', e);
+      }
+      try {
         const disziplinenRes = await fetch(`/api/km/disziplinen?saisonId=${selectedSaison || ''}`);
         if (disziplinenRes.ok) {
           const data = await disziplinenRes.json();
@@ -198,7 +224,7 @@ function KMMannschaftenContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
-          saison: selectedSaison || saisons[0]?.id || '2026',
+          saison: selectedSaison,
           ...(disziplinId ? { disziplinId } : {})
         })
       });
@@ -433,7 +459,7 @@ function KMMannschaftenContent() {
                           wettkampfklassen: ['Unbekannt'],
                           schuetzenIds: [],
                           name: `Neue Mannschaft`,
-                          saison: selectedSaison || saisons[0]?.id || '2026'
+                          saison: selectedSaison
                         };
                         
                         // authFetch sendet das Anmelde-Token mit; die API verlangt es (sonst immer 401).
@@ -522,35 +548,7 @@ function KMMannschaftenContent() {
                             </h3>
                             <p className="text-sm text-gray-600">
                               {(() => {
-                                const berechnet = teamSchuetzen.map(schuetze => {
-                                  if (!schuetze?.birthYear || !schuetze?.gender) return 'Unbekannt';
-                                  
-                                  const age = sportjahr - schuetze.birthYear;
-                                  const isAuflage = disziplin?.auflage;
-                                  const isMale = schuetze.gender === 'male';
-                                  
-                                  if (age <= 14) return 'Schüler';
-                                  if (age <= 16) return 'Jugend';
-                                  if (age <= 18) return `Junioren II ${isMale ? 'm' : 'w'}`;
-                                  if (age <= 20) return `Junioren I ${isMale ? 'm' : 'w'}`;
-                                  
-                                  if (isAuflage) {
-                                    if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-                                    if (age <= 50) return 'Senioren 0';
-                                    if (age <= 60) return 'Senioren I';
-                                    if (age <= 65) return 'Senioren II';
-                                    if (age <= 70) return 'Senioren III';
-                                    if (age <= 75) return 'Senioren IV';
-                                    if (age <= 80) return 'Senioren V';
-                                    return 'Senioren VI';
-                                  } else {
-                                    if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-                                    if (age <= 50) return `${isMale ? 'Herren' : 'Damen'} II`;
-                                    if (age <= 60) return `${isMale ? 'Herren' : 'Damen'} III`;
-                                    if (age <= 70) return `${isMale ? 'Herren' : 'Damen'} IV`;
-                                    return `${isMale ? 'Herren' : 'Damen'} V`;
-                                  }
-                                });
+                                const berechnet = teamSchuetzen.map(schuetze => klasseFuer(schuetze, disziplin));
                                 const unique = [...new Set(berechnet.filter(k => k !== 'Unbekannt'))];
                                 return unique.length > 0 ? unique.join(', ') : 'Gemischte Klassen';
                               })()}
@@ -645,49 +643,7 @@ function KMMannschaftenContent() {
                                   VM: {meldung?.vmErgebnis?.ringe ? `${meldung.vmErgebnis.ringe} Ringe` : 'Noch kein VM-Ergebnis'}
                                 </div>
                                 <div className="text-xs text-blue-600">
-                                  AK: {(() => {
-                                    // Berechne wie in km/uebersicht
-                                    if (!schuetze?.birthYear || !schuetze?.gender) return 'Unbekannt';
-                                    
-                                    const disziplin = disziplinen.find(d => d.id === mannschaft.disziplinId);
-                                    if (!disziplin) return 'Unbekannt';
-                                    
-                                    const age = sportjahr - schuetze.birthYear;
-                                    const gender = schuetze.gender;
-                                    const istAuflage = disziplin.auflage;
-                                    
-                                    if (istAuflage) {
-                                      // Lichtgewehr (11.11) - spezielle Altersklasse für 6-11 Jahre
-                                      if (disziplin.spoNummer === '11.11' && age >= 6 && age <= 11) {
-                                        return gender === 'male' ? 'Lichtgewehr m' : 'Lichtgewehr w';
-                                      }
-                                      if (age <= 14) return gender === 'male' ? 'Schüler m' : 'Schüler w';
-                                      else if (disziplin.spoNummer === '1.41' && age >= 15 && age <= 40) {
-                                        if (age <= 16) return gender === 'male' ? 'Jugend m' : 'Jugend w';
-                                        else if (age <= 18) return gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                                        else if (age <= 20) return gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                                        else return gender === 'male' ? 'Herren I' : 'Damen I';
-                                      }
-                                      else if (age < 41) return 'Nicht berechtigt';
-                                      else if (age <= 50) return 'Senioren 0';
-                                      else if (age <= 60) return gender === 'male' ? 'Senioren I m' : 'Seniorinnen I';
-                                      else if (age <= 65) return gender === 'male' ? 'Senioren II m' : 'Seniorinnen II';
-                                      else if (age <= 70) return gender === 'male' ? 'Senioren III m' : 'Seniorinnen III';
-                                      else if (age <= 75) return gender === 'male' ? 'Senioren IV m' : 'Seniorinnen IV';
-                                      else if (age <= 80) return gender === 'male' ? 'Senioren V m' : 'Seniorinnen V';
-                                      else return gender === 'male' ? 'Senioren VI m' : 'Seniorinnen VI';
-                                    } else {
-                                      if (age <= 14) return gender === 'male' ? 'Schüler m' : 'Schüler w';
-                                      else if (age <= 16) return gender === 'male' ? 'Jugend m' : 'Jugend w';
-                                      else if (age <= 18) return gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                                      else if (age <= 20) return gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                                      else if (age <= 40) return gender === 'male' ? 'Herren I' : 'Damen I';
-                                      else if (age <= 50) return gender === 'male' ? 'Herren II' : 'Damen II';
-                                      else if (age <= 60) return gender === 'male' ? 'Herren III' : 'Damen III';
-                                      else if (age <= 70) return gender === 'male' ? 'Herren IV' : 'Damen IV';
-                                      else return gender === 'male' ? 'Herren V' : 'Damen V';
-                                    }
-                                  })()} 
+                                  AK: {klasseFuer(schuetze, disziplinen.find(d => d.id === mannschaft.disziplinId))} 
                                 </div>
                               </div>
                               {editingTeam === mannschaft.id && schuetze?.id && (
@@ -834,46 +790,7 @@ function KMMannschaftenContent() {
                                         } ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : 'w'})
                                       </span>
                                       <div className="text-xs text-gray-500">
-                                        AK: {(() => {
-                                          const disziplin = disziplinen.find(d => d.id === mannschaft.disziplinId);
-                                          if (!schuetze.birthYear || !schuetze.gender || !disziplin) return 'Unbekannt';
-                                          
-                                          const age = sportjahr - schuetze.birthYear;
-                                          const gender = schuetze.gender;
-                                          const istAuflage = disziplin.auflage;
-                                          
-                                          if (istAuflage) {
-                                            // Lichtgewehr (11.11) - spezielle Altersklasse für 6-11 Jahre
-                                            if (disziplin.spoNummer === '11.11' && age >= 6 && age <= 11) {
-                                              return gender === 'male' ? 'Lichtgewehr m' : 'Lichtgewehr w';
-                                            }
-                                            if (age <= 14) return gender === 'male' ? 'Schüler m' : 'Schüler w';
-                                            else if (disziplin.spoNummer === '1.41' && age >= 15 && age <= 40) {
-                                              if (age <= 16) return gender === 'male' ? 'Jugend m' : 'Jugend w';
-                                              else if (age <= 18) return gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                                              else if (age <= 20) return gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                                              else return gender === 'male' ? 'Herren I' : 'Damen I';
-                                            }
-                                            else if (age < 41) return 'Nicht berechtigt';
-                                            else if (age <= 50) return 'Senioren 0';
-                                            else if (age <= 60) return gender === 'male' ? 'Senioren I m' : 'Seniorinnen I';
-                                            else if (age <= 65) return gender === 'male' ? 'Senioren II m' : 'Seniorinnen II';
-                                            else if (age <= 70) return gender === 'male' ? 'Senioren III m' : 'Seniorinnen III';
-                                            else if (age <= 75) return gender === 'male' ? 'Senioren IV m' : 'Seniorinnen IV';
-                                            else if (age <= 80) return gender === 'male' ? 'Senioren V m' : 'Seniorinnen V';
-                                            else return gender === 'male' ? 'Senioren VI m' : 'Seniorinnen VI';
-                                          } else {
-                                            if (age <= 14) return gender === 'male' ? 'Schüler m' : 'Schüler w';
-                                            else if (age <= 16) return gender === 'male' ? 'Jugend m' : 'Jugend w';
-                                            else if (age <= 18) return gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                                            else if (age <= 20) return gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                                            else if (age <= 40) return gender === 'male' ? 'Herren I' : 'Damen I';
-                                            else if (age <= 50) return gender === 'male' ? 'Herren II' : 'Damen II';
-                                            else if (age <= 60) return gender === 'male' ? 'Herren III' : 'Damen III';
-                                            else if (age <= 70) return gender === 'male' ? 'Herren IV' : 'Damen IV';
-                                            else return gender === 'male' ? 'Herren V' : 'Damen V';
-                                          }
-                                        })()} 
+                                        AK: {klasseFuer(schuetze, disziplinen.find(d => d.id === mannschaft.disziplinId))} 
                                       </div>
                                     </div>
                                   </button>
@@ -953,7 +870,7 @@ function KMMannschaftenContent() {
               <CardTitle>Mannschaftsregeln</CardTitle>
             </CardHeader>
             <CardContent className="text-sm space-y-2">
-              <Link href="/km/mannschaftsregeln" className="block">
+              <Link href="/km-orga/mannschaftsregeln" className="block">
                 <Button size="sm" variant="outline" className="w-full mb-3">⚙️ Regeln bearbeiten</Button>
               </Link>
               <div className="p-3 bg-blue-50 rounded">

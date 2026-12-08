@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Users, FileText, BarChart3, Calendar, Key, Play, Sparkles, Target, Trophy, Shield, HelpCircle } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/use-auth';
 import { useVereinAuth } from '@/app/verein/layout';
@@ -21,6 +22,7 @@ export default function VereinDashboardPage() {
   const { userPermission, currentClubId, assignedClubId } = useVereinAuth();
   const { userAppPermissions } = useAuthContext();
   const [showGuide, setShowGuide] = useState(false);
+  const [clubsLadeFehler, setClubsLadeFehler] = useState(false);
   const [allClubsGlobal, setAllClubsGlobal] = useState<Array<{ id: string; name?: string; [key: string]: any }>>([]);
 
   const onboardingSteps = [
@@ -106,11 +108,12 @@ export default function VereinDashboardPage() {
   useEffect(() => {
     const fetchClubs = async () => {
       try {
-        const clubsSnapshot = await getDocs(collection(db, 'clubs'));
+        const clubsSnapshot = await getDocsRobust(collection(db, 'clubs'));
         const clubs = clubsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setAllClubsGlobal(clubs);
       } catch (error) {
         logError('Fehler beim Laden der Clubs:', error);
+        setClubsLadeFehler(true);
       }
     };
     fetchClubs();
@@ -134,7 +137,7 @@ export default function VereinDashboardPage() {
           {(currentClubId || assignedClubId) && (
             <p className="text-muted-foreground text-base md:text-lg mb-2">
               Verein: <span className="font-semibold text-primary">
-                {allClubsGlobal.find(c => c.id === (currentClubId || assignedClubId))?.name || 'Verein wird geladen...'}
+                {allClubsGlobal.find(c => c.id === (currentClubId || assignedClubId))?.name || (clubsLadeFehler ? 'Vereinsname konnte nicht geladen werden' : 'Verein wird geladen...')}
               </span>
             </p>
           )}

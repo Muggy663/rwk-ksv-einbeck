@@ -13,9 +13,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
 import {
-  collection, getDocs, query, where, doc,
-  writeBatch, serverTimestamp, addDoc, arrayRemove, arrayUnion, getDoc
+  collection, query, where, doc,
+  writeBatch, serverTimestamp, arrayRemove, arrayUnion, getDocFromServer
 } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { mitWiederholung } from '@/lib/utils/retry';
 import type { Team, Shooter } from '@/types/rwk';
 import { AlertCircle, ArrowRight, Users } from 'lucide-react';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
@@ -50,6 +52,8 @@ export function TeamRestructureDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [dissolveTeam, setDissolveTeam] = useState(false);
+  // Ladefehler: Umbau bleibt gesperrt, es wird nie mit unvollständigen Daten gerechnet
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && sourceTeam.id) {
@@ -59,6 +63,7 @@ export function TeamRestructureDialog({
 
   const loadData = async () => {
     setIsLoadingData(true);
+    setLoadError(null);
     try {
       if (!sourceTeam.shooterIds?.length) {
         setShooterActions([]);
@@ -67,7 +72,7 @@ export function TeamRestructureDialog({
       }
 
       // Lade Schützen
-      const shootersSnap = await getDocs(
+      const shootersSnap = await getDocsRobust(
         query(collection(db, 'shooters'), where('__name__', 'in', sourceTeam.shooterIds))
       );
       const shooters = shootersSnap.docs.map(d => ({ id: d.id, ...d.data() } as Shooter));
@@ -75,25 +80,15 @@ export function TeamRestructureDialog({
       // Lade bestehende Scores für jeden Schützen
       const actions: ShooterAction[] = [];
       for (const shooter of shooters) {
-        let allScores: any[] = [];
-        try {
-          const col = getSeasonSpecificScoresCollection(competitionYear, sourceTeam.leagueType as any);
-          const snap = await getDocs(query(
-            collection(db, col),
-            where('teamId', '==', sourceTeam.id),
-            where('shooterId', '==', shooter.id),
-            where('competitionYear', '==', competitionYear)
-          ));
-          allScores = snap.docs.map(d => ({ scoreId: d.id, ...d.data() }));
-        } catch {
-          const snap = await getDocs(query(
-            collection(db, 'rwk_scores'),
-            where('teamId', '==', sourceTeam.id),
-            where('shooterId', '==', shooter.id),
-            where('competitionYear', '==', competitionYear)
-          ));
-          allScores = snap.docs.map(d => ({ scoreId: d.id, ...d.data() }));
-        }
+        // Fehler beim Laden brechen ab (kein Rückfall auf leere Liste oder alte Collection)
+        const col = getSeasonSpecificScoresCollection(competitionYear, sourceTeam.leagueType as any);
+        const snap = await getDocsRobust(query(
+          collection(db, col),
+          where('teamId', '==', sourceTeam.id),
+          where('shooterId', '==', shooter.id),
+          where('competitionYear', '==', competitionYear)
+        ));
+        const allScores: any[] = snap.docs.map(d => ({ scoreId: d.id, ...d.data() }));
 
         const existingScores = allScores.map(s => ({
           durchgang: s.durchgang,
@@ -111,7 +106,9 @@ export function TeamRestructureDialog({
       setShooterActions(actions);
     } catch (err) {
       logError('Fehler beim Laden:', err);
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden.', variant: 'destructive' });
+      setShooterActions([]);
+      setLoadError('Schützen oder Ergebnisse konnten nicht geladen werden.');
+      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden. Umbau ist gesperrt.', variant: 'destructive' });
     } finally {
       setIsLoadingData(false);
     }
@@ -133,15 +130,25 @@ export function TeamRestructureDialog({
     }));
   };
 
+  // Original-Ergebnis vom Server lesen; fehlt es, wird der gesamte Umbau abgebrochen
+  const ladeOriginalScore = async (col: string, scoreId: string) => {
+    const snap = await mitWiederholung(() => getDocFromServer(doc(db, col, scoreId)), { versuche: 4, wartezeitenMs: [1500, 4000, 8000] });
+    if (!snap.exists()) {
+      throw new Error(`Original-Ergebnis ${scoreId} wurde nicht gefunden. Der Umbau wurde abgebrochen, es wurde nichts geändert.`);
+    }
+    return snap.data();
+  };
+
   const handleExecute = async () => {
     setIsLoading(true);
     try {
+      if (loadError || isLoadingData) {
+        throw new Error('Die Daten sind nicht vollständig geladen. Bitte erneut laden.');
+      }
       const batch = writeBatch(db);
-      let col: string;
-      try {
-        col = getSeasonSpecificScoresCollection(competitionYear, sourceTeam.leagueType as any);
-      } catch {
-        col = 'rwk_scores';
+      const col = getSeasonSpecificScoresCollection(competitionYear, sourceTeam.leagueType as any);
+      if (col.endsWith('_UNKNOWN')) {
+        throw new Error('Die Disziplin der Mannschaft ist unbekannt. Der Umbau wurde abgebrochen.');
       }
 
       for (const action of shooterActions) {
@@ -153,7 +160,7 @@ export function TeamRestructureDialog({
           const lastDg = existingScores.length > 0
             ? Math.max(...existingScores.map(s => s.durchgang))
             : 1;
-          await addDoc(collection(db, 'team_substitutions'), {
+          batch.set(doc(collection(db, 'team_substitutions')), {
             teamId: sourceTeam.id,
             teamName: sourceTeam.name,
             leagueId: sourceTeam.leagueId,
@@ -201,18 +208,15 @@ export function TeamRestructureDialog({
             if (!selectedScores.has(score.durchgang)) continue;
             const newScoreRef = doc(collection(db, col));
             // Lade originalen Score für alle Felder
-            const origRef = doc(db, col, score.scoreId);
-            const origSnap = await getDoc(origRef);
-            if (origSnap.exists()) {
-              batch.set(newScoreRef, {
-                ...origSnap.data(),
-                teamId: newTeamRef.id,
-                teamName: `${shooterName} (Einzel)`,
-                transferredFrom: sourceTeam.id,
-                transferredAt: serverTimestamp(),
-                scoreInputType: 'transferred',
-              });
-            }
+            const origData = await ladeOriginalScore(col, score.scoreId);
+            batch.set(newScoreRef, {
+              ...origData,
+              teamId: newTeamRef.id,
+              teamName: `${shooterName} (Einzel)`,
+              transferredFrom: sourceTeam.id,
+              transferredAt: serverTimestamp(),
+              scoreInputType: 'transferred',
+            });
           }
 
           // Schütze aus altem Team entfernen, in neuem Team eintragen
@@ -229,30 +233,27 @@ export function TeamRestructureDialog({
         } else {
           // Schütze in bestehendes Team verschieben
           const targetTeam = allTeams.find(t => t.id === targetTeamId);
-          if (!targetTeam) continue;
+          if (!targetTeam) throw new Error(`Zielmannschaft für ${shooter.name} wurde nicht gefunden. Der Umbau wurde abgebrochen.`);
 
           // Ausgewählte Scores auf Ziel-Team übertragen
           for (const score of existingScores) {
             if (!selectedScores.has(score.durchgang)) continue;
             const newScoreRef = doc(collection(db, col));
-            const origRef = doc(db, col, score.scoreId);
-            const origSnap = await getDoc(origRef);
-            if (origSnap.exists()) {
-              batch.set(newScoreRef, {
-                ...origSnap.data(),
-                teamId: targetTeamId,
-                teamName: targetTeam.name,
-                leagueId: targetTeam.leagueId,
-                transferredFrom: sourceTeam.id,
-                transferredAt: serverTimestamp(),
-                scoreInputType: 'transferred',
-              });
-            }
+            const origData = await ladeOriginalScore(col, score.scoreId);
+            batch.set(newScoreRef, {
+              ...origData,
+              teamId: targetTeamId,
+              teamName: targetTeam.name,
+              leagueId: targetTeam.leagueId,
+              transferredFrom: sourceTeam.id,
+              transferredAt: serverTimestamp(),
+              scoreInputType: 'transferred',
+            });
           }
 
           // Substitutions-Eintrag
           const fromDg = selectedScores.size > 0 ? Math.min(...Array.from(selectedScores)) : 1;
-          await addDoc(collection(db, 'team_substitutions'), {
+          batch.set(doc(collection(db, 'team_substitutions')), {
             teamId: targetTeamId,
             teamName: targetTeam.name,
             leagueId: targetTeam.leagueId,
@@ -307,7 +308,7 @@ export function TeamRestructureDialog({
       onClose();
     } catch (err) {
       logError('Fehler beim Umbau:', err);
-      toast({ title: 'Fehler', description: 'Der Umbau konnte nicht abgeschlossen werden.', variant: 'destructive' });
+      toast({ title: 'Fehler', description: err instanceof Error && err.message ? err.message : 'Der Umbau konnte nicht abgeschlossen werden.', variant: 'destructive' });
     } finally {
       setIsLoading(false);
     }
@@ -339,6 +340,11 @@ export function TeamRestructureDialog({
         {isLoadingData ? (
           <div className="flex justify-center py-8">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+          </div>
+        ) : loadError ? (
+          <div className="space-y-3 py-4 text-center">
+            <p className="text-sm text-destructive">{loadError} Der Umbau ist gesperrt, bis die Daten vollständig geladen sind.</p>
+            <Button type="button" onClick={() => loadData()}>Erneut versuchen</Button>
           </div>
         ) : (
           <div className="space-y-5">
@@ -446,7 +452,7 @@ export function TeamRestructureDialog({
               </Button>
               <Button
                 onClick={handleExecute}
-                disabled={isLoading || shooterActions.length === 0}
+                disabled={isLoading || isLoadingData || !!loadError || shooterActions.length === 0}
                 className="bg-primary"
               >
                 {isLoading ? 'Wird ausgeführt...' : 'Umbau ausführen'}

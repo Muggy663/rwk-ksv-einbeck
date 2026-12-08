@@ -1,0 +1,36 @@
+// src/lib/utils/chunk-fehler.ts
+// Nach einem Deploy fordert eine noch offene alte Seite Programmteile an, die es nicht mehr gibt
+// ("Loading chunk ... failed"). Dann hilft nur ein Neuladen. Damit keine Schleife entsteht,
+// wird höchstens einmal pro Minute automatisch neu geladen.
+
+const SCHLUESSEL = 'rwk:chunk-reload';
+const SPERRE_MS = 60 * 1000;
+
+export function istChunkFehler(fehler: unknown): boolean {
+  const name = (fehler as { name?: unknown } | null)?.name;
+  const text = String((fehler as { message?: unknown } | null)?.message ?? fehler ?? '');
+  return name === 'ChunkLoadError' || /Loading (CSS )?chunk [\w-]+ failed|Failed to fetch dynamically imported module|Importing a module script failed/i.test(text);
+}
+
+/** Lädt die Seite neu, außer es wurde in der letzten Minute schon automatisch neu geladen. Gibt zurück, ob neu geladen wird. */
+export function neuLadenEinmalig(jetzt: number = Date.now(), speicher: Pick<Storage, 'getItem' | 'setItem'> | null = sicherSessionStorage()): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const zuletzt = Number(speicher?.getItem(SCHLUESSEL) || 0);
+    if (zuletzt && jetzt - zuletzt < SPERRE_MS) return false;
+    speicher?.setItem(SCHLUESSEL, String(jetzt));
+  } catch {
+    // Speicher gesperrt: lieber nicht automatisch neu laden (Schleifengefahr)
+    return false;
+  }
+  window.location.reload();
+  return true;
+}
+
+function sicherSessionStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}

@@ -59,9 +59,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'uid und gültige action sind erforderlich' }, { status: 400 });
   }
 
-  // Sicherheitsnetz: Admin-Konten nicht aus Versehen selbst sperren.
-  if (action === 'disable' && email && ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'].includes(email.toLowerCase())) {
-    return NextResponse.json({ error: 'Admin-Konten können nicht gesperrt werden.' }, { status: 400 });
+  // Sperren nie für Admin-Konten: Ziel-E-Mail kommt aus Firebase Auth, nicht aus dem Request.
+  if (action === 'disable') {
+    let zielEmail = '';
+    try {
+      zielEmail = ((await adminAuth.getUser(uid)).email || '').toLowerCase();
+    } catch {
+      return NextResponse.json({ error: 'Konto nicht gefunden' }, { status: 404 });
+    }
+    if (zielEmail && ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'].includes(zielEmail)) {
+      return NextResponse.json({ error: 'Admin-Konten können nicht gesperrt werden.' }, { status: 400 });
+    }
   }
 
   try {

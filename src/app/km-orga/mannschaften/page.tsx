@@ -4,22 +4,23 @@ import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { authFetch } from '@/lib/auth/authFetch';
+import { ermittleEinzelklasse } from '@/lib/utils/altersklassen';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { useKMAuth } from '@/hooks/useKMAuth';
 
 export default function KMAdminMannschaften() {
-  const { toast } = useToast();
   const { hasFullAccess, loading: authLoading } = useKMAuth();
   const [mannschaften, setMannschaften] = useState<any[]>([]);
   const [schuetzen, setSchuetzen] = useState<any[]>([]);
   const [disziplinen, setDisziplinen] = useState<any[]>([]);
   const [clubs, setClubs] = useState<any[]>([]);
-  const [, setMeldungen] = useState<any[]>([]);
-  const [, setAltersklassen] = useState<any[]>([]);
+  const [meldungen, setMeldungen] = useState<any[]>([]);
+  const [altersklassen, setAltersklassen] = useState<any[]>([]);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [, setMannschaftsregeln] = useState<any>({});
   const [loading, setLoading] = useState(true);
   const [filter] = useState({ verein: '', disziplin: '' });
@@ -66,37 +67,25 @@ export default function KMAdminMannschaften() {
     setMannschaftsregeln(regeln);
   };
 
+  // Altersklasse: bei der Meldung gespeichert (Single Source of Truth), sonst datengetrieben
+  // aus km_altersklassen mit Saisonjahr (Alter = Saisonjahr - Geburtsjahr). Keine lokale Altersleiter.
   const getAltersklasseForSchuetze = (schuetze: any, disziplin: any) => {
-    if (!schuetze?.birthYear || !schuetze?.gender) return 'Unbekannt';
-    
-    const age = 2026 - schuetze.birthYear;
-    const isAuflage = disziplin?.name?.toLowerCase().includes('auflage');
-    const isMale = schuetze.gender === 'male';
-    
-    if (age <= 14) return 'Schüler';
-    if (age <= 16) return 'Jugend';
-    if (age <= 18) return `Junioren II ${isMale ? 'm' : 'w'}`;
-    if (age <= 20) return `Junioren I ${isMale ? 'm' : 'w'}`;
-    
-    if (isAuflage) {
-      if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-      if (age <= 50) return 'Senioren 0';
-      if (age <= 60) return 'Senioren I';
-      if (age <= 65) return 'Senioren II';
-      if (age <= 70) return 'Senioren III';
-      if (age <= 75) return 'Senioren IV';
-      if (age <= 80) return 'Senioren V';
-      return 'Senioren VI';
-    } else {
-      if (age <= 40) return `${isMale ? 'Herren' : 'Damen'} I`;
-      if (age <= 50) return `${isMale ? 'Herren' : 'Damen'} II`;
-      if (age <= 60) return `${isMale ? 'Herren' : 'Damen'} III`;
-      if (age <= 70) return `${isMale ? 'Herren' : 'Damen'} IV`;
-      return `${isMale ? 'Herren' : 'Damen'} V`;
-    }
-  };
-
-  const checkMannschaftsregeln = (teamSchuetzen: any[], disziplin: any) => {
+    const meldung = meldungen.find(m => m.schuetzeId === schuetze?.id && m.disziplinId === disziplin?.id);
+    if (meldung?.altersklasse) return meldung.altersklasse as string;
+    const saisonJahr = Number(saisons.find(s => s.id === selectedSaison)?.jahr);
+    if (!saisonJahr) return 'Unbekannt';
+    return (
+      ermittleEinzelklasse({
+        birthYear: schuetze?.birthYear,
+        gender: schuetze?.gender,
+        auflage: !!disziplin?.auflage,
+        spoNummer: disziplin?.spoNummer,
+        saisonJahr,
+        altersklassen,
+        altersgenehmigung: !!schuetze?.sondergenehmigung
+      }) || 'Unbekannt'
+    );
+  };  const checkMannschaftsregeln = (teamSchuetzen: any[], disziplin: any) => {
     const klassen = teamSchuetzen.map(s => getAltersklasseForSchuetze(s, disziplin));
     const uniqueKlassen = [...new Set(klassen)];
     
@@ -125,20 +114,25 @@ export default function KMAdminMannschaften() {
     }
     
     setLoading(true);
+    setLadeFehler(null);
     try {
       // Lade Schützen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const { collection, query, orderBy } = await import('firebase/firestore');
       const { db } = await import('@/lib/firebase/config');
+      const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
       
       const [mannschaftenRes, shootersSnapshot, disziplinenRes, clubsRes, meldungenRes, altersklassenRes] = await Promise.all([
         fetch(`/api/km/mannschaften?saison=${selectedSaison}`),
-        getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
+        getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
         fetch('/api/km/disziplinen'),
         fetch('/api/clubs'),
         authFetch(`/api/km/meldungen?saison=${selectedSaison}`),
         fetch('/api/km/altersklassen')
       ]);
       
+      if (!mannschaftenRes.ok || !disziplinenRes.ok || !clubsRes.ok || !meldungenRes.ok || !altersklassenRes.ok) {
+        throw new Error('Antwort der API unvollständig');
+      }
       const schuetzenData = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
@@ -173,7 +167,8 @@ export default function KMAdminMannschaften() {
 
       loadMannschaftsregeln();
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden', variant: 'destructive' });
+      logError('Fehler beim Laden der Mannschaften-Daten:', error);
+      setLadeFehler('Schützen, Mannschaften oder Meldungen konnten nicht geladen werden.');
     } finally {
       setLoading(false);
     }
@@ -185,6 +180,13 @@ export default function KMAdminMannschaften() {
     return true;
   });
 
+  if (ladeFehler && !loading) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={loadData} />
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="container py-8 max-w-6xl mx-auto">

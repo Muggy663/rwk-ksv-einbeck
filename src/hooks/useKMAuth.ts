@@ -1,17 +1,12 @@
 // src/hooks/useKMAuth.ts
-import { useState, useEffect } from 'react';
 import { useAuthContext } from '@/components/auth/AuthContext';
 import { deriveUserClubIds } from '@/lib/clubs/userClubs';
 
 export function useKMAuth() {
-  const { user, loading: authLoading, userAppPermissions } = useAuthContext();
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!authLoading) {
-      setLoading(false);
-    }
-  }, [authLoading]);
+  const { user, loading: authLoading, userAppPermissions, loadingAppPermissions } = useAuthContext();
+  // Erst fertig, wenn auch die Berechtigungen geladen sind. Sonst gilt man beim Neuladen kurz
+  // als "ohne Recht" und wird z. B. aus dem KM-Orga-Bereich auf die Startseite geschickt.
+  const loading = authLoading || (!!user && loadingAppPermissions);
 
   const clubRoles = (userAppPermissions as any)?.clubRoles || {};
   const kvRoles = (userAppPermissions as any)?.kvRoles || {};

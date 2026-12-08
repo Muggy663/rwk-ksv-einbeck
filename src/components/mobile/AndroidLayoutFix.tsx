@@ -10,62 +10,45 @@ export function AndroidLayoutFix() {
   useEffect(() => {
     if (!isAndroid || !isMobile) return;
 
-    // Keyboard-Detection
+    // Viewport-Höhe und Tastatur-Erkennung
     const handleResize = () => {
       const vh = window.innerHeight * 0.01;
       document.documentElement.style.setProperty('--vh', `${vh}px`);
-      
-      // Keyboard open detection
       const isKeyboardOpen = window.innerHeight < window.screen.height * 0.75;
       document.body.classList.toggle('keyboard-open', isKeyboardOpen);
     };
-
-    // Viewport Height Fix
-    const setVH = () => {
-      const vh = window.innerHeight * 0.01;
-      document.documentElement.style.setProperty('--vh', `${vh}px`);
+    const handleOrientation = () => {
+      setTimeout(handleResize, 100);
     };
 
-    // Touch-Feedback für alle Buttons
-    const addTouchFeedback = () => {
-      const buttons = document.querySelectorAll('button, [role="button"]');
-      buttons.forEach(button => {
-        if (!button.classList.contains('touch-feedback-added')) {
-          button.classList.add('touch-feedback-added');
-          
-          button.addEventListener('touchstart', () => {
-            button.classList.add('touch-active');
-          });
-          
-          button.addEventListener('touchend', () => {
-            setTimeout(() => {
-              button.classList.remove('touch-active');
-            }, 150);
-          });
-        }
-      });
+    // Touch-Feedback per Event-Delegation: EIN Listener statt je Button (früher hing ein
+    // MutationObserver bei jeder DOM-Änderung Listener an alle Buttons und entfernte sie nie).
+    let aktiv: Element | null = null;
+    const handleTouchStart = (e: TouchEvent) => {
+      const ziel = (e.target as Element | null)?.closest?.('button, [role="button"]') ?? null;
+      if (!ziel) return;
+      aktiv = ziel;
+      ziel.classList.add('touch-active');
+    };
+    const handleTouchEnd = () => {
+      const ziel = aktiv;
+      aktiv = null;
+      if (ziel) setTimeout(() => ziel.classList.remove('touch-active'), 150);
     };
 
-    // Initial setup
-    setVH();
-    addTouchFeedback();
-
-    // Event listeners
+    handleResize();
     window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', () => {
-      setTimeout(setVH, 100);
-    });
-
-    // Observer für dynamisch hinzugefügte Buttons
-    const observer = new MutationObserver(addTouchFeedback);
-    observer.observe(document.body, { 
-      childList: true, 
-      subtree: true 
-    });
+    window.addEventListener('orientationchange', handleOrientation);
+    document.addEventListener('touchstart', handleTouchStart, { passive: true });
+    document.addEventListener('touchend', handleTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', handleTouchEnd, { passive: true });
 
     return () => {
       window.removeEventListener('resize', handleResize);
-      observer.disconnect();
+      window.removeEventListener('orientationchange', handleOrientation);
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('touchend', handleTouchEnd);
+      document.removeEventListener('touchcancel', handleTouchEnd);
     };
   }, [isAndroid, isMobile]);
 
@@ -77,19 +60,14 @@ export function AndroidLayoutFix() {
       :root {
         --android-vh: calc(var(--vh, 1vh) * 100);
       }
-      
+
       /* Touch-Feedback */
       .touch-active {
-        transform: scale(0.98) !important;
         opacity: 0.8 !important;
-        transition: all 0.1s ease !important;
+        transition: opacity 0.1s ease !important;
       }
-      
+
       /* Keyboard-Anpassungen */
-      .keyboard-open {
-        height: var(--android-vh) !important;
-      }
-      
       .keyboard-open .mobile-content {
         height: calc(var(--android-vh) - var(--safe-header-height) - 60px) !important;
         overflow-y: auto !important;

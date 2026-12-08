@@ -39,7 +39,10 @@ export async function POST(request: NextRequest) {
     }
 
     const saisonData = saisonDoc.data() as any;
-    const saisonJahr = saisonData.jahr || 2026;
+    const saisonJahr = saisonData.jahr;
+    if (!saisonJahr) {
+      return NextResponse.json({ success: false, error: 'Saison hat kein Jahr' }, { status: 422 });
+    }
     
     // Collection-Name basierend auf Saison
     let collectionName;
@@ -108,17 +111,20 @@ export async function GET(request: NextRequest) {
     const saisonId = searchParams.get('saison');
     
     if (!saisonId) {
-      return NextResponse.json({ success: true, data: [] });
+      return NextResponse.json({ success: false, error: 'Saison fehlt' }, { status: 400 });
     }
 
     // Hole Saison-Daten
     const saisonDoc = await adminDb.collection('km_saisons').doc(saisonId).get();
     if (!saisonDoc.exists) {
-      return NextResponse.json({ success: true, data: [] });
+      return NextResponse.json({ success: false, error: 'Saison nicht gefunden' }, { status: 404 });
     }
 
     const saisonData = saisonDoc.data() as any;
-    const saisonJahr = saisonData.jahr || 2026;
+    const saisonJahr = saisonData.jahr;
+    if (!saisonJahr) {
+      return NextResponse.json({ success: false, error: 'Saison hat kein Jahr' }, { status: 422 });
+    }
     
     // Collection-Name basierend auf Saison
     let collectionName;
@@ -147,9 +153,6 @@ export async function GET(request: NextRequest) {
 
   } catch (error) {
     logError('Fehler beim Laden der KM-Ergebnisse:', error);
-    return NextResponse.json({
-      success: true,
-      data: []
-    });
+    return NextResponse.json({ success: false, error: 'Ergebnisse konnten nicht geladen werden' }, { status: 500 });
   }
 }

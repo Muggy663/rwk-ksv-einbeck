@@ -58,7 +58,7 @@ export function ShooterComparisonChart({
               >
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="name" />
-                <YAxis domain={[260, 300]} />
+                <YAxis domain={['dataMin - 5', 'dataMax + 5']} />
                 <Tooltip />
                 <Legend />
                 {selectedShooters.map((shooter, index) => (

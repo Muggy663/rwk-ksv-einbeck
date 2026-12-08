@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/auth/api-auth';
 import { NextResponse } from 'next/server';
 import { logError, logWarn } from '@/lib/utils/secure-logger';
 
@@ -108,7 +109,9 @@ async function checkFirestoreUsage() {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   try {
     const storageInfo = await checkFirestoreUsage();
     return NextResponse.json(storageInfo);

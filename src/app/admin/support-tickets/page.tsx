@@ -10,9 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MessagesSquare, Loader2, ExternalLink, Image as ImageIcon, Trash2, Reply, MailCheck } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
-import { collection, query, orderBy, getDocs, doc, updateDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, doc, updateDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
+import { useToast } from '@/hooks/use-toast';
 
 const SUPPORT_TICKETS_COLLECTION = "support_tickets";
 
@@ -40,6 +42,7 @@ interface SupportTicket {
 }
 
 export default function SupportTicketsPage() {
+  const { toast } = useToast();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
@@ -58,7 +61,7 @@ export default function SupportTicketsPage() {
           collection(db, SUPPORT_TICKETS_COLLECTION),
           orderBy('timestamp', 'desc')
         );
-        const querySnapshot = await getDocs(ticketsQuery);
+        const querySnapshot = await getDocsRobust(ticketsQuery);
         const fetchedTickets: SupportTicket[] = [];
         querySnapshot.forEach((doc) => {
           fetchedTickets.push({ id: doc.id, ...doc.data() } as SupportTicket);
@@ -66,6 +69,7 @@ export default function SupportTicketsPage() {
         setTickets(fetchedTickets);
       } catch (error) {
         logError("Error fetching support tickets:", error);
+        toast({ title: 'Fehler', description: 'Tickets konnten nicht geladen werden.', variant: 'destructive' });
       } finally {
         setLoading(false);
       }

@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, Mail, Phone, Download, Search, Users } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, query, where } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 
 interface Season {
@@ -68,7 +69,7 @@ export default function TeamManagersPage() {
   useEffect(() => {
     const fetchSeasons = async () => {
       try {
-        const seasonsSnapshot = await getDocs(collection(db, 'seasons'));
+        const seasonsSnapshot = await getDocsRobust(collection(db, 'seasons'));
         const seasonsData = seasonsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -94,7 +95,7 @@ export default function TeamManagersPage() {
     
     const fetchClubs = async () => {
       try {
-        const clubsSnapshot = await getDocs(collection(db, 'clubs'));
+        const clubsSnapshot = await getDocsRobust(collection(db, 'clubs'));
         const clubsData = clubsSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -125,7 +126,7 @@ export default function TeamManagersPage() {
           collection(db, 'rwk_leagues'),
           where('seasonId', '==', selectedSeason)
         );
-        const leaguesSnapshot = await getDocs(leaguesQuery);
+        const leaguesSnapshot = await getDocsRobust(leaguesQuery);
         const leaguesData = leaguesSnapshot.docs.map(doc => ({
           id: doc.id,
           ...doc.data()
@@ -168,7 +169,7 @@ export default function TeamManagersPage() {
           );
         }
         
-        const teamsSnapshot = await getDocs(teamsQuery);
+        const teamsSnapshot = await getDocsRobust(teamsQuery);
         
         // Process teams to extract manager information
         const managersData: TeamManager[] = [];

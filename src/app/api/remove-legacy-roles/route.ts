@@ -3,6 +3,7 @@ import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue } from 'firebase-admin/firestore';
+import { chunk } from '@/lib/utils/shooter-cleanup';
 
 export async function POST(request: NextRequest) {
   try {
@@ -25,7 +26,9 @@ export async function POST(request: NextRequest) {
 
     logDebug(`📊 Prüfe: ${usersSnapshot.docs.length} Benutzer`);
 
-    const batch = adminDb.batch();
+    // Standard ist Trockenlauf: geschrieben wird nur mit ?confirm=true.
+    const confirm = new URL(request.url).searchParams.get('confirm') === 'true';
+    const zuBereinigen: FirebaseFirestore.DocumentReference[] = [];
     let cleanedCount = 0;
 
     for (const userDoc of usersSnapshot.docs) {
@@ -34,19 +37,35 @@ export async function POST(request: NextRequest) {
       // Nur Legacy-Rollen entfernen, wenn neue Rollen vorhanden sind
       if (userData.clubRoles && Object.keys(userData.clubRoles).length > 0) {
         
-        batch.update(userDoc.ref, {
-          role: FieldValue.delete(),
-          assignedClubId: FieldValue.delete(),
-          updatedAt: new Date(),
-          legacyRolesRemovedAt: new Date()
-        });
+        zuBereinigen.push(userDoc.ref);
         
         cleanedCount++;
         logDebug(`🧹 ${userData.email || userDoc.id} → Legacy-Rollen entfernt`);
       }
     }
 
-    await batch.commit();
+    if (!confirm) {
+      return NextResponse.json({
+        success: true,
+        dryRun: true,
+        message: `Trockenlauf: ${cleanedCount} Benutzer würden bereinigt. Zum Ausführen confirm=true angeben.`,
+        details: { totalFound: usersSnapshot.docs.length, cleaned: cleanedCount }
+      });
+    }
+
+    // In Blöcken zu 400 schreiben (Firestore-Batch-Limit 500)
+    for (const block of chunk(zuBereinigen, 400)) {
+      const batch = adminDb.batch();
+      for (const ref of block) {
+        batch.update(ref, {
+          role: FieldValue.delete(),
+          assignedClubId: FieldValue.delete(),
+          updatedAt: new Date(),
+          legacyRolesRemovedAt: new Date()
+        });
+      }
+      await batch.commit();
+    }
     
     logDebug(`🎉 Bereinigung abgeschlossen! ${cleanedCount} Benutzer bereinigt.`);
     

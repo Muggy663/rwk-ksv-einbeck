@@ -14,11 +14,14 @@ import { ArrowLeft, Plus, Calendar, Target, MapPin, Edit, Trash2, Eye, Filter } 
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 function EintraegeContent() {
   const { toast } = useToast();
   const [einträge, setEinträge] = useState<SchießEintrag[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [selectedYear, setSelectedYear] = useState<string>('alle');
   const [selectedMonth, setSelectedMonth] = useState<string>('alle');
   const [selectedDisziplin, setSelectedDisziplin] = useState<string>('alle');
@@ -49,12 +52,14 @@ function EintraegeContent() {
   }, [searchParams]);
 
   const loadEinträge = async () => {
+    setLadeFehler(null);
     try {
       const data = await SchießnachweisService.getEinträge();
       setEinträge(data);
       logInfo('Loaded entries:', { data: data.length }); // Debug log
     } catch (error) {
       logError('Fehler beim Laden der Einträge:', error);
+      setLadeFehler(error instanceof Error && (error as any).code === 'auth-timeout' ? error.message : behandleLadefehler(error));
     } finally {
       setIsLoading(false);
     }
@@ -241,6 +246,12 @@ function EintraegeContent() {
         <div className="text-center py-8">
           <p>Lade Einträge...</p>
         </div>
+      ) : ladeFehler ? (
+        <FehlerKarte
+          titel="Einträge konnten nicht geladen werden"
+          meldung={ladeFehler}
+          onRetry={() => { setIsLoading(true); loadEinträge(); }}
+        />
       ) : filteredEinträge.length === 0 ? (
         <Card>
           <CardContent className="text-center py-8">

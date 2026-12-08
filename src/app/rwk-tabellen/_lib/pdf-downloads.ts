@@ -11,6 +11,12 @@ type FetchShooters = (
 const successToast = (toast: ToastFn) =>
   toast({ title: 'PDF erstellt', description: 'Die PDF-Datei wurde erfolgreich erstellt.' });
 
+/** Daten konnten nicht geladen werden: KEINE PDF mit leeren Einzelschützen erzeugen. */
+const ladeFehlerToast = (toast: ToastFn, error: unknown) => {
+  logError('Fehler beim Laden der Schützendaten für die PDF:', error);
+  toast({ title: 'Konnte nicht geladen werden', description: 'Die Daten konnten nicht geladen werden, bitte erneut versuchen.', variant: 'destructive' });
+};
+
 const errorToast = (toast: ToastFn, error: unknown) => {
   logError('Fehler beim Erstellen der PDF:', error);
   toast({ title: 'Fehler', description: 'Die PDF-Datei konnte nicht erstellt werden.', variant: 'destructive' });
@@ -30,7 +36,13 @@ export async function downloadLeagueTeamsPDF(
     // Konsolidiert auf pdf-generator.fix (mit Logo, moderner Optik, Mobile/Safari-Support).
     // Diese Version uebernimmt Erzeugung UND Download selbst.
     const { generateLeaguePDFFixed } = await import('@/lib/utils/pdf-generator.fix');
-    const shooterData = await fetchShooters(competition, numRounds, league.id);
+    let shooterData: IndividualShooterDisplayData[];
+    try {
+      shooterData = await fetchShooters(competition, numRounds, league.id);
+    } catch (ladeFehler) {
+      ladeFehlerToast(toast, ladeFehler);
+      return;
+    }
     const tempLeague = { ...league, individualLeagueShooters: shooterData };
     await generateLeaguePDFFixed(tempLeague as any, numRounds, competition.year);
     successToast(toast);
@@ -51,7 +63,13 @@ export async function downloadLeagueShootersPDF(
 ) {
   try {
     const { generateShootersPDFFixed } = await import('@/lib/utils/pdf-generator.fix');
-    const shooterData = await fetchShooters(competition, numRounds, league.id);
+    let shooterData: IndividualShooterDisplayData[];
+    try {
+      shooterData = await fetchShooters(competition, numRounds, league.id);
+    } catch (ladeFehler) {
+      ladeFehlerToast(toast, ladeFehler);
+      return;
+    }
     const tempLeague = { ...league, individualLeagueShooters: shooterData };
     await generateShootersPDFFixed(tempLeague as any, numRounds, competition.year);
     successToast(toast);

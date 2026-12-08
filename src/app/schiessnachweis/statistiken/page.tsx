@@ -12,6 +12,8 @@ import { SchießEintrag } from "@/types/schiessnachweis";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
 import { format, subMonths } from "date-fns";
 import { de } from "date-fns/locale";
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
 
@@ -21,6 +23,7 @@ export default function StatistikenPage() {
   const [filterZeitraum, setFilterZeitraum] = useState<string>("12monate");
   const [ergebnisTyp, setErgebnisTyp] = useState<string>("auto");
   const [isLoading, setIsLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
 
   useEffect(() => {
     loadData();
@@ -28,11 +31,13 @@ export default function StatistikenPage() {
 
   const loadData = async () => {
     setIsLoading(true);
+    setLadeFehler(null);
     try {
       const data = await SchießnachweisService.getEinträge();
       setEinträge(data);
     } catch (error) {
       logError('Fehler beim Laden der Daten:', error);
+      setLadeFehler(error instanceof Error && (error as any).code === 'auth-timeout' ? error.message : behandleLadefehler(error));
     } finally {
       setIsLoading(false);
     }
@@ -308,6 +313,12 @@ export default function StatistikenPage() {
         <div className="text-center py-8">
           <p className="text-muted-foreground">Lade Statistiken...</p>
         </div>
+      ) : ladeFehler ? (
+        <FehlerKarte
+          titel="Statistiken konnten nicht geladen werden"
+          meldung={ladeFehler}
+          onRetry={loadData}
+        />
       ) : einträge.length === 0 ? (
         <Card>
           <CardContent className="text-center py-8">

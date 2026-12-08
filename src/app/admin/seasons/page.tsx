@@ -39,7 +39,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { Season, UIDisciplineSelection } from '@/types/rwk';
 import { db } from '@/lib/firebase/config';
-import { collection, addDoc, getDocs, doc, updateDoc, deleteDoc, query, where, orderBy, documentId } from 'firebase/firestore';
+import { collection, addDoc, doc, updateDoc, deleteDoc, query, where, orderBy, documentId } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 
 const SEASONS_COLLECTION = "seasons";
@@ -67,7 +68,7 @@ export default function AdminSeasonsPage() {
     try {
       const seasonsCollectionRef = collection(db, SEASONS_COLLECTION);
       const q = query(seasonsCollectionRef, orderBy("competitionYear", "desc"), orderBy("type", "asc"));
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocsRobust(q);
       const fetchedSeasons: Season[] = [];
       querySnapshot.forEach((doc) => {
         fetchedSeasons.push({ id: doc.id, ...doc.data() } as Season);
@@ -174,7 +175,7 @@ export default function AdminSeasonsPage() {
         duplicateQuery = query(seasonsCollectionRef, ...baseDuplicateConditions);
       }
       
-      const duplicateSnapshot = await getDocs(duplicateQuery);
+      const duplicateSnapshot = await getDocsRobust(duplicateQuery);
       if (!duplicateSnapshot.empty) {
         toast({
           title: "Doppelte Saison",

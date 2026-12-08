@@ -1,7 +1,10 @@
 // src/lib/services/season-transition-service.ts
 import { db } from '@/lib/firebase/config';
 import { logError, logWarn, logDebug } from '@/lib/utils/secure-logger';
-import { collection, getDocs, query, where, doc, writeBatch } from 'firebase/firestore';
+import { collection, query, where, doc, writeBatch, getDocFromServer } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { planNewSeason, seasonDocId } from '@/lib/utils/season-plan';
+import { inBloecke } from '@/lib/utils/batch-chunks';
 import { SubstitutionService } from './substitution-service';
 import { TeamCalculationService } from './team-calculation-service';
 import { getDisciplineCategory } from '@/types/rwk';
@@ -49,7 +52,7 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
       where('leagueId', '==', leagueId),
       where('competitionYear', '==', competitionYear)
     );
-    const teamsSnapshot = await getDocs(teamsQuery);
+    const teamsSnapshot = await getDocsRobust(teamsQuery);
     
     // Filtere Einzelschützen aus (Teams ohne shooterIds oder mit weniger als 3 Schützen)
     const mannschaftsTeams = teamsSnapshot.docs.filter(doc => {
@@ -60,14 +63,14 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
     
     // Clubs für Namen laden
     const clubsQuery = query(collection(db, 'clubs'));
-    const clubsSnapshot = await getDocs(clubsQuery);
+    const clubsSnapshot = await getDocsRobust(clubsQuery);
     const clubsMap = new Map();
     clubsSnapshot.docs.forEach(doc => {
       clubsMap.set(doc.id, doc.data().name);
     });
 
     // Liga-Info laden
-    const leagueDoc = await getDocs(query(collection(db, 'rwk_leagues'), where('__name__', '==', leagueId)));
+    const leagueDoc = await getDocsRobust(query(collection(db, 'rwk_leagues'), where('__name__', '==', leagueId)));
     const leagueData = leagueDoc.docs[0]?.data();
     const leagueName = leagueData?.name || 'Unbekannte Liga';
 
@@ -95,7 +98,7 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
         collection(db, collectionName),
         where('teamId', '==', teamDoc.id)
       );
-      const scoresSnapshot = await getDocs(scoresQuery);
+      const scoresSnapshot = await getDocsRobust(scoresQuery);
       const teamScoresRaw = scoresSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as unknown as import('@/types/rwk').ScoreEntry[];
       
       logDebug(`Team ${team.name}: ${teamScoresRaw.length} Ergebnisse`);
@@ -399,121 +402,72 @@ export async function createNewSeason(
   newClubs: string[] = [] // Neue Vereine, die in niedrigster Liga starten
 ): Promise<string> {
   try {
-    const batch = writeBatch(db);
-    
-    // Neue Saison erstellen
-    const seasonName = `RWK ${targetYear} ${targetType === 'KK' ? 'Kleinkaliber' : 'Luftdruck'}`;
-    const newSeasonRef = doc(collection(db, 'seasons'));
-    
-    batch.set(newSeasonRef, {
-      competitionYear: targetYear,
-      type: targetType,
-      status: 'Vorbereitung',
-      name: seasonName
+    const seasonId = seasonDocId(targetYear, targetType);
+
+    // 1. Existenzprüfung gegen den SERVER (nicht Cache): vorhandene Saison nie erneut anlegen
+    const seasonRef = doc(db, 'seasons', seasonId);
+    const existing = await getDocFromServer(seasonRef);
+    if (existing.exists()) {
+      throw new Error(`Die Saison ${seasonId} existiert bereits. Es wurde nichts angelegt.`);
+    }
+    const sameYearType = await getDocsRobust(
+      query(collection(db, 'seasons'), where('competitionYear', '==', targetYear), where('type', '==', targetType))
+    );
+    if (!sameYearType.empty) {
+      throw new Error(`Für ${targetYear} (${targetType}) existiert bereits eine Saison. Es wurde nichts angelegt.`);
+    }
+
+    // 2. Quelldaten vom Server laden; leere Quelle = Abbruch (Plan prüft das)
+    const sourceLeaguesSnapshot = await getDocsRobust(
+      query(collection(db, 'rwk_leagues'), where('seasonId', '==', sourceSeasonId))
+    );
+    const sourceTeamsSnapshot = await getDocsRobust(
+      query(collection(db, 'rwk_teams'), where('seasonId', '==', sourceSeasonId))
+    );
+
+    // Namen komplett neuer Vereine vom Server (Fehler werden nicht durch Ersatzwerte versteckt)
+    const clubNames: Record<string, string> = {};
+    for (const clubId of newClubs) {
+      if (sourceTeamsSnapshot.docs.some(d => d.data().clubId === clubId)) continue;
+      const clubDoc = await getDocFromServer(doc(db, 'clubs', clubId));
+      if (!clubDoc.exists()) throw new Error(`Neuer Verein ${clubId} wurde nicht gefunden. Es wurde nichts angelegt.`);
+      clubNames[clubId] = clubDoc.data()?.name || 'Neuer Verein';
+    }
+
+    const plan = planNewSeason({
+      sourceSeasonId,
+      targetYear,
+      targetType,
+      newClubs,
+      sourceLeagues: sourceLeaguesSnapshot.docs.map(d => ({ id: d.id, data: d.data() })),
+      sourceTeams: sourceTeamsSnapshot.docs.map(d => ({ id: d.id, data: d.data() })),
+      clubNames,
     });
 
-    // Ligen kopieren
-    const sourceLeaguesQuery = query(
-      collection(db, 'rwk_leagues'),
-      where('seasonId', '==', sourceSeasonId)
-    );
-    const sourceLeaguesSnapshot = await getDocs(sourceLeaguesQuery);
-    
-    const leagueMapping = new Map(); // Alte ID -> Neue ID
-    
-    // Merkt sich je Quell-Liga-ID die order (Liga-Rang), damit Teams später ihren
-    // vorherigen Rang kennen (für die Auf-/Abstiegs-Anwendung).
-    const leagueOrderMap = new Map<string, number>();
-
-    for (const leagueDoc of sourceLeaguesSnapshot.docs) {
-      const leagueData = leagueDoc.data();
-      const newLeagueRef = doc(collection(db, 'rwk_leagues'));
-      
-      batch.set(newLeagueRef, {
-        ...leagueData,
-        seasonId: newSeasonRef.id,
-        competitionYear: targetYear
-      });
-      
-      leagueMapping.set(leagueDoc.id, newLeagueRef.id);
-      leagueOrderMap.set(leagueDoc.id, (leagueData as any).order ?? 0);
-    }
-
-    // Teams kopieren (ohne Ergebnisse)
-    const sourceTeamsQuery = query(
-      collection(db, 'rwk_teams'),
-      where('seasonId', '==', sourceSeasonId)
-    );
-    const sourceTeamsSnapshot = await getDocs(sourceTeamsQuery);
-    
-    // Finde niedrigste Liga für neue Vereine (RWK-Ordnung §7)
-    const lowestLeague = sourceLeaguesSnapshot.docs
-      .map(doc => ({ id: doc.id, ...doc.data() } as { id: string; order?: number }))
-      .sort((a, b) => (b.order || 0) - (a.order || 0))[0]; // Höchste order = niedrigste Liga
-    
-    const lowestLeagueNewId = leagueMapping.get(lowestLeague?.id);
-    
-    for (const teamDoc of sourceTeamsSnapshot.docs) {
-      const teamData = teamDoc.data();
-      const newTeamRef = doc(collection(db, 'rwk_teams'));
-      let newLeagueId = leagueMapping.get(teamData.leagueId);
-      
-      // Neue Vereine müssen in niedrigster Liga starten (RWK-Ordnung §7)
-      if (newClubs.includes(teamData.clubId) && lowestLeagueNewId) {
-        newLeagueId = lowestLeagueNewId;
+    // 3. Schreiben in Blöcken zu 400; Saison-Dokument zuletzt (erst dann gilt die Saison als angelegt)
+    let geschrieben = 0;
+    try {
+      for (const block of inBloecke(plan.childDocs)) {
+        const batch = writeBatch(db);
+        block.forEach(d => batch.set(doc(db, d.collection, d.id), d.data));
+        await batch.commit();
+        geschrieben += block.length;
       }
-      
-      if (newLeagueId) {
-        batch.set(newTeamRef, {
-          ...teamData,
-          seasonId: newSeasonRef.id,
-          leagueId: newLeagueId,
-          competitionYear: targetYear,
-          isNewClub: newClubs.includes(teamData.clubId), // Markierung für neue Vereine
-          // Rückverweise für die spätere Auf-/Abstiegs-Anwendung:
-          sourceTeamId: teamDoc.id,                                // Team-ID aus der Quell-Saison
-          previousOrder: leagueOrderMap.get(teamData.leagueId) ?? null, // Liga-Rang der Vorsaison
-        });
-      }
+      const seasonBatch = writeBatch(db);
+      seasonBatch.set(doc(db, plan.seasonDoc.collection, plan.seasonDoc.id), plan.seasonDoc.data);
+      await seasonBatch.commit();
+    } catch (writeError) {
+      throw new Error(
+        `Die Saison wurde nur teilweise angelegt (${geschrieben} von ${plan.childDocs.length} Ligen/Mannschaften geschrieben, Saison-Dokument fehlt). ` +
+        `Bitte den Vorgang wiederholen: es werden feste IDs verwendet, es entstehen keine Duplikate. Ursache: ${writeError instanceof Error ? writeError.message : String(writeError)}`
+      );
     }
-    
-    // Zusätzliche Teams für komplett neue Vereine erstellen
-    for (const clubId of newClubs) {
-      // Prüfen ob Verein bereits Teams hat
-      const existingTeam = sourceTeamsSnapshot.docs.find(doc => doc.data().clubId === clubId);
-      
-      if (!existingTeam && lowestLeagueNewId) {
-        const newTeamRef = doc(collection(db, 'rwk_teams'));
-        
-        let clubName = 'Neuer Verein';
-        try {
-          const clubDoc = await getDocs(query(collection(db, 'clubs'), where('__name__', '==', clubId)));
-          clubName = clubDoc.docs[0]?.data()?.name || 'Neuer Verein';
-        } catch (clubError) {
-          logWarn(`Failed to load club data for ${clubId}:`, clubError instanceof Error ? clubError.message : String(clubError));
-        }
-        
-        batch.set(newTeamRef, {
-          name: `${clubName} I`,
-          clubId: clubId,
-          clubName: clubName,
-          seasonId: newSeasonRef.id,
-          leagueId: lowestLeagueNewId,
-          competitionYear: targetYear,
-          shooterIds: [],
-          isNewClub: true
-        });
-      }
-    }
-
-    await batch.commit();
-    return newSeasonRef.id;
+    return plan.seasonId;
   } catch (error) {
     logError('Error creating new season:', error);
-    throw new Error(`Failed to create new season: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Neue Saison konnte nicht angelegt werden: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
-
 export interface ApplyResult {
   moved: number;                 // erfolgreich verschobene Teams
   skipped: string[];             // Vorschläge, die nicht angewendet werden konnten (mit Grund)
@@ -551,9 +505,12 @@ export async function applyPromotionRelegation(
     }
 
     // Ziel-Ligen laden (nach order sortiert = höchste zuerst)
-    const leaguesSnap = await getDocs(
+    const leaguesSnap = await getDocsRobust(
       query(collection(db, 'rwk_leagues'), where('seasonId', '==', targetSeasonId))
     );
+    if (leaguesSnap.empty) {
+      throw new Error('Die Ziel-Saison enthält keine Ligen (oder sie konnten nicht geladen werden). Es wurde nichts geändert.');
+    }
     const targetLeagues = leaguesSnap.docs
       .map((d) => ({ id: d.id, name: (d.data() as any).name as string, type: (d.data() as any).type as string, order: (d.data() as any).order ?? 0 }))
       .sort((a, b) => a.order - b.order);
@@ -583,7 +540,7 @@ export async function applyPromotionRelegation(
     // vorhandenen (= gemeldeten) Mannschaften berücksichtigt. Diese Funktion
     // aktualisiert nur deren Liga-Zuordnung (update) — sie legt KEINE Teams an
     // und löscht keine. Nicht gemeldete Vorjahres-Teams werden übersprungen.
-    const teamsSnap = await getDocs(
+    const teamsSnap = await getDocsRobust(
       query(collection(db, 'rwk_teams'), where('seasonId', '==', targetSeasonId))
     );
     // Nur echte Mannschaften (>=3 Schützen) — Einzelschützen ignorieren.
@@ -770,7 +727,7 @@ export async function applyPromotionRelegation(
     // -----------------------------------------------------------------------
 
     // Änderungen schreiben: nur Teams, deren finale Liga von der aktuellen abweicht.
-    const batch = writeBatch(db);
+    const updates: { docId: string; data: Record<string, any> }[] = [];
     for (const t of alleZielTeams) {
       const ziel = finaleZuordnung.get(t.docId);
       if (!ziel) continue;
@@ -778,15 +735,15 @@ export async function applyPromotionRelegation(
       // leagueType nur setzen, wenn das Team noch KEINE Disziplin hat. Vorhandene
       // Disziplin wird nie überschrieben (Schutz gegen versehentliche Umwidmung).
       const setType = !t.leagueType ? { leagueType: ziel.type } : {};
-      batch.update(doc(db, 'rwk_teams', t.docId), {
-        leagueId: ziel.id,
-        ...setType,
-      });
-      result.moved += 1;
+      updates.push({ docId: t.docId, data: { leagueId: ziel.id, ...setType } });
     }
 
-    if (result.moved > 0) {
+    // Schreiben in Blöcken zu 400; moved zählt nur tatsächlich geschriebene Teams
+    for (const block of inBloecke(updates)) {
+      const batch = writeBatch(db);
+      block.forEach(u => batch.update(doc(db, 'rwk_teams', u.docId), u.data));
       await batch.commit();
+      result.moved += block.length;
     }
     return result;
   } catch (error) {

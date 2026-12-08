@@ -13,6 +13,8 @@ import { useKMAuth } from '@/hooks/useKMAuth';
 import { useClubContext } from '@/contexts/ClubContext';
 import Link from 'next/link';
 import { authFetch } from '@/lib/auth/authFetch';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { fehlertextAusAntwort } from '@/lib/km/api-fehler';
 
 export default function KMUebersicht() {
   const { toast } = useToast();
@@ -20,7 +22,7 @@ export default function KMUebersicht() {
   useClubContext();
   const [selectedClubId, setSelectedClubId] = useState('');
   const [selectedSaison, setSelectedSaison] = useState('');
-  const [aktivesJahr, setAktivesJahr] = useState(2027);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editingMeldung, setEditingMeldung] = useState<string | null>(null);
   const [editData, setEditData] = useState<any>({});
   const [saisons, setSaisons] = useState<Array<{ id: string; jahr?: number; meldeschluss?: string; [key: string]: any }>>([]);
@@ -80,43 +82,25 @@ export default function KMUebersicht() {
     try {
       const isAdmin = userPermission?.role === 'admin';
       
-      // Hole aktuelles Jahr
-      const jahresRes = await fetch('/api/km/aktuelles-jahr');
-      let aktivesJahrLocal = 2027;
-      if (jahresRes.ok) {
-        const jahresData = await jahresRes.json();
-        aktivesJahrLocal = jahresData.data.jahr;
+      setLoadError(null);
+
+      // Meldungen der gewählten Saison (die API löst die Saison selbst auf, kein festes Jahr nötig)
+      const meldungenRes = await authFetch(`/api/km/meldungen?saison=${encodeURIComponent(selectedSaison)}`);
+      if (!meldungenRes.ok) {
+        throw new Error(await fehlertextAusAntwort(meldungenRes));
       }
-      setAktivesJahr(aktivesJahrLocal);
-      
-      // Lade alle Daten parallel
-      let meldungenUrl = `/api/km/meldungen?jahr=${aktivesJahrLocal}`;
-      if (selectedSaison) {
-        meldungenUrl += `&saison=${selectedSaison}`;
-      }
-      
-      const [meldungenRes] = await Promise.all([
-        authFetch(meldungenUrl)
-      ]);
-      
-      // Lade Schützen direkt aus Firebase
-      const { getDocs, collection, query, orderBy } = await import('firebase/firestore');
+      const meldungenData = await meldungenRes.json();
+      const allMeldungen: any[] = meldungenData.data || [];
+
+      // Schützen direkt aus Firebase (Fehler statt leerer Liste bei fehlender Verbindung)
+      const { collection, query, orderBy } = await import('firebase/firestore');
       const { db } = await import('@/lib/firebase/config');
-      
-      const shootersSnapshot = await getDocs(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
+
+      const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
       const allSchuetzen = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       })) as Array<{ id: string; name?: string; birthYear?: number; gender?: string; [key: string]: any }>;
-      
-      let allMeldungen: any[] = [];
-      
-      if (meldungenRes.ok) {
-        const meldungenData = await meldungenRes.json();
-        allMeldungen = meldungenData.data || [];
-        logInfo('Erste 3 Meldungen:', { data: allMeldungen.slice(0, 3).map((m: { id: string; disziplinId: string }) => ({ id: m.id, disziplinId: m.disziplinId })) });
-      }
-      
       // Client-seitige Filterung
       let filteredMeldungen = allMeldungen;
       let filteredSchuetzen = allSchuetzen;
@@ -168,11 +152,9 @@ export default function KMUebersicht() {
         logError('Fehler beim Laden der Vereine:', error);
       }
     } catch (error) {
-      toast({ 
-        title: 'Fehler', 
-        description: 'Daten konnten nicht geladen werden', 
-        variant: 'destructive' 
-      });
+      const text = error instanceof Error ? error.message : 'Daten konnten nicht geladen werden';
+      setLoadError(text);
+      toast({ title: 'Fehler', description: text, variant: 'destructive' });
     } finally {
       setLoading(false);
     }
@@ -293,7 +275,17 @@ export default function KMUebersicht() {
         </div>
       )}
 
-      {selectedSaison && (
+      {selectedSaison && loadError && (
+        <Card className="border-red-200 bg-red-50 mb-6">
+          <CardContent className="pt-6">
+            <p className="text-red-800 font-medium mb-1">Meldungen konnten nicht geladen werden</p>
+            <p className="text-sm text-red-700 mb-3">{loadError}</p>
+            <Button size="sm" onClick={() => { setLoading(true); loadData(); }}>Erneut versuchen</Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {selectedSaison && !loadError && (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
         <Card>
           <CardContent className="p-4">
@@ -316,7 +308,7 @@ export default function KMUebersicht() {
       </div>
       )}
 
-      {selectedSaison && (
+      {selectedSaison && !loadError && (
       <div className={`grid grid-cols-1 ${userPermission?.role === 'admin' ? 'md:grid-cols-2' : ''} gap-6`}>
         {userPermission?.role === 'admin' && (
           <Card>
@@ -385,7 +377,7 @@ export default function KMUebersicht() {
       )}
 
       {/* Meldungen-Tabelle */}
-      {selectedSaison && (
+      {selectedSaison && !loadError && (
       <Card className="mt-6">
         <CardHeader>
           <CardTitle>Ihre Meldungen ({data.meldungen.length})</CardTitle>
@@ -402,44 +394,8 @@ export default function KMUebersicht() {
                   ? data.disziplinen.find((d: any) => d.spoNummer === meldung.spoNummer)
                   : null;
                 
-                // Berechne Altersklasse
-                let altersklasse = 'Unbekannt';
-                const aktiveDisziplin: any = disziplin || disziplinFallback;
-                if (schuetze?.birthYear && schuetze?.gender && aktiveDisziplin) {
-                  const age = (aktivesJahr || 2027) - schuetze.birthYear;
-                  const gender = schuetze.gender;
-                  const istAuflage = aktiveDisziplin.auflage;
-                  
-                  if (istAuflage) {
-                    // Auflage-Wettkampfklassen
-                    if (age <= 14) altersklasse = gender === 'male' ? 'Schüler m' : 'Schüler w';
-                    else if (aktiveDisziplin.spoNummer === '1.41' && age >= 15 && age <= 40) {
-                      if (age <= 16) altersklasse = gender === 'male' ? 'Jugend m' : 'Jugend w';
-                      else if (age <= 18) altersklasse = gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                      else if (age <= 20) altersklasse = gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                      else altersklasse = gender === 'male' ? 'Herren I' : 'Damen I';
-                    }
-                    else if (age < 41) altersklasse = 'Nicht berechtigt';
-                    else if (age <= 50) altersklasse = 'Senioren 0';
-                    else if (age <= 60) altersklasse = gender === 'male' ? 'Senioren I m' : 'Seniorinnen I';
-                    else if (age <= 65) altersklasse = gender === 'male' ? 'Senioren II m' : 'Seniorinnen II';
-                    else if (age <= 70) altersklasse = gender === 'male' ? 'Senioren III m' : 'Seniorinnen III';
-                    else if (age <= 75) altersklasse = gender === 'male' ? 'Senioren IV m' : 'Seniorinnen IV';
-                    else if (age <= 80) altersklasse = gender === 'male' ? 'Senioren V m' : 'Seniorinnen V';
-                    else altersklasse = gender === 'male' ? 'Senioren VI m' : 'Seniorinnen VI';
-                  } else {
-                    // Freihand-Wettkampfklassen
-                    if (age <= 14) altersklasse = gender === 'male' ? 'Schüler m' : 'Schüler w';
-                    else if (age <= 16) altersklasse = gender === 'male' ? 'Jugend m' : 'Jugend w';
-                    else if (age <= 18) altersklasse = gender === 'male' ? 'Junioren II m' : 'Junioren II w';
-                    else if (age <= 20) altersklasse = gender === 'male' ? 'Junioren I m' : 'Junioren I w';
-                    else if (age <= 40) altersklasse = gender === 'male' ? 'Herren I' : 'Damen I';
-                    else if (age <= 50) altersklasse = gender === 'male' ? 'Herren II' : 'Damen II';
-                    else if (age <= 60) altersklasse = gender === 'male' ? 'Herren III' : 'Damen III';
-                    else if (age <= 70) altersklasse = gender === 'male' ? 'Herren IV' : 'Damen IV';
-                    else altersklasse = gender === 'male' ? 'Herren V' : 'Damen V';
-                  }
-                }
+                // Gespeicherte Altersklasse der Meldung anzeigen (keine lokale Neuberechnung).
+                const altersklasse = meldung.altersklasse || 'Keine Klasse gespeichert';
                 
                 return (
                   <div key={meldung.id} className="border rounded-lg p-4 bg-white hover:bg-gray-50">
@@ -512,9 +468,11 @@ export default function KMUebersicht() {
                                       setEditingMeldung(null);
                                       setEditData({});
                                       loadData();
+                                    } else {
+                                      toast({ title: 'Fehler beim Speichern', description: await fehlertextAusAntwort(res), variant: 'destructive' });
                                     }
                                   } catch (error) {
-                                    toast({ title: 'Fehler beim Speichern', variant: 'destructive' });
+                                    toast({ title: 'Fehler beim Speichern', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
                                   }
                                 }}
                                 className="w-full sm:w-auto"
@@ -579,10 +537,10 @@ export default function KMUebersicht() {
                                           // Sofort aus State entfernen für schnelles UI-Feedback
                                           setData(prev => ({ ...prev, meldungen: prev.meldungen.filter((m: any) => m.id !== meldung.id) }));
                                         } else {
-                                          toast({ title: 'Fehler beim Löschen', variant: 'destructive' });
+                                          toast({ title: 'Fehler beim Löschen', description: await fehlertextAusAntwort(res), variant: 'destructive' });
                                         }
                                       } catch (error) {
-                                        toast({ title: 'Fehler beim Löschen', variant: 'destructive' });
+                                        toast({ title: 'Fehler beim Löschen', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
                                       }
                                     }
                                   }}

@@ -207,7 +207,7 @@ function KMDashboardContent() {
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              <Link href="/km/mannschaftsregeln">
+              <Link href="/km-orga/mannschaftsregeln">
                 <Button variant="outline" className="w-full">⚙️ Mannschaftsregeln</Button>
               </Link>
               <Link href="/km/init">

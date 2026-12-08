@@ -12,7 +12,9 @@ import { Save, Clock, MapPin, Target } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection } from 'firebase/firestore';
+import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { authFetch } from '@/lib/auth/authFetch';
 import { ALTERSKLASSEN, getSchiesszeit } from '@/lib/constants/km-constants';
 
@@ -38,6 +40,8 @@ export default function StartlistenPage() {
   const [vereine, setVereine] = useState<Array<{id: string, name: string}>>([]);
   const [disziplinen, setDisziplinen] = useState<Array<{ id?: string; spoNummer?: any; name?: string; schiesszeit_minuten?: number; schiesszeit_zuganlagen?: number; schiesszeit_andere?: number; schusszahlen?: any; auflage?: boolean; [key: string]: any }>>([]);
   const [loading, setLoading] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState('luftdruck');
   const [editId, setEditId] = useState<string | null>(null);
@@ -124,9 +128,10 @@ export default function StartlistenPage() {
   // Vereine und Disziplinen aus Firestore laden
   useEffect(() => {
     const loadData = async () => {
+      setLadeFehler(null);
       try {
         // Vereine laden
-        const clubsSnapshot = await getDocs(collection(db, 'clubs'));
+        const clubsSnapshot = await getDocsRobust(collection(db, 'clubs'));
         const clubsData = clubsSnapshot.docs.map(doc => ({ 
           id: doc.id, 
           name: doc.data().name 
@@ -135,6 +140,7 @@ export default function StartlistenPage() {
 
         // KM-Disziplinen laden - verwende die API statt direkten Firebase-Zugriff
         const disziplinenResponse = await fetch('/api/km/disziplinen');
+        if (!disziplinenResponse.ok) throw new Error('Disziplinen konnten nicht geladen werden');
         const disziplinenResult = await disziplinenResponse.json();
         logDebug('Loaded disziplinen from API:', disziplinenResult.data?.length || 0);
         const disziplin141 = disziplinenResult.data?.find((d: any) => d.spoNummer === '1.41');
@@ -160,13 +166,13 @@ export default function StartlistenPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Daten:', error);
-        toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden.', variant: 'destructive' });
+        setLadeFehler('Vereine oder Disziplinen konnten nicht geladen werden.');
       } finally {
         setLoading(false);
       }
     };
     loadData();
-  }, [toast]);
+  }, [toast, ladeVersuch]);
 
   // Meldungen laden wenn Saison gewählt
   useEffect(() => {
@@ -313,6 +319,13 @@ export default function StartlistenPage() {
     );
   }
 
+  if (ladeFehler && !loading) {
+    return (
+      <div className="container py-8 max-w-6xl mx-auto">
+        <FehlerKarte meldung={ladeFehler} onRetry={() => setLadeVersuch(v => v + 1)} />
+      </div>
+    );
+  }
   return (
     <div className="container py-8 max-w-4xl mx-auto">
       <div className="flex items-center gap-4 mb-6">

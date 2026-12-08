@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { requireKMOrga } from '@/lib/auth/api-auth';
+import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
+import { istDisziplinFuerTyp, type KMSaisonTyp } from '@/lib/utils/km-disziplin-filter';
+import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 
 const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
   const kuerzel = disziplinKuerzel.toLowerCase();
@@ -39,87 +42,118 @@ export async function POST(request: NextRequest) {
 
     const nachSaisonData = nachSaisonDoc.data() as any;
     const zielJahr = nachSaisonData.jahr;
-    const zielDisziplinTyp = nachSaisonData.disziplinTyp.toLowerCase();
-    const zielCollection = getKMMeldungenCollection(zielJahr, zielDisziplinTyp);
+    const zielTyp = String(nachSaisonData.disziplinTyp || '').toUpperCase() as KMSaisonTyp;
+    if (!zielJahr || !['KK', 'LD', 'KKP'].includes(zielTyp)) {
+      return NextResponse.json({ success: false, error: 'Ziel-Saison ohne Jahr oder Disziplin-Typ' }, { status: 422 });
+    }
+    const zielCollection = getKMMeldungenCollection(zielJahr, zielTyp);
+
+    const vonSaisonDoc = await adminDb.collection('km_saisons').doc(vonSaison).get();
+    if (!vonSaisonDoc.exists) {
+      return NextResponse.json({ success: false, error: 'Quell-Saison nicht gefunden' }, { status: 400 });
+    }
+    const vonSaisonData = vonSaisonDoc.data() as any;
+    const quellTyp = String(vonSaisonData.disziplinTyp || '').toUpperCase();
+    if (!vonSaisonData.jahr || !quellTyp) {
+      return NextResponse.json({ success: false, error: 'Quell-Saison ohne Jahr oder Disziplin-Typ' }, { status: 422 });
+    }
+    const quellCollection = getKMMeldungenCollection(vonSaisonData.jahr, quellTyp);
+
+    // Stammdaten für die Neuberechnung der Altersklasse im Ziel
+    const [altersklassenSnap, disziplinenSnap] = await Promise.all([
+      adminDb.collection('km_altersklassen').get(),
+      adminDb.collection('km_disziplinen').get()
+    ]);
+    const altersklassenListe = altersklassenSnap.docs.map(d => d.data()) as KmAltersklasse[];
+    const disziplinenById = new Map(disziplinenSnap.docs.map(d => [d.id, d.data() as any]));
 
     let verschobenCount = 0;
+    const fehler: { meldungId: string; grund: string }[] = [];
 
-    // Lade alle zu verschiebenden Meldungen
     for (const meldungId of meldungIds) {
       try {
-        // Versuche verschiedene Collection-Namen für Quell-Meldung
-        let alteMeldungRef: any = null;
-        let alteMeldungDoc: any = null;
-        
-        // Hole Quell-Saison-Daten für dynamische Collection-Namen
-        const vonSaisonDoc = await adminDb.collection('km_saisons').doc(vonSaison).get();
-        const quellJahr = vonSaisonDoc.exists ? (vonSaisonDoc.data() as any).jahr : 2026;
-        
-        // Mögliche Collection-Namen probieren (dynamisch basierend auf Jahr)
-        const possibleCollections = [
-          `km_meldungen_${quellJahr}_kk`,
-          `km_meldungen_${quellJahr}_kkp`, 
-          `km_meldungen_${quellJahr}_ld`
-        ];
-        
-        for (const collectionName of possibleCollections) {
-          try {
-            const testRef = adminDb.collection(collectionName).doc(meldungId);
-            const testDoc = await testRef.get();
-            if (testDoc.exists) {
-              alteMeldungRef = testRef;
-              alteMeldungDoc = testDoc;
-              logInfo(`Meldung ${meldungId} gefunden in Collection: ${collectionName}`);
-              break;
-            }
-          } catch (e) {
-            // Collection existiert nicht, weiter probieren
-          }
+        const alteMeldungRef = adminDb.collection(quellCollection).doc(String(meldungId));
+        const alteMeldungDoc = await alteMeldungRef.get();
+        if (!alteMeldungDoc.exists) {
+          fehler.push({ meldungId, grund: 'Meldung in der Quell-Saison nicht gefunden' });
+          continue;
         }
-        
-        if (!alteMeldungDoc || !alteMeldungDoc.exists) {
-          logError(`Meldung ${meldungId} nicht gefunden in verfügbaren Collections`);
+        const meldungData = alteMeldungDoc.data() as any;
+
+        // Disziplin muss zum Typ der Ziel-Saison passen
+        const disziplin = disziplinenById.get(meldungData.disziplinId);
+        if (!disziplin) {
+          fehler.push({ meldungId, grund: 'Disziplin nicht gefunden' });
+          continue;
+        }
+        if (!istDisziplinFuerTyp(disziplin.spoNummer, zielTyp)) {
+          fehler.push({ meldungId, grund: `Disziplin ${disziplin.spoNummer || ''} passt nicht zur Ziel-Saison (${zielTyp})` });
           continue;
         }
 
-        const meldungData = alteMeldungDoc.data();
-        
-        // SICHERHEIT: Erst erstellen, dann löschen!
-        const neueMeldungRef = adminDb.collection(zielCollection).doc();
-        
-        // 1. ERST neue Meldung erstellen
-        await neueMeldungRef.set({
+        // Altersklasse im Ziel-Saisonjahr neu berechnen
+        const schuetzeDoc = await adminDb.collection('shooters').doc(String(meldungData.schuetzeId)).get();
+        if (!schuetzeDoc.exists) {
+          fehler.push({ meldungId, grund: 'Schütze nicht gefunden' });
+          continue;
+        }
+        const schuetze = schuetzeDoc.data() as any;
+        const altersklasse = ermittleEinzelklasse({
+          birthYear: schuetze.birthYear,
+          gender: schuetze.gender,
+          auflage: !!disziplin.auflage,
+          spoNummer: disziplin.spoNummer,
+          saisonJahr: zielJahr,
+          altersklassen: altersklassenListe,
+          altersgenehmigung: !!schuetze.sondergenehmigung
+        });
+        if (!altersklasse) {
+          fehler.push({ meldungId, grund: 'Altersklasse im Ziel nicht ermittelbar (Geburtsjahr/Geschlecht fehlt oder nicht startberechtigt)' });
+          continue;
+        }
+
+        // Duplikat im Ziel (auch Alt-Meldungen mit zufälliger ID)
+        const duplikate = await adminDb.collection(zielCollection)
+          .where('schuetzeId', '==', meldungData.schuetzeId)
+          .where('disziplinId', '==', meldungData.disziplinId)
+          .limit(1)
+          .get();
+        if (!duplikate.empty) {
+          fehler.push({ meldungId, grund: 'Im Ziel bereits gemeldet' });
+          continue;
+        }
+
+        // SICHERHEIT: Erst im Ziel anlegen (create schlägt bei vorhandenem Dokument fehl), dann Quelle löschen
+        const neueMeldungRef = adminDb.collection(zielCollection)
+          .doc(bildeMeldungDokumentId(meldungData.schuetzeId, meldungData.disziplinId, nachSaison));
+        await neueMeldungRef.create({
           ...meldungData,
           saisonId: nachSaison,
+          saison: String(zielJahr),
+          jahr: zielJahr,
+          altersklasse,
           verschobenAm: new Date(),
           verschobenVon: vonSaison,
           urspruenglicheMeldungId: meldungId
         });
-        
-        logInfo(`Neue Meldung erstellt in Collection: ${zielCollection}`);
-        
-        // 2. NUR WENN ERFOLGREICH: Alte Meldung löschen
         await alteMeldungRef.delete();
-        
-        logInfo(`Meldung ${meldungId} erfolgreich von ${alteMeldungRef.parent.id} nach ${zielCollection} verschoben`);
-        
         verschobenCount++;
-        
       } catch (error) {
         logError(`Fehler beim Verschieben der Meldung ${meldungId}:`, error);
+        fehler.push({ meldungId, grund: getErrorMessage(error) });
       }
     }
 
-    // Batch nicht mehr nötig - einzelne Operationen sind sicherer
-    
-    logInfo(`${verschobenCount} Meldungen von ${vonSaison} nach ${nachSaison} verschoben`);
+    logInfo(`${verschobenCount} Meldungen von ${vonSaison} nach ${nachSaison} verschoben, ${fehler.length} Fehler`);
 
     return NextResponse.json({
-      success: true,
+      success: fehler.length === 0,
       verschoben: verschobenCount,
-      message: `${verschobenCount} Meldungen erfolgreich verschoben`
+      fehler,
+      message: fehler.length === 0
+        ? `${verschobenCount} Meldungen erfolgreich verschoben`
+        : `${verschobenCount} verschoben, ${fehler.length} nicht verschoben`
     });
-
   } catch (error) {
     logError('Fehler beim Verschieben der Meldungen:', error);
     return NextResponse.json({

@@ -3,9 +3,11 @@ import { GridFSBucket, ObjectId } from 'mongodb';
 import { getMongoDb } from '@/lib/db/mongodb';
 import { secureLogger } from '@/lib/utils/secure-logger';
 import { sanitizeInput } from '@/lib/utils/input-validator';
+import { getOptionalAccess } from '@/lib/auth/api-auth';
+import { verifyFileLink } from '@/lib/auth/file-link';
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -49,6 +51,26 @@ export async function GET(
     }
 
     const file = files[0];
+
+    // Eingeschränkte Dokumente nur an Berechtigte liefern: Bearer-Token einer berechtigten Person
+    // oder kurzlebiger signierter Link (für normale Browser-Downloads ohne Header).
+    // Fehler bei der Prüfung führen nie zu freiem Zugriff.
+    const restrictedDoc = await db
+      .collection('documents')
+      .findOne({ path: { $regex: `/api/files/${id}(\\?|$)` }, restricted: true });
+    if (restrictedDoc) {
+      const url = new URL(request.url);
+      const linkOk = verifyFileLink(id, url.searchParams.get('exp'), url.searchParams.get('sig'));
+      if (!linkOk) {
+        const access = await getOptionalAccess(request);
+        if (!access.uid) {
+          return NextResponse.json({ error: 'Anmeldung erforderlich' }, { status: 401 });
+        }
+        if (!access.isAuthorized) {
+          return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
+        }
+      }
+    }
     
     // Stream die Datei direkt ohne Buffer-Sammlung für bessere Performance
     const downloadStream = bucket.openDownloadStream(new ObjectId(id));
