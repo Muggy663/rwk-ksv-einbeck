@@ -55,7 +55,7 @@ async function runAll(label, rulesPath) {
     const db = ctxFor(testEnv, USERS[c.user]).firestore();
     let res;
     try {
-      await c.op(db);
+      await c.op(db, USERS[c.user]?.uid ?? null);
       res = 'ALLOW';
     } catch (e) {
       res = (e && (e.code === 'permission-denied' || /PERMISSION_DENIED|permission/i.test(String(e.message)))) ? 'DENY' : `ERROR: ${String(e.message).slice(0, 120)}`;

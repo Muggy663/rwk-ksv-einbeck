@@ -124,12 +124,24 @@ service cloud.firestore {
 
     // VORSCHLAG F: nur echte Saison-Collections. getSeasonSpecificScoresCollection()
     // erzeugt rwk_scores_<Jahr>_<KK|LD|KKP> (src/lib/utils/collection-names.ts).
-    // UNKNOWN bleibt zugelassen: getSeasonSpecificScoresCollection(jahr, 'LD') kennt den
-    // Typ 'LD' nicht und liefert rwk_scores_<Jahr>_UNKNOWN. Die öffentlichen Tabellen
-    // (useRwkTabellenData, Filter "Luftdruck" enthält 'LD') lesen diese Collection.
-    // Sperrt man sie, schlägt die Luftdruck-Tabelle mit permission-denied fehl.
+    // 'LD' ergibt seit 3.4.0 ebenfalls _LD (vorher _UNKNOWN; diese Collection gibt es in der
+    // Datenbank nicht). VORAUSSETZUNG: Version 3.4.0 ist live, bevor diese Regeln veröffentlicht werden.
     function isScoresCollection(c) {
-      return c.matches('rwk_scores_[0-9]{4}_(KK|LD|KKP|UNKNOWN)');
+      return c.matches('rwk_scores_[0-9]{4}_(KK|LD|KKP)');
+    }
+
+    // Ergebnis eines Vereinsnutzers: Vereine tragen für die GANZE Liga ein, in der sie eine
+    // Mannschaft haben (auch die Gegner). Nachweis: meldendeTeamId = eigene Mannschaft in derselben Liga.
+    // Außerdem muss das Ergebnis zu seiner Mannschaft passen (Liga, Verein) und vom Nutzer selbst stammen.
+    function scoreVomVereinOk() {
+      let d = request.resource.data;
+      let team = get(/databases/$(database)/documents/rwk_teams/$(d.teamId)).data;
+      let eigene = get(/databases/$(database)/documents/rwk_teams/$(d.meldendeTeamId)).data;
+      return d.enteredByUserId == request.auth.uid &&
+             team.get('leagueId', null) == d.leagueId &&
+             team.get('clubId', '') == d.get('clubId', '') &&
+             eigene.get('leagueId', null) == d.leagueId &&
+             hasClubAccess(eigene.get('clubId', ''));
     }
 
     // Irgendeine Vereins-Rolle (oder Legacy) für diesen Verein?
@@ -233,15 +245,14 @@ service cloud.firestore {
 
     // RWK Scores nach Saison (rwk_scores_[seasonId])
     // VORSCHLAG F: Collection-Name auf echte Saison-Collections beschränkt.
-    // Die Einschränkung auf den eigenen Verein (clubId) aus dem Vorschlag ist bewusst NICHT
-    // übernommen: In der Ergebniserfassung sind alle Mannschaften der Liga wählbar,
-    // auch die des Gegners (shared-results-complete.tsx). Siehe Testbericht.
+    // Vereine dürfen für alle Mannschaften einer Liga eintragen, in der sie selbst eine Mannschaft
+    // haben (Rückmeldung RWK-Leitung 08.12.2026), nicht für fremde Ligen.
     match /{collection}/{score} {
       allow read: if isScoresCollection(collection);
       allow create: if isScoresCollection(collection) &&
                     isAuthenticated() &&
                     isValidRingCount(request.resource.data.totalRinge) &&
-                    (isSuperAdmin() || hasAnyClubOrKvRole());
+                    (isSuperAdmin() || isKmOrgaGlobal() || scoreVomVereinOk());
       allow update: if isScoresCollection(collection) && isSuperAdmin();
       allow delete: if isScoresCollection(collection) && isSuperAdmin();
     }

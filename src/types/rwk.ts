@@ -406,6 +406,8 @@ export interface PendingScoreEntry {
   totalRinge: number;
   scoreInputType: 'regular' | 'pre' | 'post';
   competitionYear: number;
+  /** Mannschaft des eintragenden Vereins in derselben Liga (Nachweis für die Datenbank-Regeln). */
+  meldendeTeamId?: string;
   // OCR-spezifische Felder
   isOCRGenerated?: boolean;
   ocrConfidence?: number;

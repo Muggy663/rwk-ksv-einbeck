@@ -105,13 +105,23 @@
 | F2-LD | F | Sportleiter A | Ergebnis in rwk_scores_2026_LD für eigenen Verein | ja | ja | ja | ok |
 | F2-KKP | F | Sportleiter A | Ergebnis in rwk_scores_2026_KKP für eigenen Verein | ja | ja | ja | ok |
 | F3 | F | Sportleiter A | Ergebnis in rwk_scores_2026_KK für Mannschaft eines FREMDEN Vereins (Gegner in der Liga). Checkliste: Nein; App braucht Ja (siehe Bericht) | ja | ja | ja (Checkliste: NEIN) | ok |
+| F13 | F | Sportleiter A | Sportleiter A trägt in Liga lg2 ein, in der Verein A keine Mannschaft hat (eigene Mannschaft tA liegt in lg1) | ja | NEIN | NEIN | ok |
+| F14 | F | Sportleiter A | Sportleiter A gibt fremde Mannschaft als eigene aus (meldendeTeamId = tB2 von Verein B) | ja | NEIN | NEIN | ok |
+| F15 | F | Sportleiter A | Ergebnis ohne meldendeTeamId (Vereinsnutzer) | ja | NEIN | NEIN | ok |
+| F16 | F | Sportleiter A | Ergebnis mit gefälschtem enteredByUserId | ja | NEIN | NEIN | ok |
+| F17 | F | Sportleiter A | Ergebnis: Liga im Ergebnis passt nicht zur Mannschaft | ja | NEIN | NEIN | ok |
+| F18 | F | Sportleiter A | Ergebnis: Verein im Ergebnis passt nicht zur Mannschaft | ja | NEIN | NEIN | ok |
+| F19 | F | Sportleiter A | Ergebnis für nicht vorhandene Mannschaft | ja | NEIN | NEIN | ok |
+| F20 | F | Sportleiter nur B | Sportleiter nur B trägt in lg1 für Verein A ein (eigene Mannschaft tB in lg1) | ja | ja | ja | ok |
+| F21 | F | Admin (admin@, email_verified) | Admin ohne meldendeTeamId | ja | ja | ja | ok |
 | F4 | F | angemeldet ohne Rollen | Ergebnis ohne Rolle (angemeldet) | NEIN | NEIN | NEIN | ok |
 | F5 | F | Sportleiter A | Ergebnis mit 601 Ringen | NEIN | NEIN | NEIN | ok |
 | F6 | F | nicht angemeldet | Ergebnis nicht angemeldet | NEIN | NEIN | NEIN | ok |
 | F7 | F | Sportleiter A | Sportleiter ändert Ergebnis (update) | NEIN | NEIN | NEIN | ok |
 | F8 | F | Admin (admin@, email_verified) | Admin ändert Ergebnis (update) | ja | ja | ja | ok |
 | F9 | F | nicht angemeldet | Lesen rwk_scores_2026_KK nicht angemeldet | ja | ja | ja | ok |
-| F10 | F | nicht angemeldet | rwk-tabellen (Luftdruck, öffentlich): getSeasonSpecificScoresCollection(2026,"LD") ergibt rwk_scores_2026_UNKNOWN, Lesen nicht angemeldet | ja | ja | ja | ok |
+| F10 | F | nicht angemeldet | rwk-tabellen (Luftdruck, öffentlich): getSeasonSpecificScoresCollection(2026,"LD") ergibt seit 3.4.0 rwk_scores_2026_LD, Lesen nicht angemeldet | ja | ja | ja | ok |
+| F10b | F | Sportleiter A | rwk_scores_2026_UNKNOWN (gibt es nicht) ist nicht mehr zugelassen | ja | NEIN | NEIN | ok |
 | F11 | F | nicht angemeldet | Lesen legacy rwk_scores nicht angemeldet | ja | ja | ja | ok |
 | F12 | F | nicht angemeldet | Lesen beliebiger Collection rwk_scores_evil nicht angemeldet | ja | NEIN | NEIN | ok |
 | E1-admin | App | Admin (admin@, email_verified) | Ergebnisse erfassen (shared-results): Batch Score rwk_scores_2026_KK, Schütze vorhanden | ja | ja | ja | ok |
@@ -132,6 +142,7 @@
 | E2-kmOrga | App | KM-Orga (kvRoles) | Ergebnisse erfassen (shared-results): Batch Score + fehlender Schütze automatisch angelegt (ohne clubId) | ja | ja | ja | ok |
 | E3 | App | Sportleiter A | Ergebnisse erfassen als Sportleiter A für Gegner-Mannschaft B (Liga-Spieltag) | ja | ja | ja | ok |
 | E4 | App | Mannschaftsführer A (clubRoles) | Ergebnisse erfassen: Batch mit 10 Scores (ein Commit) | ja | ja | ja | ok |
+| E9 | App | Sportleiter A | Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch | ja | ja | ja | ok |
 | E5 | App | Sportleiter A | Ergebnisse erfassen: Team ohne clubId (clubId "" im Score) | ja | ja | ja | ok |
 | E6 | App | Sportleiter A | Auto-Schütze mit beliebigem Zusatzfeld (Missbrauch) | ja | NEIN | NEIN | ok |
 | E7 | App | Sportleiter A | Auto-Schütze: bestehenden Schützen per set(merge) überschreiben (Name ändern) | ja | NEIN | NEIN | ok |

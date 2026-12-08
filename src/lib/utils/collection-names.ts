@@ -16,7 +16,10 @@ export function getSeasonSpecificScoresCollection(
   
   if (['KK', 'KKG'].includes(leagueType)) {
     normalizedDiscipline = 'KK';
-  } else if (['LG', 'LGA', 'LGS', 'LP', 'LPA'].includes(leagueType)) {
+  } else if (['LG', 'LGA', 'LGS', 'LP', 'LPA', 'LD'].includes(leagueType)) {
+    // 'LD' (Saison-Typ Luftdruck, auch im Tabellen-Filter) gehört ebenfalls hierher. Bisher ergab
+    // es rwk_scores_JAHR_UNKNOWN; diese Collection gibt es in der Datenbank nicht (geprüft 08.12.2026).
+    // Gleiche Gruppierung wie getDisciplineCategory in types/rwk.ts.
     // LGS (Luftgewehr Freihand) gehört zur Luftdruck-Kategorie und MUSS hier
     // gelistet sein – sonst landet ein LGS-Ergebnis in rwk_scores_JAHR_UNKNOWN
     // statt _LD und wäre für Tabellen und Statistik unauffindbar.

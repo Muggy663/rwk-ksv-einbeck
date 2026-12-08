@@ -59,6 +59,13 @@ export default function SharedResultsPage({
   const gewaehlteLigaTyp = availableLeaguesForSeason.find(l => l.id === selectedLeagueId)?.type;
   const anzahlDurchgaenge = getDisciplineCategory(gewaehlteLigaTyp as any) === 'LG' ? 4 : 5;
   const [allTeamsInSelectedLeague, setAllTeamsInSelectedLeague] = useState<Team[]>([]);
+  // Vereine tragen für die ganze Liga ein (auch den Gegner). Als Nachweis, dass der eigene Verein in
+  // dieser Liga mitschießt, wird eine eigene Mannschaft der Liga mitgespeichert (Admin: nicht nötig).
+  const meldendeTeam = (): { meldendeTeamId?: string } => {
+    if (userRole === 'admin' || !clubId) return {};
+    const eigene = allTeamsInSelectedLeague.find(t => t.clubId === clubId);
+    return eigene?.id ? { meldendeTeamId: eigene.id } : {};
+  };
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [allShootersFromDB, setAllShootersFromDB] = useState<Shooter[]>([]);
   const [shootersOfSelectedTeam, setShootersOfSelectedTeam] = useState<Shooter[]>([]);
@@ -568,6 +575,7 @@ export default function SharedResultsPage({
         teamId: result.teamId,
         teamName: result.teamName,
         clubId: allTeamsInSelectedLeague.find(t => t.id === result.teamId)?.clubId || '',
+        ...meldendeTeam(),
         shooterId: result.shooterId,
         shooterName: result.shooterName,
         shooterGender: 'unknown',
@@ -684,6 +692,7 @@ export default function SharedResultsPage({
       teamId: selectedTeamId,
       teamName: team.name,
       clubId: team.clubId || '',
+      ...meldendeTeam(),
       shooterId: selectedShooterId,
       shooterName: shooter.name,
       shooterGender: shooter.gender,

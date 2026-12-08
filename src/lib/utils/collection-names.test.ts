@@ -23,6 +23,8 @@ describe('getSeasonSpecificScoresCollection', () => {
     expect(getSeasonSpecificScoresCollection(2026, 'LGS')).toBe('rwk_scores_2026_LD'); // Freihand-Fix
     expect(getSeasonSpecificScoresCollection(2026, 'LP')).toBe('rwk_scores_2026_LD');  // Luftpistole-Fix
     expect(getSeasonSpecificScoresCollection(2026, 'LPA')).toBe('rwk_scores_2026_LD');
+    // Saison-Typ / Tabellen-Filter "Luftdruck" (bisher _UNKNOWN)
+    expect(getSeasonSpecificScoresCollection(2026, 'LD')).toBe('rwk_scores_2026_LD');
   });
 
   it('bildet den Collection-Namen mit dem übergebenen Jahr', () => {

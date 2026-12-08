@@ -69,7 +69,8 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 - **Ergebniseingabe**: Hinweis, dass die Zwischenliste 24 Stunden auf dem Gerät gesichert wird. Ergebnisse aus einer abgeschlossenen Saison werden angezeigt und lassen sich als Datei weitergeben oder verwerfen
 - Voller oder gesperrter Gerätespeicher bringt Design-Umschalter, Vereinsauswahl, Einführung und Hinweise nicht mehr zum Absturz; die Versionsprüfung lädt dann nicht endlos neu. Große HEIC-Fotos werden vor dem Hochladen verkleinert
 - Statistik: Einzelwertungen werden wie in der Tabelle gewertet; Ersatzschützen werden bei Verbindungsproblemen erneut geladen
-- Datenbank-Regeln: Vorschlag `firestore.rules.vorschlag` mit Tests im lokalen Emulator (`tests/firestore-rules`). Nicht veröffentlicht
+- Datenbank-Regeln: Vorschlag `firestore.rules.vorschlag` mit Tests im lokalen Emulator (`tests/firestore-rules`). Nicht veröffentlicht. Vereine dürfen darin Ergebnisse für alle Mannschaften einer Liga eintragen, in der sie selbst eine Mannschaft haben, aber nicht in fremden Ligen. Dazu speichert die Ergebniseingabe jetzt die eigene Mannschaft der Liga mit (`meldendeTeamId`)
+- Luftdruck: Der Tabellen-Filter fragte zusätzlich eine nicht vorhandene Sammlung `rwk_scores_<Jahr>_UNKNOWN` ab; jetzt einheitlich `_LD`
 ---
 ## Version 3.3.11 (23.11.2026)
 - **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben

@@ -10,7 +10,8 @@ import {
 
 export const CASES = [];
 function add(id, typ, area, desc, user, soll, op, extra = {}) {
-  CASES.push({ id, typ, area, desc, user, soll, op, ...extra });
+  const mitUid = (db, uid) => { UID = uid; return op(db, uid); };
+  CASES.push({ id, typ, area, desc, user, soll, op: mitUid, ...extra });
 }
 const A = 'ALLOW', D = 'DENY';
 
@@ -174,10 +175,12 @@ add('D24', 'app', 'D', 'login/page.tsx: logLoginEvent("blocked") nicht angemelde
   db => addDoc(collection(db, 'login_events'), { type: 'blocked', email: 'x@test.de', timestamp: Timestamp.now(), errorCode: 'auth/too-many-requests', userAgent: null }));
 
 // ------------------------------------------------------------------ F (rwk_scores_*)
+// UID wird vor jeder Operation auf den angemeldeten Nutzer gesetzt (siehe wrap unten)
+let UID = null;
 const score = (clubId = 'A', team = 'tA', extra = {}) => ({
   seasonId: 's1', seasonName: 'RWK 2026', leagueId: 'lg1', leagueName: 'Liga 1', leagueType: 'KK', teamId: team, teamName: 'x', clubId,
   shooterId: 'shA1', shooterName: 'Anna Alpha', shooterGender: 'female', durchgang: 2, totalRinge: 285, scoreInputType: 'regular',
-  competitionYear: 2026, enteredByUserId: 'u', enteredByUserName: 'n', entryTimestamp: serverTimestamp(), ...extra,
+  competitionYear: 2026, enteredByUserId: UID, enteredByUserName: 'n', entryTimestamp: serverTimestamp(), meldendeTeamId: 'tA', ...extra,
 });
 add('F1', 'sec', 'F', 'Anlegen in rwk_scores_test123', 'slA', D, db => addDoc(collection(db, 'rwk_scores_test123'), score()));
 add('F1b', 'sec', 'F', 'Anlegen in rwk_scores_evil (Admin)', 'admin', D, db => addDoc(collection(db, 'rwk_scores_evil'), score()));
@@ -187,14 +190,33 @@ for (const [suf] of [['KK'], ['LD'], ['KKP']]) {
 }
 add('F3', 'sec', 'F', 'Ergebnis in rwk_scores_2026_KK für Mannschaft eines FREMDEN Vereins (Gegner in der Liga). Checkliste: Nein; App braucht Ja (siehe Bericht)', 'slA', A,
   db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('B', 'tB')), { docSoll: D });
+add('F13', 'sec', 'F', 'Sportleiter A trägt in Liga lg2 ein, in der Verein A keine Mannschaft hat (eigene Mannschaft tA liegt in lg1)', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_LD'), score('B', 'tB2', { leagueId: 'lg2', leagueType: 'LP' })));
+add('F14', 'sec', 'F', 'Sportleiter A gibt fremde Mannschaft als eigene aus (meldendeTeamId = tB2 von Verein B)', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_LD'), score('C', 'tC2', { leagueId: 'lg2', leagueType: 'LP', meldendeTeamId: 'tB2' })));
+add('F15', 'sec', 'F', 'Ergebnis ohne meldendeTeamId (Vereinsnutzer)', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { meldendeTeamId: null })));
+add('F16', 'sec', 'F', 'Ergebnis mit gefälschtem enteredByUserId', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { enteredByUserId: 'u_admin' })));
+add('F17', 'sec', 'F', 'Ergebnis: Liga im Ergebnis passt nicht zur Mannschaft', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { leagueId: 'lg2', meldendeTeamId: 'tA' })));
+add('F18', 'sec', 'F', 'Ergebnis: Verein im Ergebnis passt nicht zur Mannschaft', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('B', 'tA')));
+add('F19', 'sec', 'F', 'Ergebnis für nicht vorhandene Mannschaft', 'slA', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'gibtsNicht')));
+add('F20', 'app', 'F', 'Sportleiter nur B trägt in lg1 für Verein A ein (eigene Mannschaft tB in lg1)', 'onlyB', A,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { meldendeTeamId: 'tB' })));
+add('F21', 'app', 'F', 'Admin ohne meldendeTeamId', 'admin', A,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { meldendeTeamId: null })));
 add('F4', 'sec', 'F', 'Ergebnis ohne Rolle (angemeldet)', 'noRoles', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score()));
 add('F5', 'sec', 'F', 'Ergebnis mit 601 Ringen', 'slA', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { totalRinge: 601 })));
 add('F6', 'sec', 'F', 'Ergebnis nicht angemeldet', 'anon', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score()));
 add('F7', 'sec', 'F', 'Sportleiter ändert Ergebnis (update)', 'slA', D, db => updateDoc(doc(db, 'rwk_scores_2026_KK/sc1'), { totalRinge: 300 }));
 add('F8', 'sec', 'F', 'Admin ändert Ergebnis (update)', 'admin', A, db => updateDoc(doc(db, 'rwk_scores_2026_KK/sc1'), { totalRinge: 290 }));
 add('F9', 'sec', 'F', 'Lesen rwk_scores_2026_KK nicht angemeldet', 'anon', A, db => getDocs(query(collection(db, 'rwk_scores_2026_KK'), limit(5))));
-add('F10', 'app', 'F', 'rwk-tabellen (Luftdruck, öffentlich): getSeasonSpecificScoresCollection(2026,"LD") ergibt rwk_scores_2026_UNKNOWN, Lesen nicht angemeldet', 'anon', A,
-  db => getDocs(query(collection(db, 'rwk_scores_2026_UNKNOWN'), limit(5))));
+add('F10', 'app', 'F', 'rwk-tabellen (Luftdruck, öffentlich): getSeasonSpecificScoresCollection(2026,"LD") ergibt seit 3.4.0 rwk_scores_2026_LD, Lesen nicht angemeldet', 'anon', A,
+  db => getDocs(query(collection(db, 'rwk_scores_2026_LD'), limit(5))));
+add('F10b', 'sec', 'F', 'rwk_scores_2026_UNKNOWN (gibt es nicht) ist nicht mehr zugelassen', 'slA', D, db => addDoc(collection(db, 'rwk_scores_2026_UNKNOWN'), score()));
 add('F11', 'app', 'F', 'Lesen legacy rwk_scores nicht angemeldet', 'anon', A, db => getDocs(query(collection(db, 'rwk_scores'), limit(5))));
 add('F12', 'sec', 'F', 'Lesen beliebiger Collection rwk_scores_evil nicht angemeldet', 'anon', D, db => getDocs(query(collection(db, 'rwk_scores_evil'), limit(5))));
 
@@ -223,7 +245,16 @@ add('E4', 'app', 'App', 'Ergebnisse erfassen: Batch mit 10 Scores (ein Commit)',
   for (let i = 0; i < 10; i++) batch.set(doc(collection(db, 'rwk_scores_2026_KK')), score('A', 'tA', { durchgang: 1 + (i % 5), shooterId: `x${i}` }));
   await batch.commit();
 });
-add('E5', 'app', 'App', 'Ergebnisse erfassen: Team ohne clubId (clubId "" im Score)', 'slA', A, ergebnisBatch('rwk_scores_2026_KK', false, '', 'tA'));
+add('E9', 'app', 'App', 'Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch', 'slA', A, async db => {
+  const batch = writeBatch(db);
+  const teams = ['tA', ...Array.from({ length: 8 }, (_, i) => `tL${i}`)];
+  for (const t of teams) {
+    const club = t === 'tA' ? 'A' : `V${t.slice(2)}`;
+    for (let k = 0; k < 3; k++) batch.set(doc(collection(db, 'rwk_scores_2026_KK')), score(club, t, { shooterId: `${t}_s${k}` }));
+  }
+  await batch.commit();
+});
+add('E5', 'app', 'App', 'Ergebnisse erfassen: Team ohne clubId (clubId "" im Score)', 'slA', A, ergebnisBatch('rwk_scores_2026_KK', false, '', 'tOhne'));
 add('E6', 'app', 'App', 'Auto-Schütze mit beliebigem Zusatzfeld (Missbrauch)', 'slA', D, async db => {
   await setDoc(doc(db, 'shooters', 'shNeu2'), { name: 'x', gender: 'unknown', createdAt: serverTimestamp(), createdBy: 'auto-from-scores', clubId: 'B', kmStartrechte: { KK: true } }, { merge: true });
 });

@@ -36,6 +36,13 @@ export const SEED = {
   rwk_teams: {
     tA: { name: 'A 1', clubId: 'A', competitionYear: 2026, leagueId: 'lg1', leagueType: 'KK', shooterIds: ['shA1'], captainName: '', captainEmail: '', captainPhone: '' },
     tB: { name: 'B 1', clubId: 'B', competitionYear: 2026, leagueId: 'lg1', leagueType: 'KK', shooterIds: ['shB1'], captainName: '', captainEmail: '', captainPhone: '' },
+    // Liga lg2: Verein A schießt dort NICHT mit
+    tB2: { name: 'B 2', clubId: 'B', competitionYear: 2026, leagueId: 'lg2', leagueType: 'LP', shooterIds: [], captainName: '', captainEmail: '', captainPhone: '' },
+    tC2: { name: 'C 2', clubId: 'C', competitionYear: 2026, leagueId: 'lg2', leagueType: 'LP', shooterIds: [], captainName: '', captainEmail: '', captainPhone: '' },
+    // Volle Liga lg1: 8 weitere Mannschaften verschiedener Vereine (Grenze von 20 Dokument-Abrufen je Batch)
+    ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`tL${i}`, { name: `L ${i}`, clubId: `V${i}`, competitionYear: 2026, leagueId: 'lg1', leagueType: 'KK', shooterIds: [] }])),
+    // Team ohne clubId in lg1
+    tOhne: { name: 'Ohne Verein', competitionYear: 2026, leagueId: 'lg1', leagueType: 'KK', shooterIds: [] },
   },
   km_meldungen: {
     mA: { clubId: 'A', jahr: 2026, status: 'offen' },
