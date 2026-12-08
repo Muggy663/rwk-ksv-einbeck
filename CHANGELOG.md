@@ -4,6 +4,12 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.1 (08.12.2026)
+- **🔢 Luftdruck wieder mit 5 Durchgängen**: In 3.4.0 wurden Luftdruck-Tabellen, Ergebniseingabe, Statistik und Saisonwechsel fälschlich auf 4 Durchgänge begrenzt (Grundlage war ein alter, falscher FAQ-Text). Dadurch fehlte in den Tabellen der 5. Durchgang samt seinen Ringen in der Summe, und er ließ sich nicht eintragen. Jetzt gelten für Luftdruck und Kleinkaliber wieder je 5 Durchgänge. Gespeicherte Ergebnisse waren nicht betroffen
+- „Fehlende Ergebnisse“ (Admin) rechnete schon länger bei Luftdruck mit 4 Durchgängen, jetzt ebenfalls 5. FAQ-Text korrigiert
+
+---
+
 ## Version 3.4.0 (08.12.2026)
 Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten Anwendung.
 
@@ -16,7 +22,7 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 **Ergebniseingabe**
 - **💾 Zwischenliste wird auf dem Gerät gesichert**: Noch nicht gespeicherte Ergebnisse gehen bei automatischer Abmeldung, Sperren des iPhones oder App-Neustart nicht mehr verloren und werden beim nächsten Öffnen wiederhergestellt
 - **👆 Kein doppeltes Speichern**: Der Speichern-Knopf ist ab dem ersten Tippen gesperrt
-- **🔢 Durchgänge je Liga**: Bei Luftdruck werden nur noch 4 Durchgänge angeboten (bisher 5, ein Ergebnis in „Durchgang 5“ tauchte nirgends auf)
+- ~~Durchgänge je Liga: bei Luftdruck nur 4 Durchgänge~~ (falsch, in 3.4.1 zurückgenommen)
 - Nach dem Speichern überschreibt die verspätete Aktualisierung nicht mehr die Mannschaftsliste einer inzwischen gewählten anderen Liga
 
 **Daten können nicht mehr versehentlich verloren gehen**
@@ -71,7 +77,7 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 - Statistik: Einzelwertungen werden wie in der Tabelle gewertet; Ersatzschützen werden bei Verbindungsproblemen erneut geladen
 - Datenbank-Regeln: Vorschlag `firestore.rules.vorschlag` mit Tests im lokalen Emulator (`tests/firestore-rules`). Nicht veröffentlicht. Vereine dürfen darin Ergebnisse für alle Mannschaften einer Liga eintragen, in der sie selbst eine Mannschaft haben, aber nicht in fremden Ligen. Dazu speichert die Ergebniseingabe jetzt die eigene Mannschaft der Liga mit (`meldendeTeamId`)
 - Luftdruck: Der Tabellen-Filter fragte zusätzlich eine nicht vorhandene Sammlung `rwk_scores_<Jahr>_UNKNOWN` ab; jetzt einheitlich `_LD`
-- Saisonwechsel (Auf-/Abstieg): Luftgewehr-Freihand-Mannschaften (LGS) wurden in der Kleinkaliber-Sammlung gesucht und kamen ohne Ergebnisse in die Platzierung; Luftdruck rechnete mit 5 statt 4 Durchgängen. Ersatzschützen werden einmal und mit Wiederholung geladen statt bei einem Fehler still leer
+- Saisonwechsel (Auf-/Abstieg): Luftgewehr-Freihand-Mannschaften (LGS) wurden in der Kleinkaliber-Sammlung gesucht und kamen ohne Ergebnisse in die Platzierung; Ersatzschützen werden einmal und mit Wiederholung geladen statt bei einem Fehler still leer
 - KM-Meldungen: Die Benachrichtigungs-Mail läuft im Hintergrund, das Ergebnis der Meldungen erscheint sofort
 ---
 ## Version 3.3.11 (23.11.2026)

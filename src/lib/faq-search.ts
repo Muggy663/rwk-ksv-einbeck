@@ -54,7 +54,7 @@ const faqDatabase: FAQItem[] = [
   {
     id: "durchgaenge-anzahl",
     question: "Wie viele Durchgänge gibt es?",
-    answer: "Bei Kleinkaliber werden 5 Durchgänge geschossen, bei Luftdruck-Disziplinen (LG, LP) sind es 4 Durchgänge.",
+    answer: "Bei Kleinkaliber und bei Luftdruck (LG, LP) werden je 5 Durchgänge geschossen.",
     section: "Allgemein",
     keywords: ["durchgänge", "5", "4", "kleinkaliber", "luftdruck", "lg", "lp"]
   },

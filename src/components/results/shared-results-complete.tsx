@@ -1,8 +1,8 @@
 "use client";
+import { bestimmeDurchgangszahl } from '@/app/rwk-tabellen/_lib/durchgaenge';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { speichereZwischenliste, ladeZwischenliste, archiviereZwischenliste, ladeArchivierteZwischenliste, loescheArchivierteZwischenliste, archivAlsText } from '@/lib/results/zwischenliste-speicher';
 import { browserDownload } from '@/lib/utils/share-or-download';
-import { getDisciplineCategory } from '@/types/rwk';
 import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,10 @@ interface SharedResultsPageProps {
   clubId?: string;
 }
 
+function bestimmeDurchgangszahlSicher(typ: string): number {
+  try { return bestimmeDurchgangszahl(typ); } catch { return 5; }
+}
+
 export default function SharedResultsPage({ 
   userRole, 
   backHref, 
@@ -57,7 +61,8 @@ export default function SharedResultsPage({
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   // Durchgänge je Liga: Luftdruck (LG-Gruppe) 4, Kleinkaliber 5 (muss NACH selectedLeagueId stehen)
   const gewaehlteLigaTyp = availableLeaguesForSeason.find(l => l.id === selectedLeagueId)?.type;
-  const anzahlDurchgaenge = getDisciplineCategory(gewaehlteLigaTyp as any) === 'LG' ? 4 : 5;
+  // Luftdruck und Kleinkaliber haben je 5 Durchgänge (gleiche Quelle wie die Tabellen)
+  const anzahlDurchgaenge = gewaehlteLigaTyp ? bestimmeDurchgangszahlSicher(gewaehlteLigaTyp) : 5;
   const [allTeamsInSelectedLeague, setAllTeamsInSelectedLeague] = useState<Team[]>([]);
   // Vereine tragen für die ganze Liga ein (auch den Gegner). Als Nachweis, dass der eigene Verein in
   // dieser Liga mitschießt, wird eine eigene Mannschaft der Liga mitgespeichert (Admin: nicht nötig).

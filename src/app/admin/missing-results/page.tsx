@@ -1,5 +1,6 @@
 "use client";
 
+import { bestimmeDurchgangszahl } from '@/app/rwk-tabellen/_lib/durchgaenge';
 import { useState, useEffect } from 'react';
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -124,8 +125,8 @@ export default function MissingResultsPage() {
       if (!selectedLeagueData) {
         throw new Error('Liga-Daten nicht gefunden');
       }
-      const fourRoundDisciplines = ['LG', 'LGA', 'LP', 'LPA'];
-      const rounds = fourRoundDisciplines.includes(selectedLeagueData.type) ? 4 : 5;
+      // Gleiche Quelle wie Tabellen und Ergebniseingabe (Luftdruck und Kleinkaliber: 5 Durchgänge)
+      const rounds = bestimmeDurchgangszahl(selectedLeagueData.type);
       setNumRounds(rounds);
 
       // Scores aus der saison-spezifischen Collection; kein stiller Rückfall auf rwk_scores
