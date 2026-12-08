@@ -141,7 +141,7 @@ export async function POST(request: NextRequest) {
       
       if (!schuetze || !disziplin) {
         const vLuecke = schuetze ? getShooterClubId(schuetze) : undefined;
-        if (vLuecke) datenLuecke.add(`${vLuecke}__${meldung.disziplinId}`);
+        if (vLuecke && (auth.isOrga || auth.clubIds.includes(vLuecke))) datenLuecke.add(`${vLuecke}__${meldung.disziplinId}`);
         ueberspringe(schuetze, String(meldung.schuetzeId), !schuetze ? 'Schütze nicht gefunden' : 'Disziplin nicht gefunden');
         continue;
       }

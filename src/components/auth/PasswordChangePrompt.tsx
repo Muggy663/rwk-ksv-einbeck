@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -30,7 +31,7 @@ export function PasswordChangePrompt() {
     if (!user?.uid) return;
     
     try {
-      const passwordChanged = localStorage.getItem(`${PASSWORD_CHANGED_KEY_PREFIX}${user.uid}`);
+      const passwordChanged = speicherLesen(`${PASSWORD_CHANGED_KEY_PREFIX}${user.uid}`);
       setPasswordChanged(!!passwordChanged);
       
       // Nicht mehr automatisch öffnen
@@ -86,7 +87,7 @@ export function PasswordChangePrompt() {
       
       // Erfolg speichern
       try {
-        localStorage.setItem(`${PASSWORD_CHANGED_KEY_PREFIX}${user.uid}`, 'true');
+        speicherSchreiben(`${PASSWORD_CHANGED_KEY_PREFIX}${user.uid}`, 'true');
       } catch (storageError) {
         logError('Fehler beim Speichern in localStorage:', storageError);
         // Trotzdem fortfahren, da das Passwort erfolgreich geändert wurde

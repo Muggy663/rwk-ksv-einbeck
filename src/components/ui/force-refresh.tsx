@@ -1,4 +1,5 @@
 "use client";
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import { useEffect } from 'react';
 import { logDebug } from '@/lib/utils/secure-logger';
 
@@ -6,7 +7,7 @@ export function ForceRefresh() {
   useEffect(() => {
     // Version automatisch aus Build-Zeit generieren
     const currentVersion = process.env.NEXT_PUBLIC_BUILD_ID || '1.8.1';
-    const storedVersion = localStorage.getItem('app_version');
+    const storedVersion = speicherLesen('app_version');
     
     if (storedVersion !== currentVersion) {
       logDebug(`Version Update: ${storedVersion} → ${currentVersion}`);
@@ -25,8 +26,8 @@ export function ForceRefresh() {
         });
       }
       
-      // Neue Version speichern
-      localStorage.setItem('app_version', currentVersion);
+      // Neue Version speichern. Ist der Speicher nicht beschreibbar, NICHT neu laden (sonst Endlosschleife)
+      if (!speicherSchreiben('app_version', currentVersion)) return;
       
       // Hard Reload mit Cache-Bypass
       setTimeout(() => {

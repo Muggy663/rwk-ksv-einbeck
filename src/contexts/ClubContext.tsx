@@ -5,6 +5,7 @@
 // Nutzt die zentrale Ableitung deriveUserClubIds und EINEN localStorage-Key.
 // VereinContext und KMContext docken intern hier an (behalten aber ihre Hook-Namen).
 
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { useAuth } from '@/hooks/use-auth';
@@ -60,7 +61,7 @@ export function ClubProvider({ children }: ClubProviderProps) {
     (clubId: string) => {
       setActiveClubIdState(clubId);
       if (typeof window !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, clubId);
+        speicherSchreiben(STORAGE_KEY, clubId);
       }
     },
     []
@@ -113,7 +114,7 @@ export function ClubProvider({ children }: ClubProviderProps) {
 
         // Aktiven Verein bestimmen: gespeicherten Wert bevorzugen, sonst ersten.
         const saved =
-          typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+          typeof window !== 'undefined' ? speicherLesen(STORAGE_KEY) : null;
         if (saved && ids.includes(saved)) {
           setActiveClubIdState(saved);
         } else if (ids.length > 0) {

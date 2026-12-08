@@ -5,6 +5,7 @@
 // 2) schließt automatisch das RWK-Meldefenster, wenn der Meldeschluss vorbei ist
 //    (Status "Anmeldung möglich" -> "Vorbereitung") und meldet dies dem RWK-Leiter.
 // Absicherung über CRON_SECRET (Vercel sendet automatisch Authorization: Bearer $CRON_SECRET).
+import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { createHash, timingSafeEqual } from 'crypto';
@@ -293,7 +294,7 @@ async function oeffneFaelligeRwkFenster(
         for (let i = 0; i < empfaenger.length; i += batchSize) {
           const batch = empfaenger.slice(i, i + batchSize);
           try {
-            await resend.emails.send({
+            await resendSenden(resend, {
               from: RESEND_FROM,
               to: [RESEND_REPLY_TO],
               bcc: batch.map((e) => e.email),
@@ -408,7 +409,7 @@ async function schliesseAbgelaufeneRwkFenster(jetzt: Date, resend: Resend): Prom
           `3. Saison anschließend auf "Laufend" setzen:\r\n` +
           `   https://rwk-einbeck.de/admin/seasons`;
         try {
-          await resend.emails.send({
+          await resendSenden(resend, {
             from: RESEND_FROM,
             to: [RESEND_REPLY_TO],
             subject: `✅ Meldefenster geschlossen: ${name} (${mannschaften} Mannschaften)`,
@@ -522,7 +523,7 @@ export async function GET(request: NextRequest) {
       for (let i = 0; i < zielEmpfaenger.length; i += batchSize) {
         const batch = zielEmpfaenger.slice(i, i + batchSize);
         try {
-          await resend.emails.send({
+          await resendSenden(resend, {
             from: RESEND_FROM,
             to: [RESEND_REPLY_TO],
             bcc: batch.map((e) => e.email),

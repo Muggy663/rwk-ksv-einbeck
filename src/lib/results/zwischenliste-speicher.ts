@@ -98,3 +98,19 @@ export function ladeArchivierteZwischenliste(uid: string, speicher: Speicher | n
     return [];
   }
 }
+
+export function loescheArchivierteZwischenliste(uid: string, speicher: Speicher | null = standardSpeicher()): void {
+  if (!speicher || !uid) return;
+  try {
+    speicher.removeItem(ARCHIV_PREFIX + uid);
+  } catch {
+    // ignorieren
+  }
+}
+
+/** Lesbare Liste der archivierten Ergebnisse (zum Weitergeben an den RWK-Leiter). */
+export function archivAlsText(eintraege: PendingScoreEntry[]): string {
+  const zeilen = eintraege.map(e =>
+    [e.seasonName, e.leagueName, e.teamName, e.shooterName, `DG ${e.durchgang}`, `${e.totalRinge} Ringe`].filter(Boolean).join(' | '));
+  return ['Nicht gespeicherte RWK-Ergebnisse (auf dem Gerät gesichert)', '', ...zeilen, '', `Anzahl: ${eintraege.length}`].join('\n');
+}

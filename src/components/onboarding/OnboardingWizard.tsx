@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import React, { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from '@/components/ui/button';
@@ -32,7 +33,7 @@ export function OnboardingWizard() {
     if (!user?.uid) return;
     
     try {
-      const onboardingCompleted = localStorage.getItem(`${ONBOARDING_COMPLETED_KEY_PREFIX}${user.uid}`);
+      const onboardingCompleted = speicherLesen(`${ONBOARDING_COMPLETED_KEY_PREFIX}${user.uid}`);
       setHasSeenOnboarding(!!onboardingCompleted);
       
       // Automatisch öffnen, wenn der Benutzer neu ist und das Onboarding noch nicht gesehen hat
@@ -145,7 +146,7 @@ export function OnboardingWizard() {
   const handleComplete = () => {
     if (user?.uid) {
       try {
-        localStorage.setItem(`${ONBOARDING_COMPLETED_KEY_PREFIX}${user.uid}`, 'true');
+        if (!speicherSchreiben(`${ONBOARDING_COMPLETED_KEY_PREFIX}${user.uid}`, 'true')) setStorageError(true);
         setHasSeenOnboarding(true);
       } catch (error) {
         logError('Fehler beim Speichern in localStorage:', error);

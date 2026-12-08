@@ -13,11 +13,24 @@ import { logError } from '@/lib/utils/secure-logger';
  *
  * @returns 'shared' | 'downloaded' – wie die Datei bereitgestellt wurde.
  */
-export async function shareOrDownloadBlob(
+export function shareOrDownloadBlob(
   blob: Blob,
   filename: string,
   mimeType: string = blob.type || 'application/octet-stream',
 ): Promise<'shared' | 'downloaded'> {
+  return nacheinander(() => bereitstellen(blob, filename, mimeType));
+}
+
+// Mehrere Dateien direkt hintereinander (z. B. Urkunden in einer Schleife): Teilen-Menüs dürfen
+// nicht gleichzeitig offen sein, sonst scheitern alle außer dem ersten. Daher nacheinander.
+let kette: Promise<unknown> = Promise.resolve();
+function nacheinander<T>(fn: () => Promise<T>): Promise<T> {
+  const lauf = kette.then(fn, fn);
+  kette = lauf.catch(() => undefined);
+  return lauf;
+}
+
+async function bereitstellen(blob: Blob, filename: string, mimeType: string): Promise<'shared' | 'downloaded'> {
   const isNativeApp =
     typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 
@@ -36,27 +49,37 @@ export async function shareOrDownloadBlob(
       // Fällt unten auf den Web-Weg zurück.
     }
   }
-  return browserDownload(blob, filename, mimeType);
+  return webBereitstellen(blob, filename, mimeType);
 }
 
 /**
  * Web-Weg ohne Capacitor: auf dem iPhone als Homescreen-App über das Teilen-Menü,
  * sonst klassischer Download über ein <a download>.
  */
-export async function browserDownload(
+export function browserDownload(
   blob: Blob,
   filename: string,
   mimeType: string = blob.type || 'application/octet-stream',
 ): Promise<'shared' | 'downloaded'> {
+  return nacheinander(() => webBereitstellen(blob, filename, mimeType));
+}
+
+async function webBereitstellen(blob: Blob, filename: string, mimeType: string): Promise<'shared' | 'downloaded'> {
   if (istIosHomescreenApp() && typeof File !== 'undefined' && navigator.canShare && navigator.share) {
     const datei = new File([blob], filename, { type: mimeType });
     if (navigator.canShare({ files: [datei] })) {
+      // Das Teilen-Menü braucht einen frischen Fingertipp. Nach längerer Erzeugung (PDF, Bilder)
+      // ist der verbraucht: dann einen Knopf zum Antippen anbieten statt still zu scheitern.
+      const aktiv = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive;
+      if (aktiv === false) return teilenPerKnopf(datei);
       try {
         await navigator.share({ files: [datei], title: filename });
         return 'shared';
       } catch (error) {
+        const name = (error as DOMException)?.name;
         // Nutzer hat das Teilen-Menü geschlossen: kein Ersatz-Download hinterher
-        if ((error as DOMException)?.name === 'AbortError') return 'shared';
+        if (name === 'AbortError') return 'shared';
+        if (name === 'NotAllowedError') return teilenPerKnopf(datei);
         logError('Teilen auf dem iPhone fehlgeschlagen, versuche Download-Fallback:', error);
       }
     }
@@ -70,6 +93,48 @@ export async function browserDownload(
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return 'downloaded';
+}
+
+/** Zeigt unten einen Knopf „Datei teilen“; erst der Fingertipp öffnet das Teilen-Menü. */
+function teilenPerKnopf(datei: File): Promise<'shared' | 'downloaded'> {
+  return new Promise(resolve => {
+    const leiste = document.createElement('div');
+    leiste.setAttribute('role', 'dialog');
+    leiste.setAttribute('aria-label', 'Datei bereit');
+    leiste.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:100003;display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:12px;background:#111827;color:#fff;font:15px/1.3 system-ui,-apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3)';
+    const text = document.createElement('span');
+    text.textContent = `Datei bereit: ${datei.name}`;
+    text.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    const teilen = document.createElement('button');
+    teilen.type = 'button';
+    teilen.textContent = 'Teilen / Sichern';
+    teilen.style.cssText = 'padding:8px 12px;border-radius:8px;border:0;background:#2563eb;color:#fff;font:inherit;font-weight:600';
+    const zu = document.createElement('button');
+    zu.type = 'button';
+    zu.textContent = '✕';
+    zu.setAttribute('aria-label', 'Schließen');
+    zu.style.cssText = 'padding:8px 10px;border-radius:8px;border:0;background:transparent;color:#fff;font:inherit';
+    let fertig = false;
+    const ende = (ergebnis: 'shared' | 'downloaded') => {
+      if (fertig) return;
+      fertig = true;
+      clearTimeout(zeit);
+      leiste.remove();
+      resolve(ergebnis);
+    };
+    const zeit = setTimeout(() => ende('shared'), 120_000);
+    teilen.onclick = async () => {
+      try {
+        await navigator.share({ files: [datei], title: datei.name });
+      } catch (error) {
+        if ((error as DOMException)?.name !== 'AbortError') logError('Teilen auf dem iPhone fehlgeschlagen:', error);
+      }
+      ende('shared');
+    };
+    zu.onclick = () => ende('shared');
+    leiste.append(text, teilen, zu);
+    document.body.appendChild(leiste);
+  });
 }
 
 function blobToBase64(blob: Blob): Promise<string> {

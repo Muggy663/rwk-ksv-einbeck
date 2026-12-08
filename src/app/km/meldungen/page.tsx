@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { logError, logDebug } from '@/lib/utils/secure-logger';
+import { logError, logDebug, logWarn } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -179,6 +179,31 @@ function KMMeldungenContent() {
       try { body = await res.json(); } catch { /* keine JSON-Antwort */ }
       return { status: res.status, body };
     });
+    // Eine Sammel-Mail an den RWK-Leiter für alle gespeicherten Meldungen (im Hintergrund, blockiert nichts)
+    const gespeichert = gesendet.filter(r => r.status === 'ok').map(r => ({ schuetzeId: r.eintrag.schuetzeId, disziplinId: r.eintrag.disziplinId }));
+    if (gespeichert.length > 0) {
+      // Abwarten, damit ein Fehlschlag sichtbar wird (die Meldungen selbst sind bereits gespeichert)
+      let benachrichtigt = false;
+      try {
+        const r = await authFetch('/api/km/meldungen/benachrichtigung', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ saisonId: selectedSaison, eintraege: gespeichert }),
+          keepalive: true
+        });
+        benachrichtigt = r.ok;
+        if (!r.ok) logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', r.status);
+      } catch (err) {
+        logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', err instanceof Error ? err.message : String(err));
+      }
+      if (!benachrichtigt) {
+        toast({
+          title: 'Meldungen gespeichert',
+          description: 'Die Benachrichtigungs-Mail an den RWK-Leiter konnte nicht verschickt werden. Die Meldungen sind trotzdem vollständig gespeichert.',
+          duration: 8000
+        });
+      }
+    }
     return [...gesendet, ...gesperrt];
   };
 

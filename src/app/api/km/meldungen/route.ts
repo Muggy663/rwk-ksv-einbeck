@@ -1,9 +1,8 @@
 // src/app/api/km/meldungen/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { logError, logWarn, logInfo, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logError, logWarn, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { sendKMMeldungNotificationEmail } from '@/lib/services/email-notification-service';
 import { requireKMAuth, requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 import { pruefeMeldungsZugriff } from '@/lib/km/meldung-rechte';
 import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
@@ -162,32 +161,7 @@ export async function POST(request: NextRequest) {
       throw createError;
     }
 
-    // E-Mail-Benachrichtigung senden
-    try {
-      // Hole Schützen-Daten für die E-Mail
-      const schuetzeDoc = await adminDb.collection('shooters').doc(schuetzeId).get();
-      const schuetzeName = schuetzeDoc.exists ? schuetzeDoc.data()?.name || 'Unbekannt' : 'Unbekannt';
-      
-      // Hole Disziplin-Daten
-      const disziplinDoc = await adminDb.collection('km_disziplinen').doc(disziplinId).get();
-      const disziplinName = disziplinDoc.exists ? disziplinDoc.data()?.name || 'Unbekannt' : 'Unbekannt';
-      
-      await sendKMMeldungNotificationEmail({
-        schuetzeName,
-        disziplinName,
-        lmTeilnahme: !!lmTeilnahme,
-        anmerkung: anmerkung || '',
-        vmErgebnis: vmErgebnis || null,
-        gemeldeteVon,
-        jahr: aktivesJahr,
-        timestamp: new Date()
-      });
-      
-      logInfo(`KM-Meldung E-Mail gesendet: ${schuetzeName} - ${disziplinName}`);
-    } catch (emailError) {
-      logError('Fehler beim Senden der KM-Meldung E-Mail:', emailError);
-      // E-Mail-Fehler nicht an Client weiterleiten - Meldung ist trotzdem gespeichert
-    }
+    // Die Mail an den RWK-Leiter geht gesammelt je Absenden über /api/km/meldungen/benachrichtigung
 
     return NextResponse.json({
       success: true,

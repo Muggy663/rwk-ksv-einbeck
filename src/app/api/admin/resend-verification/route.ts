@@ -1,3 +1,4 @@
+import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase/admin';
 import { requireAdmin } from '@/lib/auth/api-auth';
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest) {
 
     const verificationLink = await adminAuth.generateEmailVerificationLink(email);
 
-    await resend.emails.send({
+    await resendSenden(resend, {
       from: process.env.RESEND_FROM_EMAIL || 'noreply@rwk-einbeck.de',
       to: email,
       subject: 'E-Mail bestätigen – RWK Einbeck',

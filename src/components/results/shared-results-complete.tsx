@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { speichereZwischenliste, ladeZwischenliste, archiviereZwischenliste } from '@/lib/results/zwischenliste-speicher';
+import { speichereZwischenliste, ladeZwischenliste, archiviereZwischenliste, ladeArchivierteZwischenliste, loescheArchivierteZwischenliste, archivAlsText } from '@/lib/results/zwischenliste-speicher';
+import { browserDownload } from '@/lib/utils/share-or-download';
 import { getDisciplineCategory } from '@/types/rwk';
 import { logError, logWarn, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -122,6 +123,12 @@ export default function SharedResultsPage({
   useEffect(() => { fetchMasterData(); }, [fetchMasterData]);
   useEffect(() => {setSelectedLeagueId(''); setSelectedTeamId(''); setSelectedShooterId(''); setSelectedRound(''); setPendingScores([]); setJustSavedScoreIdentifiers([]); setExistingScoresForTeamAndRound([]); }, [selectedSeasonId]);
 
+  // Archivierte Ergebnisse (abgeschlossene Saison) anzeigen, bis sie weitergegeben oder verworfen sind
+  const [archiv, setArchiv] = useState<PendingScoreEntry[]>([]);
+  useEffect(() => {
+    setArchiv(user?.uid ? ladeArchivierteZwischenliste(user.uid) : []);
+  }, [user?.uid]);
+
   // Zwischenliste aus dem Gerät wiederherstellen (nach Abmeldung, App-Neustart oder Absturz).
   // Muss NACH dem Effekt oben stehen: Der leert die Liste bei Saisonwechsel, dieser füllt sie danach.
   useEffect(() => {
@@ -140,10 +147,11 @@ export default function SharedResultsPage({
       // Saison läuft nicht mehr: nicht wiederherstellen, aber ins Archiv verschieben,
       // damit neue Eingaben die alte Sicherung nicht überschreiben.
       archiviereZwischenliste(user.uid);
+      setArchiv(ladeArchivierteZwischenliste(user.uid));
       wiederhergestelltFuerRef.current = user.uid;
       toast({
         title: 'Nicht gespeicherte Ergebnisse gefunden',
-        description: 'Sie gehören zu einer Saison, die nicht mehr läuft. Bitte den RWK-Leiter informieren.',
+        description: 'Sie gehören zu einer Saison, die nicht mehr läuft. Sie stehen unten und lassen sich als Datei an den RWK-Leiter weitergeben.',
         variant: 'destructive',
       });
       return;
@@ -1644,10 +1652,39 @@ export default function SharedResultsPage({
 
 
 
+      {archiv.length > 0 && user?.uid && (
+        <Card className="shadow-md mt-6 border-amber-400">
+          <CardHeader><CardTitle className="text-base">Nicht gespeicherte Ergebnisse aus einer abgeschlossenen Saison ({archiv.length})</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Diese Ergebnisse wurden auf diesem Gerät gesichert, aber nie gespeichert. Die Saison läuft nicht mehr,
+              deshalb können sie hier nicht mehr eingetragen werden. Bitte als Datei an den RWK-Leiter weitergeben.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => {
+                const blob = new Blob([archivAlsText(archiv)], { type: 'text/plain;charset=utf-8' });
+                void browserDownload(blob, 'nicht-gespeicherte-ergebnisse.txt', 'text/plain');
+              }}>Als Datei sichern</Button>
+              <Button variant="ghost" onClick={() => {
+                if (!window.confirm('Die gesicherten Ergebnisse endgültig von diesem Gerät löschen?')) return;
+                loescheArchivierteZwischenliste(user.uid);
+                setArchiv([]);
+              }}>Verwerfen</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {pendingScores.length > 0 && (
         <Card className="shadow-md mt-6">
           <CardHeader><CardTitle>Vorgemerkte Ergebnisse ({pendingScores.length})</CardTitle></CardHeader>
           <CardContent>
+            {/* Ehrlicher Hinweis zur Gerätesicherung (siehe zwischenliste-speicher.ts: 24 Stunden) */}
+            <p className="mb-4 text-xs text-muted-foreground">
+              Noch nicht gespeichert. Die Liste wird 24 Stunden auf diesem Gerät gesichert und bei einer Abmeldung
+              wiederhergestellt. Im privaten Modus oder wenn der Browser Websitedaten löscht, geht sie verloren.
+              Bitte zeitnah mit „Ergebnisse speichern“ übertragen.
+            </p>
             {/* Warnung für automatisch erkannte Einträge */}
             {pendingScores.some(p => p.isOCRGenerated) && (
               <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/30 border-l-4 border-amber-400 dark:border-amber-500">

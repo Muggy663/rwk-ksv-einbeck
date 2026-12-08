@@ -1,0 +1,4 @@
+node_modules
+ergebnis/*.json
+firestore-debug.log
+*-debug.log

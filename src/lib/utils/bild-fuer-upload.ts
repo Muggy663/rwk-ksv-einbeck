@@ -8,6 +8,16 @@ export function istHeic(datei: Pick<File, 'type' | 'name'>): boolean {
   return /\.(heic|heif)$/i.test(datei.name || '');
 }
 
+export const MAX_KANTE = 4096;
+
+/** Verkleinert proportional, sodass die lange Seite höchstens MAX_KANTE Pixel hat. */
+export function zielGroesse(breite: number, hoehe: number, max: number = MAX_KANTE): { breite: number; hoehe: number } {
+  const lang = Math.max(breite, hoehe);
+  if (lang <= max || lang === 0) return { breite, hoehe };
+  const f = max / lang;
+  return { breite: Math.round(breite * f), hoehe: Math.round(hoehe * f) };
+}
+
 export function jpegName(name: string): string {
   const basis = (name || 'bild').replace(/\.[^./\\]+$/, '');
   return `${basis}.jpg`;
@@ -46,12 +56,15 @@ export async function bildFuerUpload(datei: File, qualitaet = 0.9): Promise<File
   } catch {
     throw new Error('Das Foto ist im HEIC-Format und kann in diesem Browser nicht umgewandelt werden. Bitte als JPEG speichern oder direkt mit der Kamera aufnehmen.');
   }
+  // iOS begrenzt die Canvas-Fläche (rund 16 Megapixel); 48-MP-Fotos würden leer bleiben.
+  // Für die Bilderkennung reichen 4096 Pixel an der langen Seite.
+  const { breite, hoehe } = zielGroesse(bild.width, bild.height);
   const canvas = document.createElement('canvas');
-  canvas.width = bild.width;
-  canvas.height = bild.height;
+  canvas.width = breite;
+  canvas.height = hoehe;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Das Foto konnte nicht umgewandelt werden.');
-  ctx.drawImage(bild, 0, 0);
+  ctx.drawImage(bild, 0, 0, breite, hoehe);
   if ('close' in bild && typeof (bild as ImageBitmap).close === 'function') (bild as ImageBitmap).close();
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', qualitaet));
   if (!blob) throw new Error('Das Foto konnte nicht umgewandelt werden.');

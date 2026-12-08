@@ -1,0 +1,15 @@
+{
+  "name": "rwk-firestore-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Rules-Tests fuer firestore.rules und firestore.rules.vorschlag (nur Emulator, Demo-Projekt)",
+  "scripts": {
+    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File test.ps1"
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}
+

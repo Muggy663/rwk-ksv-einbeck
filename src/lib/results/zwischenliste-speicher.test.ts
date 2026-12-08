@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { speichereZwischenliste, ladeZwischenliste, loescheZwischenliste, archiviereZwischenliste, ladeArchivierteZwischenliste } from './zwischenliste-speicher';
+import { speichereZwischenliste, ladeZwischenliste, loescheZwischenliste, archiviereZwischenliste, ladeArchivierteZwischenliste, loescheArchivierteZwischenliste, archivAlsText } from './zwischenliste-speicher';
 
 class SpeicherAttrappe {
   private daten = new Map<string, string>();
@@ -28,6 +28,16 @@ describe('zwischenliste-speicher', () => {
     expect(ladeArchivierteZwischenliste('u1', speicher)).toHaveLength(1);
     archiviereZwischenliste('u1', speicher);
     expect(ladeArchivierteZwischenliste('u1', speicher).map(e => e.tempId)).toEqual(['1', '2']);
+  });
+
+  it('Archiv als Text und löschen', () => {
+    speichereZwischenliste('u1', [{ ...eintrag('1'), seasonName: 'RWK 2025', leagueName: 'Kreisliga', teamName: 'SV A I', shooterName: 'Max' }], speicher);
+    archiviereZwischenliste('u1', speicher);
+    const text = archivAlsText(ladeArchivierteZwischenliste('u1', speicher));
+    expect(text).toContain('RWK 2025 | Kreisliga | SV A I | Max | DG 1 | 280 Ringe');
+    expect(text).toContain('Anzahl: 1');
+    loescheArchivierteZwischenliste('u1', speicher);
+    expect(ladeArchivierteZwischenliste('u1', speicher)).toEqual([]);
   });
 
   it('leere Liste entfernt den Eintrag', () => {

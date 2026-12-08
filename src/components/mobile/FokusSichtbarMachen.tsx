@@ -9,7 +9,7 @@
 // 3. Homescreen-App: 100dvh ist beim Kaltstart oft zu klein (Streifen unten) -> dort 100vh verwenden.
 // 4. Homescreen-App: Nach dem ersten Schließen der Tastatur bleibt die Höhe manchmal zu klein
 //    -> App-Hülle kurz neu vermessen lassen.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { scrollVersatzFuerFeld, viewportHaengt } from '@/lib/utils/ios-viewport';
 
@@ -18,11 +18,52 @@ const TEXTFELD = 'input:not([type=checkbox]):not([type=radio]):not([type=file]):
 export function FokusSichtbarMachen() {
   const pfad = usePathname();
 
-  // Seitenwechsel: Inhaltsbereich nach oben (das Dokument selbst scrollt nicht, daher macht Next das nicht)
+  // Seitenwechsel: Das Dokument selbst scrollt nicht (nur #app-scroll), daher übernimmt Next das nicht.
+  // Neue Seite: nach oben. Zurück/Vor (Browser-Pfeil, Wischgeste): letzte Position der Seite wiederherstellen.
+  const positionen = useRef(new Map<string, number>());
+  const aktuellerPfad = useRef<string | null>(null);
+  const zurueck = useRef(false);
   useEffect(() => {
+    const beiHistorie = () => { zurueck.current = true; };
+    const bereich = document.getElementById('app-scroll');
+    const beiScroll = () => {
+      // Während des Wechsels gehört die Position noch zur alten Seite: nicht unter dem neuen Pfad merken
+      if (!bereich || aktuellerPfad.current !== window.location.pathname) return;
+      positionen.current.set(aktuellerPfad.current, bereich.scrollTop);
+    };
+    window.addEventListener('popstate', beiHistorie);
+    bereich?.addEventListener('scroll', beiScroll, { passive: true });
+    return () => {
+      window.removeEventListener('popstate', beiHistorie);
+      bereich?.removeEventListener('scroll', beiScroll);
+    };
+  }, []);
+  useEffect(() => {
+    aktuellerPfad.current = pfad;
+    const istZurueck = zurueck.current;
+    zurueck.current = false;
     if (window.location.hash) return;
     const bereich = document.getElementById('app-scroll');
-    if (bereich) bereich.scrollTop = 0;
+    if (!bereich) return;
+    const ziel = istZurueck ? (positionen.current.get(pfad) ?? 0) : 0;
+    if (ziel === 0) { bereich.scrollTop = 0; return; }
+    // Inhalte laden oft nach: wiederholt versuchen, bis die Seite hoch genug ist (max. 1,5 s)
+    const start = performance.now();
+    let frame = 0;
+    let abgebrochen = false;
+    const abbrechen = () => { abgebrochen = true; };
+    const ereignisse = ['touchstart', 'wheel', 'pointerdown', 'keydown'] as const;
+    ereignisse.forEach(e => bereich.addEventListener(e, abbrechen, { passive: true, once: true }));
+    const versuch = () => {
+      if (abgebrochen) return; // Nutzer scrollt selbst: nicht dagegen arbeiten
+      bereich.scrollTop = ziel;
+      if (Math.abs(bereich.scrollTop - ziel) > 2 && performance.now() - start < 1500) frame = requestAnimationFrame(versuch);
+    };
+    versuch();
+    return () => {
+      cancelAnimationFrame(frame);
+      ereignisse.forEach(e => bereich.removeEventListener(e, abbrechen));
+    };
   }, [pfad]);
 
   useEffect(() => {

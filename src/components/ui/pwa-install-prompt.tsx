@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -39,12 +40,12 @@ export function PWAInstallPrompt() {
 
   const handleDismiss = () => {
     setShowPrompt(false);
-    localStorage.setItem('pwa-install-dismissed', 'true');
+    speicherSchreiben('pwa-install-dismissed', 'true');
   };
 
   // Nicht anzeigen wenn bereits dismissed oder installiert
   if (!showPrompt || 
-      localStorage.getItem('pwa-install-dismissed') === 'true' ||
+      speicherLesen('pwa-install-dismissed') === 'true' ||
       window.matchMedia('(display-mode: standalone)').matches) {
     return null;
   }

@@ -1,5 +1,6 @@
 // src/components/ui/install-prompt.tsx
 "use client";
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -23,7 +24,7 @@ export function InstallPrompt() {
     }
 
     // Prüfe ob Benutzer bereits entschieden hat
-    const hasDecided = localStorage.getItem('pwa-install-decided');
+    const hasDecided = speicherLesen('pwa-install-decided');
     if (hasDecided) return;
 
     // Höre auf beforeinstallprompt Event
@@ -56,12 +57,12 @@ export function InstallPrompt() {
     
     setDeferredPrompt(null);
     setShowPrompt(false);
-    localStorage.setItem('pwa-install-decided', 'true');
+    speicherSchreiben('pwa-install-decided', 'true');
   };
 
   const handleDismiss = () => {
     setShowPrompt(false);
-    localStorage.setItem('pwa-install-decided', 'true');
+    speicherSchreiben('pwa-install-decided', 'true');
   };
 
   if (isInstalled || !showPrompt || !deferredPrompt) {

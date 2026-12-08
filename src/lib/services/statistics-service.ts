@@ -6,6 +6,12 @@ import { TeamCalculationService } from '@/lib/services/team-calculation-service'
 import { SubstitutionService, type SubstitutionInfo } from '@/lib/services/substitution-service';
 import { bestimmeDurchgangszahl } from '@/app/rwk-tabellen/_lib/durchgaenge';
 import type { ScoreEntry } from '@/types/rwk';
+import { mitWiederholung } from '@/lib/utils/retry';
+
+function wertungsSchuetzenFuer(shooterIds: unknown): number {
+  const anzahl = Array.isArray(shooterIds) ? shooterIds.length : 0;
+  return anzahl > 0 && anzahl < 3 ? anzahl : 3;
+}
 
 export interface ShooterPerformanceData {
   shooterId: string;
@@ -196,7 +202,7 @@ export async function fetchTeamComparisonDataMitWarnungen(
   const benoetigt = Array.from(new Set(teamsMitCollection.map(t => t.collection)));
   const scoresJeCollection = new Map<string, Map<string, ScoreEntry[]>>();
   const [substitutions] = await Promise.all([
-    SubstitutionService.loadSubstitutionsStrikt(competitionYear),
+    mitWiederholung(() => SubstitutionService.loadSubstitutionsStrikt(competitionYear)),
     ...benoetigt.map(async name => {
       const snap = await getDocsRobust(
         query(collection(db, name), where('competitionYear', '==', competitionYear))
@@ -222,7 +228,9 @@ export async function fetchTeamComparisonDataMitWarnungen(
       teamScores,
       bestimmeDurchgangszahl(t.leagueType),
       substitutions as Map<string, SubstitutionInfo>,
-      t.data.name
+      t.data.name,
+      // wie die Tabelle: Einzelwertung (1-2 Schützen) wertet die gemeldete Anzahl
+      wertungsSchuetzenFuer(t.data.shooterIds)
     );
     return {
       teamId: t.id,

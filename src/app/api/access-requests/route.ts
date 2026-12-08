@@ -1,6 +1,7 @@
 // src/app/api/access-requests/route.ts
 // Einreichen eines Vereinszugang-Antrags durch einen eingeloggten Nutzer.
 // Der Nutzer kann NUR einen Antrag für sich selbst (seine eigene uid) stellen.
+import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest) {
     try {
       const { Resend } = await import('resend');
       const resend = new Resend(process.env.RESEND_API_KEY);
-      await resend.emails.send({
+      await resendSenden(resend, {
         from: 'RWK Einbeck <noreply@rwk-einbeck.de>',
         to: ['rwk-leiter-ksve@gmx.de'],
         subject: '🏆 Neuer Vereinszugang-Antrag',

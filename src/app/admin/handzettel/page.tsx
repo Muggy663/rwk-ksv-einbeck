@@ -1,6 +1,7 @@
 // src/app/admin/handzettel/page.tsx
 "use client";
 import { speicherePdf } from '@/lib/utils/share-or-download';
+import { druckeHtml } from '@/lib/utils/drucke-html';
 import React, { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -477,8 +478,7 @@ export default function HandzettelPage() {
                 <Button variant="outline" onClick={() => {
                   const printContent = document.querySelector('.print-area');
                   if (printContent) {
-                    const printWindow = window.open('', '_blank');
-                    printWindow?.document.write(`
+                    druckeHtml(`
                       <html>
                         <head>
                           <title>Meldebogen</title>
@@ -529,8 +529,6 @@ export default function HandzettelPage() {
                         <body>${printContent.innerHTML}</body>
                       </html>
                     `);
-                    printWindow?.document.close();
-                    printWindow?.print();
                   }
                 }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams}>
                   <Printer className="mr-2 h-4 w-4" />
@@ -595,8 +593,7 @@ export default function HandzettelPage() {
                   <Button variant="outline" onClick={() => {
                     const printContent = document.querySelector('.gesamt-print-area');
                     if (printContent) {
-                      const printWindow = window.open('', '_blank');
-                      printWindow?.document.write(`
+                      druckeHtml(`
                         <html>
                           <head>
                             <title>Gesamtergebnisliste</title>
@@ -646,8 +643,6 @@ export default function HandzettelPage() {
                           <body>${printContent.innerHTML}</body>
                         </html>
                       `);
-                      printWindow?.document.close();
-                      printWindow?.print();
                     }
                   }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams} size="sm">
                     <Printer className="mr-2 h-4 w-4" />

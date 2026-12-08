@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { istHeic, jpegName, bildFuerUpload } from './bild-fuer-upload';
+import { istHeic, jpegName, bildFuerUpload, zielGroesse } from './bild-fuer-upload';
 
 describe('bild-fuer-upload', () => {
   it('erkennt HEIC über Typ oder Dateiendung', () => {
@@ -14,6 +14,12 @@ describe('bild-fuer-upload', () => {
     expect(jpegName('IMG_0001.HEIC')).toBe('IMG_0001.jpg');
     expect(jpegName('foto')).toBe('foto.jpg');
     expect(jpegName('')).toBe('bild.jpg');
+  });
+
+  it('verkleinert große Fotos auf 4096 px an der langen Seite', () => {
+    expect(zielGroesse(8064, 6048)).toEqual({ breite: 4096, hoehe: 3072 });
+    expect(zielGroesse(3024, 4032)).toEqual({ breite: 3024, hoehe: 4032 });
+    expect(zielGroesse(6048, 8064)).toEqual({ breite: 3072, hoehe: 4096 });
   });
 
   it('lässt JPEG/PNG unverändert', async () => {

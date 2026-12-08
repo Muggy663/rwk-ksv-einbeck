@@ -115,7 +115,7 @@ export function ResponsiveDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent 
           className={cn(
-            "max-w-2xl max-h-[85vh] supports-[height:100dvh]:max-h-[85dvh] flex flex-col",
+            "max-w-2xl max-h-[85vh] flex flex-col",
             className
           )}
         >
@@ -141,7 +141,7 @@ export function ResponsiveDialog({
   // Desktop
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("max-w-4xl max-h-[90vh] supports-[height:100dvh]:max-h-[90dvh] flex flex-col", className)}>
+      <DialogContent className={cn("max-w-4xl max-h-[90vh] flex flex-col", className)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

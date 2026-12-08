@@ -7,6 +7,7 @@
 //   resetPassword  -> Passwort-Zurücksetzen-Mail senden
 //   disable        -> Konto sperren
 //   enable         -> Konto entsperren
+import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest) {
         if (!email) return NextResponse.json({ error: 'E-Mail für Passwort-Reset erforderlich' }, { status: 400 });
         const link = await adminAuth.generatePasswordResetLink(email);
         const resend = new Resend(process.env.RESEND_API_KEY);
-        await resend.emails.send({
+        await resendSenden(resend, {
           from: process.env.RESEND_FROM_EMAIL || 'noreply@rwk-einbeck.de',
           to: email,
           subject: 'Passwort zurücksetzen – RWK Einbeck',

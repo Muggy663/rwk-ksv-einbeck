@@ -1,4 +1,5 @@
 // src/app/api/ausbildung/anmelden/route.ts
+import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
@@ -103,7 +104,7 @@ export async function POST(request: NextRequest) {
     // E-Mail-Fehler lassen die bereits gespeicherte Anmeldung nicht scheitern.
     try {
     // Bestätigungs-E-Mail an Teilnehmer
-    await resend.emails.send({
+    await resendSenden(resend, {
       from: 'KSV Einbeck Ausbildung <noreply@rwk-einbeck.de>',
       to: email,
       subject: `${istWarteliste ? '[Warteliste] ' : ''}Anmeldung: ${kurs.titel}`,
@@ -143,9 +144,13 @@ export async function POST(request: NextRequest) {
         </div>
       `,
     });
+    } catch (mailError) {
+      logError('Anmeldung gespeichert, Bestätigungs-Mail an Teilnehmer fehlgeschlagen:', mailError);
+    }
 
-    // Info-E-Mail an Ausbilder
-    await resend.emails.send({
+    // Info-E-Mail an Ausbilder (eigener Versuch: scheitert die Teilnehmer-Mail, z. B. Tippfehler in der Adresse, kommt diese trotzdem an)
+    try {
+    await resendSenden(resend, {
       from: 'RWK Einbeck System <noreply@rwk-einbeck.de>',
       to: 'rwk-leiter-ksve@gmx.de',
       subject: `Neue Anmeldung${istWarteliste ? ' (Warteliste)' : ''}: ${kurs.titel}`,
@@ -162,7 +167,7 @@ export async function POST(request: NextRequest) {
       `,
     });
     } catch (mailError) {
-      logError('Anmeldung gespeichert, E-Mail-Versand fehlgeschlagen:', mailError);
+      logError('Anmeldung gespeichert, Info-Mail an Ausbilder fehlgeschlagen:', mailError);
     }
 
     return NextResponse.json({

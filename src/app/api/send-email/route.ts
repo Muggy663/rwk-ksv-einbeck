@@ -203,6 +203,10 @@ ${signature}`.trim();
         secureLogger.info('Sending email batch', 'send-email-api');
         
         const result = await resend.emails.send(emailData);
+        // Resend wirft bei Ablehnung (z. B. Limit, ungültige Adresse) nicht, sondern liefert `error`
+        if (result.error) {
+          throw new Error(`Resend: ${result.error.name ?? ''} ${result.error.message ?? ''}`.trim());
+        }
         
         secureLogger.info('Email sent successfully', 'send-email-api');
         

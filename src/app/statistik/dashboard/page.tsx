@@ -1,5 +1,6 @@
 "use client";
 
+import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
 import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -214,11 +215,9 @@ export default function StatistikDashboardPage() {
         canvas.height = img.height;
         ctx?.drawImage(img, 0, 0);
         
-        const pngFile = canvas.toDataURL('image/png');
-        const downloadLink = document.createElement('a');
-        downloadLink.download = filename;
-        downloadLink.href = pngFile;
-        downloadLink.click();
+        canvas.toBlob(blob => {
+          if (blob) void shareOrDownloadBlob(blob, filename, 'image/png');
+        }, 'image/png');
       };
       
       img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)));

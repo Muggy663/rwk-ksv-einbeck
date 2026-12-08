@@ -1,5 +1,6 @@
 "use client";
 
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
 type Theme = 'light' | 'dark' | 'system';
@@ -18,7 +19,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Lade gespeicherte Theme-Einstellung
-    const savedTheme = localStorage.getItem('theme') as Theme;
+    const savedTheme = speicherLesen('theme') as Theme;
     if (savedTheme) {
       setTheme(savedTheme);
     }
@@ -53,7 +54,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const updateTheme = (newTheme: Theme) => {
     setTheme(newTheme);
-    localStorage.setItem('theme', newTheme);
+    speicherSchreiben('theme', newTheme);
   };
 
   return (

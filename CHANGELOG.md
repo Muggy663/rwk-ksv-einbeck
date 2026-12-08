@@ -63,6 +63,13 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 **Weitere Korrekturen**
 - Ergebniseingabe: Eine gesicherte Zwischenliste wird nicht mehr gelöscht, wenn die Stammdaten nicht geladen werden konnten. Gehört sie zu einer abgeschlossenen Saison, wird sie getrennt aufbewahrt statt bei der nächsten Eingabe überschrieben
 - Mannschaften generieren: In Verein/Disziplin-Kombinationen, in denen Schützen wegen fehlender Daten (Disziplin, Altersklasse) übersprungen wurden, werden keine Mannschaften ersetzt oder neu angelegt
+- **📧 Benachrichtigung bei KM-Meldungen**: Die Mail an den RWK-Leiter kam nie an (der Versand lief auf dem Server über einen Weg, der nur im Browser funktioniert). Jetzt geht je Absenden eine Sammel-Mail mit Verein, Schütze, Disziplin, Altersklasse, LM, VM-Ringen und Anmerkung raus. Scheitert sie, sieht der Sportleiter einen Hinweis; die Meldungen bleiben gespeichert
+- **📧 Abgelehnte Mails werden erkannt**: Lehnte der Mail-Dienst eine Mail ab (z. B. Limit, ungültige Adresse), galt das bisher als Erfolg. Betrifft Passwort-Reset, Bestätigungs-Mails, Ausbildung, Erinnerungen und den Mail-Versand. Bei der Ausbildungs-Anmeldung kommt die Info an den Ausbilder auch dann an, wenn die Bestätigung an den Teilnehmer scheitert
+- **iPhone**: Termine (.ics) und Diagramme als Bild gehen in der Homescreen-App über das Teilen-Menü; ist der Fingertipp durch eine längere Erzeugung verbraucht, erscheint unten „Teilen / Sichern“. Mehrere Dateien hintereinander (z. B. Urkunden) kommen nacheinander. Drucken in Admin > Handzettel ohne Popup-Fenster. „Zurück“ führt wieder an die vorherige Stelle der Seite
+- **Ergebniseingabe**: Hinweis, dass die Zwischenliste 24 Stunden auf dem Gerät gesichert wird. Ergebnisse aus einer abgeschlossenen Saison werden angezeigt und lassen sich als Datei weitergeben oder verwerfen
+- Voller oder gesperrter Gerätespeicher bringt Design-Umschalter, Vereinsauswahl, Einführung und Hinweise nicht mehr zum Absturz; die Versionsprüfung lädt dann nicht endlos neu. Große HEIC-Fotos werden vor dem Hochladen verkleinert
+- Statistik: Einzelwertungen werden wie in der Tabelle gewertet; Ersatzschützen werden bei Verbindungsproblemen erneut geladen
+- Datenbank-Regeln: Vorschlag `firestore.rules.vorschlag` mit Tests im lokalen Emulator (`tests/firestore-rules`). Nicht veröffentlicht
 ---
 ## Version 3.3.11 (23.11.2026)
 - **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben

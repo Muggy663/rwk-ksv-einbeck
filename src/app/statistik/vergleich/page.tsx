@@ -1,5 +1,6 @@
 "use client";
 
+import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
 import { useState, useEffect, useMemo } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { ShooterComparisonSelector, Shooter } from '@/components/statistics/ShooterComparisonSelector';
@@ -151,11 +152,9 @@ export default function ShooterComparisonPage() {
         canvas.height = img.height;
         ctx?.drawImage(img, 0, 0);
         
-        const pngFile = canvas.toDataURL('image/png');
-        const downloadLink = document.createElement('a');
-        downloadLink.download = 'Schützenvergleich.png';
-        downloadLink.href = pngFile;
-        downloadLink.click();
+        canvas.toBlob(blob => {
+          if (blob) void shareOrDownloadBlob(blob, 'Schützenvergleich.png', 'image/png');
+        }, 'image/png');
       };
       
       img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)));

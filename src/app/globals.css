@@ -1130,3 +1130,9 @@ html {
     backdrop-filter: none !important;
   }
 }
+/* Dialoge: Standardhöhe an die sichtbare Höhe koppeln (Safari-Leisten). Nur wo die Standardklasse
+   noch gilt; eigene Höhen (z. B. max-h-[65vh]) ersetzt tailwind-merge und bleiben unberührt. */
+@supports (height: 100dvh) {
+  [role="dialog"].max-h-\[90vh\] { max-height: 90dvh; }
+  [role="dialog"].max-h-\[85vh\] { max-height: 85dvh; }
+}

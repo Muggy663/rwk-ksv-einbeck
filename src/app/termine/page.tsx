@@ -1,5 +1,6 @@
 "use client";
 
+import { shareOrDownloadBlob } from '@/lib/utils/share-or-download';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -278,14 +279,8 @@ export default function TerminePage() {
 
   const downloadIcal = (content: string, filename: string) => {
     const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 100);
+    // Homescreen-App auf dem iPhone: Teilen-Menü (z. B. in Dateien sichern, dann zum Kalender hinzufügen)
+    void shareOrDownloadBlob(blob, filename, 'text/calendar');
   };
 
   // Ort mit optionalem Anfahrt-Link (Google Maps), einheitlich für alle Karten.
