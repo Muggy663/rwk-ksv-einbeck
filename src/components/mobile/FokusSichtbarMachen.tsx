@@ -22,9 +22,10 @@ export function FokusSichtbarMachen() {
   // Neue Seite: nach oben. Zurück/Vor (Browser-Pfeil, Wischgeste): letzte Position der Seite wiederherstellen.
   const positionen = useRef(new Map<string, number>());
   const aktuellerPfad = useRef<string | null>(null);
-  const zurueck = useRef(false);
+  const zurueckZu = useRef<string | null>(null);
   useEffect(() => {
-    const beiHistorie = () => { zurueck.current = true; };
+    // Merkt den Pfad, auf den Zurück/Vor führt (Hash- oder Dialog-Historie ändert den Pfad nicht)
+    const beiHistorie = () => { zurueckZu.current = window.location.pathname; };
     const bereich = document.getElementById('app-scroll');
     const beiScroll = () => {
       // Während des Wechsels gehört die Position noch zur alten Seite: nicht unter dem neuen Pfad merken
@@ -40,8 +41,8 @@ export function FokusSichtbarMachen() {
   }, []);
   useEffect(() => {
     aktuellerPfad.current = pfad;
-    const istZurueck = zurueck.current;
-    zurueck.current = false;
+    const istZurueck = zurueckZu.current === pfad;
+    zurueckZu.current = null;
     if (window.location.hash) return;
     const bereich = document.getElementById('app-scroll');
     if (!bereich) return;

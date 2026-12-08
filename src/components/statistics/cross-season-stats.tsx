@@ -209,7 +209,7 @@ export function CrossSeasonStats() {
       }
 
       // Normalisierte Disziplin-Codes (entsprechen den Collection-Suffixen rwk_scores_JAHR_XX).
-      // Der Name wird direkt aus dem Suffix gebildet (getSeasonSpecificScoresCollection kennt 'LD' nicht).
+      // Der Name wird direkt aus dem Suffix gebildet (entspricht getSeasonSpecificScoresCollection).
       const disciplines = discipline === 'all' ? ['KK', 'KKP', 'LD'] : [discipline];
 
       type Quelle = ShooterScore & { id: string; _quelle: string };

@@ -1,4 +1,5 @@
 // src/utils/appVersion.ts
+import { speicherLesen, speicherSchreiben } from '@/lib/utils/safe-storage';
 import packageJson from '../../package.json';
 import { logWarn } from '@/lib/utils/secure-logger';
 
@@ -9,7 +10,7 @@ export function checkAndClearOnUpdate() {
 
   const STORAGE_KEY = 'app_version_check_key';
   const currentVersion = APP_VERSION;
-  const storedVersion = localStorage.getItem(STORAGE_KEY);
+  const storedVersion = speicherLesen(STORAGE_KEY);
 
   // Nichts zu tun, wenn die Version unverändert ist.
   if (storedVersion === currentVersion) return;
@@ -42,5 +43,5 @@ export function checkAndClearOnUpdate() {
     }
   }
 
-  localStorage.setItem(STORAGE_KEY, currentVersion);
+  speicherSchreiben(STORAGE_KEY, currentVersion);
 }

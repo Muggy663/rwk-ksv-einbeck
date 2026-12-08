@@ -182,27 +182,25 @@ function KMMeldungenContent() {
     // Eine Sammel-Mail an den RWK-Leiter für alle gespeicherten Meldungen (im Hintergrund, blockiert nichts)
     const gespeichert = gesendet.filter(r => r.status === 'ok').map(r => ({ schuetzeId: r.eintrag.schuetzeId, disziplinId: r.eintrag.disziplinId }));
     if (gespeichert.length > 0) {
-      // Abwarten, damit ein Fehlschlag sichtbar wird (die Meldungen selbst sind bereits gespeichert)
-      let benachrichtigt = false;
-      try {
-        const r = await authFetch('/api/km/meldungen/benachrichtigung', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ saisonId: selectedSaison, eintraege: gespeichert }),
-          keepalive: true
-        });
-        benachrichtigt = r.ok;
-        if (!r.ok) logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', r.status);
-      } catch (err) {
-        logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', err instanceof Error ? err.message : String(err));
-      }
-      if (!benachrichtigt) {
+      // Im Hintergrund (das Ergebnis der Meldungen erscheint sofort). keepalive: läuft auch beim Seitenwechsel weiter.
+      // Ein Fehler wird trotzdem angezeigt; ein Zeitlimit heißt nicht sicher, dass keine Mail rausging.
+      authFetch('/api/km/meldungen/benachrichtigung', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ saisonId: selectedSaison, eintraege: gespeichert }),
+        keepalive: true,
+        timeoutMs: 45000
+      }).then(r => {
+        if (r.ok) return;
+        logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', r.status);
         toast({
-          title: 'Meldungen gespeichert',
-          description: 'Die Benachrichtigungs-Mail an den RWK-Leiter konnte nicht verschickt werden. Die Meldungen sind trotzdem vollständig gespeichert.',
+          title: 'Hinweis zur Benachrichtigung',
+          description: 'Die Mail an den RWK-Leiter konnte nicht verschickt werden. Die Meldungen sind vollständig gespeichert.',
           duration: 8000
         });
-      }
+      }).catch(err => {
+        logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter unklar', err instanceof Error ? err.message : String(err));
+      });
     }
     return [...gesendet, ...gesperrt];
   };

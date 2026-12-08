@@ -133,13 +133,18 @@ service cloud.firestore {
     // Ergebnis eines Vereinsnutzers: Vereine tragen für die GANZE Liga ein, in der sie eine
     // Mannschaft haben (auch die Gegner). Nachweis: meldendeTeamId = eigene Mannschaft in derselben Liga.
     // Außerdem muss das Ergebnis zu seiner Mannschaft passen (Liga, Verein) und vom Nutzer selbst stammen.
-    function scoreVomVereinOk() {
+    // Ergebnis passt zu seiner Mannschaft (Liga, Verein) und stammt vom angemeldeten Nutzer.
+    function scoreKonsistent() {
       let d = request.resource.data;
       let team = get(/databases/$(database)/documents/rwk_teams/$(d.teamId)).data;
-      let eigene = get(/databases/$(database)/documents/rwk_teams/$(d.meldendeTeamId)).data;
       return d.enteredByUserId == request.auth.uid &&
              team.get('leagueId', null) == d.leagueId &&
-             team.get('clubId', '') == d.get('clubId', '') &&
+             team.get('clubId', '') == d.get('clubId', '');
+    }
+    function scoreVomVereinOk() {
+      let d = request.resource.data;
+      let eigene = get(/databases/$(database)/documents/rwk_teams/$(d.meldendeTeamId)).data;
+      return scoreKonsistent() &&
              eigene.get('leagueId', null) == d.leagueId &&
              hasClubAccess(eigene.get('clubId', ''));
     }
@@ -252,7 +257,8 @@ service cloud.firestore {
       allow create: if isScoresCollection(collection) &&
                     isAuthenticated() &&
                     isValidRingCount(request.resource.data.totalRinge) &&
-                    (isSuperAdmin() || isKmOrgaGlobal() || scoreVomVereinOk());
+                    // KM-Orga/Wettkampfleiter: alle Ligen, aber ebenfalls nur stimmige Ergebnisse unter eigenem Namen
+                    (isSuperAdmin() || (isKmOrgaGlobal() && scoreKonsistent()) || scoreVomVereinOk());
       allow update: if isScoresCollection(collection) && isSuperAdmin();
       allow delete: if isScoresCollection(collection) && isSuperAdmin();
     }

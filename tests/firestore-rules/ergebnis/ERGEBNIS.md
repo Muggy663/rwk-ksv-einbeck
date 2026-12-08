@@ -114,6 +114,9 @@
 | F19 | F | Sportleiter A | Ergebnis für nicht vorhandene Mannschaft | ja | NEIN | NEIN | ok |
 | F20 | F | Sportleiter nur B | Sportleiter nur B trägt in lg1 für Verein A ein (eigene Mannschaft tB in lg1) | ja | ja | ja | ok |
 | F21 | F | Admin (admin@, email_verified) | Admin ohne meldendeTeamId | ja | ja | ja | ok |
+| F22 | F | KM-Orga (kvRoles) | KM-Orga trägt in fremder Liga ohne eigene Mannschaft ein (stimmiges Ergebnis) | ja | ja | ja | ok |
+| F23 | F | KM-Orga (kvRoles) | KM-Orga mit gefälschtem enteredByUserId | ja | NEIN | NEIN | ok |
+| F24 | F | KM-Orga (kvRoles) | KM-Orga: Verein im Ergebnis passt nicht zur Mannschaft | ja | NEIN | NEIN | ok |
 | F4 | F | angemeldet ohne Rollen | Ergebnis ohne Rolle (angemeldet) | NEIN | NEIN | NEIN | ok |
 | F5 | F | Sportleiter A | Ergebnis mit 601 Ringen | NEIN | NEIN | NEIN | ok |
 | F6 | F | nicht angemeldet | Ergebnis nicht angemeldet | NEIN | NEIN | NEIN | ok |
@@ -142,7 +145,7 @@
 | E2-kmOrga | App | KM-Orga (kvRoles) | Ergebnisse erfassen (shared-results): Batch Score + fehlender Schütze automatisch angelegt (ohne clubId) | ja | ja | ja | ok |
 | E3 | App | Sportleiter A | Ergebnisse erfassen als Sportleiter A für Gegner-Mannschaft B (Liga-Spieltag) | ja | ja | ja | ok |
 | E4 | App | Mannschaftsführer A (clubRoles) | Ergebnisse erfassen: Batch mit 10 Scores (ein Commit) | ja | ja | ja | ok |
-| E9 | App | Sportleiter A | Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch | ja | ja | ja | ok |
+| E10 | App | Sportleiter A | Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch | ja | ja | ja | ok |
 | E5 | App | Sportleiter A | Ergebnisse erfassen: Team ohne clubId (clubId "" im Score) | ja | ja | ja | ok |
 | E6 | App | Sportleiter A | Auto-Schütze mit beliebigem Zusatzfeld (Missbrauch) | ja | NEIN | NEIN | ok |
 | E7 | App | Sportleiter A | Auto-Schütze: bestehenden Schützen per set(merge) überschreiben (Name ändern) | ja | NEIN | NEIN | ok |

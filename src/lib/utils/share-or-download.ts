@@ -119,10 +119,16 @@ function teilenPerKnopf(datei: File): Promise<'shared' | 'downloaded'> {
       if (fertig) return;
       fertig = true;
       clearTimeout(zeit);
+      window.removeEventListener('popstate', beiWechsel);
+      window.removeEventListener('pagehide', beiWechsel);
       leiste.remove();
       resolve(ergebnis);
     };
-    const zeit = setTimeout(() => ende('shared'), 120_000);
+    const zeit = setTimeout(() => ende('downloaded'), 120_000);
+    // Seitenwechsel (Zurück, Link): Leiste gehört zur alten Seite, Warteschlange freigeben
+    const beiWechsel = () => ende('downloaded');
+    window.addEventListener('popstate', beiWechsel, { once: true });
+    window.addEventListener('pagehide', beiWechsel, { once: true });
     teilen.onclick = async () => {
       try {
         await navigator.share({ files: [datei], title: datei.name });
@@ -131,7 +137,7 @@ function teilenPerKnopf(datei: File): Promise<'shared' | 'downloaded'> {
       }
       ende('shared');
     };
-    zu.onclick = () => ende('shared');
+    zu.onclick = () => ende('downloaded');
     leiste.append(text, teilen, zu);
     document.body.appendChild(leiste);
   });

@@ -208,6 +208,12 @@ add('F20', 'app', 'F', 'Sportleiter nur B trägt in lg1 für Verein A ein (eigen
   db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { meldendeTeamId: 'tB' })));
 add('F21', 'app', 'F', 'Admin ohne meldendeTeamId', 'admin', A,
   db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { meldendeTeamId: null })));
+add('F22', 'app', 'F', 'KM-Orga trägt in fremder Liga ohne eigene Mannschaft ein (stimmiges Ergebnis)', 'kmOrga', A,
+  db => addDoc(collection(db, 'rwk_scores_2026_LD'), score('B', 'tB2', { leagueId: 'lg2', leagueType: 'LP', meldendeTeamId: null })));
+add('F23', 'sec', 'F', 'KM-Orga mit gefälschtem enteredByUserId', 'kmOrga', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { enteredByUserId: 'u_sl_a' })));
+add('F24', 'sec', 'F', 'KM-Orga: Verein im Ergebnis passt nicht zur Mannschaft', 'kmOrga', D,
+  db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('B', 'tA')));
 add('F4', 'sec', 'F', 'Ergebnis ohne Rolle (angemeldet)', 'noRoles', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score()));
 add('F5', 'sec', 'F', 'Ergebnis mit 601 Ringen', 'slA', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score('A', 'tA', { totalRinge: 601 })));
 add('F6', 'sec', 'F', 'Ergebnis nicht angemeldet', 'anon', D, db => addDoc(collection(db, 'rwk_scores_2026_KK'), score()));
@@ -245,7 +251,7 @@ add('E4', 'app', 'App', 'Ergebnisse erfassen: Batch mit 10 Scores (ein Commit)',
   for (let i = 0; i < 10; i++) batch.set(doc(collection(db, 'rwk_scores_2026_KK')), score('A', 'tA', { durchgang: 1 + (i % 5), shooterId: `x${i}` }));
   await batch.commit();
 });
-add('E9', 'app', 'App', 'Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch', 'slA', A, async db => {
+add('E10', 'app', 'App', 'Ergebnisse erfassen: ganzer Durchgang einer Liga, 9 Mannschaften x 3 Schützen in einem Batch', 'slA', A, async db => {
   const batch = writeBatch(db);
   const teams = ['tA', ...Array.from({ length: 8 }, (_, i) => `tL${i}`)];
   for (const t of teams) {

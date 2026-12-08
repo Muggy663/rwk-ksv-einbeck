@@ -71,6 +71,8 @@ Großes Stabilitäts- und Sicherheits-Update nach einer Prüfung der gesamten An
 - Statistik: Einzelwertungen werden wie in der Tabelle gewertet; Ersatzschützen werden bei Verbindungsproblemen erneut geladen
 - Datenbank-Regeln: Vorschlag `firestore.rules.vorschlag` mit Tests im lokalen Emulator (`tests/firestore-rules`). Nicht veröffentlicht. Vereine dürfen darin Ergebnisse für alle Mannschaften einer Liga eintragen, in der sie selbst eine Mannschaft haben, aber nicht in fremden Ligen. Dazu speichert die Ergebniseingabe jetzt die eigene Mannschaft der Liga mit (`meldendeTeamId`)
 - Luftdruck: Der Tabellen-Filter fragte zusätzlich eine nicht vorhandene Sammlung `rwk_scores_<Jahr>_UNKNOWN` ab; jetzt einheitlich `_LD`
+- Saisonwechsel (Auf-/Abstieg): Luftgewehr-Freihand-Mannschaften (LGS) wurden in der Kleinkaliber-Sammlung gesucht und kamen ohne Ergebnisse in die Platzierung; Luftdruck rechnete mit 5 statt 4 Durchgängen. Ersatzschützen werden einmal und mit Wiederholung geladen statt bei einem Fehler still leer
+- KM-Meldungen: Die Benachrichtigungs-Mail läuft im Hintergrund, das Ergebnis der Meldungen erscheint sofort
 ---
 ## Version 3.3.11 (23.11.2026)
 - **📱 Kopfleiste bleibt sichtbar**: Auf dem Handy (Chrome und iPhone, auch als Homescreen-App) konnte die Leiste mit Login, Burger-Menü und Hell/Dunkel-Schalter wegrutschen, bis man das Gerät drehte. Ursache war eine Seite, die höher als der Bildschirm war und als Ganzes scrollte. Jetzt scrollt nur noch der Inhaltsbereich, die Leiste bleibt oben

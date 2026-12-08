@@ -8,6 +8,9 @@ import { inBloecke } from '@/lib/utils/batch-chunks';
 import { SubstitutionService } from './substitution-service';
 import { TeamCalculationService } from './team-calculation-service';
 import { getDisciplineCategory } from '@/types/rwk';
+import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
+import { bestimmeDurchgangszahl } from '@/app/rwk-tabellen/_lib/durchgaenge';
+import { mitWiederholung } from '@/lib/utils/retry';
 
 export interface TeamStanding {
   teamId: string;
@@ -75,6 +78,8 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
     const leagueName = leagueData?.name || 'Unbekannte Liga';
 
     const standings: TeamStanding[] = [];
+    // Ersatzschützen einmal und strikt laden: eine still leere Liste würde Platzierungen verfälschen
+    const substitutions = await mitWiederholung(() => SubstitutionService.loadSubstitutionsStrikt(competitionYear));
 
     for (const teamDoc of mannschaftsTeams) {
       const team = teamDoc.data();
@@ -82,14 +87,10 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
       // Verwende leagueType vom Team, nicht seasonType!
       const teamLeagueType = team.leagueType || leagueData?.type || 'KKG';
       
-      // Normalisiere für Collection-Namen
-      let collectionSuffix = 'KK';
-      if (['KK', 'KKG'].includes(teamLeagueType)) collectionSuffix = 'KK';
-      else if (['LG', 'LGA', 'LP', 'LPA', 'LD'].includes(teamLeagueType)) collectionSuffix = 'LD';
-      else if (teamLeagueType === 'KKP') collectionSuffix = 'KKP';
-      
-      const collectionName = `rwk_scores_${competitionYear}_${collectionSuffix}`;
-      const numRoundsForCompetition = 5;
+      // Gleiche Namensbildung und Durchgangszahl wie Tabellen und Ergebniseingabe
+      // (bisher eigene Liste ohne LGS -> Freihand-Mannschaften wurden aus _KK gelesen; fest 5 Durchgänge).
+      const collectionName = getSeasonSpecificScoresCollection(competitionYear, teamLeagueType);
+      const numRoundsForCompetition = bestimmeDurchgangszahl(teamLeagueType);
       
       logDebug(`Team ${team.name}: Collection ${collectionName} (LeagueType: ${teamLeagueType})`);
       
@@ -103,7 +104,6 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
       
       logDebug(`Team ${team.name}: ${teamScoresRaw.length} Ergebnisse`);
       
-      const substitutions = await SubstitutionService.loadSubstitutions(competitionYear);
       const teamScores = teamScoresRaw;
       
       // Team-Berechnung über zentralen Service
