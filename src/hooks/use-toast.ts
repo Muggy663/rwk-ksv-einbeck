@@ -135,7 +135,11 @@ function toast({ ...props }: Toast) {
       type: actionTypes.UPDATE_TOAST,
       toast: { ...props, id },
     })
-  const dismiss = () => dispatch({ type: actionTypes.DISMISS_TOAST, toastId: id })
+  const dismiss = () => {
+    dispatch({ type: actionTypes.DISMISS_TOAST, toastId: id })
+    // Nach der Ausblend-Animation entfernen, sonst bleiben geschlossene Meldungen im Speicher
+    setTimeout(() => dispatch({ type: actionTypes.REMOVE_TOAST, toastId: id }), 1000)
+  }
 
   dispatch({
     type: actionTypes.ADD_TOAST,

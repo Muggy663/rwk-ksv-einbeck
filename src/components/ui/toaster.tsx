@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useToast } from "@/hooks/use-toast"
 import {
   Toast,
   ToastClose,
@@ -12,7 +12,8 @@ import {
 
 
 export function Toaster() {
-  const { toasts = [] }: { toasts: Array<{ id: string; title?: ReactNode; description?: ReactNode; action?: ReactNode }> } = { toasts: [] }; // Leeres Array als Fallback
+  // Bisher stand hier eine fest leere Liste: Keine einzige Meldung (toast) wurde je angezeigt.
+  const { toasts } = useToast();
 
   return (
     <ToastProvider>

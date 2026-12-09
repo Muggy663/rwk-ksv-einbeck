@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.2 (08.12.2026)
+- **💬 Meldungen werden angezeigt**: Die kleinen Hinweis- und Fehlermeldungen (z. B. „Ergebnis hinzugefügt“, „Ergebnis existiert bereits“, „Ungültige Ringzahl“, „Gespeichert“) wurden seit langer Zeit nirgends in der App angezeigt, die Anzeige arbeitete mit einer fest leeren Liste. Dadurch wirkte es z. B. bei „Zur Liste hinzufügen“ so, als passiere nichts, wenn die Eingabe abgelehnt wurde. Jetzt erscheinen die Meldungen (Handy oben, PC unten rechts, nicht unter Notch oder Home-Indikator) und schließen sich nach einigen Sekunden
+
+---
+
 ## Version 3.4.1 (08.12.2026)
 - **🔢 Luftdruck wieder mit 5 Durchgängen**: In 3.4.0 wurden Luftdruck-Tabellen, Ergebniseingabe, Statistik und Saisonwechsel fälschlich auf 4 Durchgänge begrenzt (Grundlage war ein alter, falscher FAQ-Text). Dadurch fehlte in den Tabellen der 5. Durchgang samt seinen Ringen in der Summe, und er ließ sich nicht eintragen. Jetzt gelten für Luftdruck und Kleinkaliber wieder je 5 Durchgänge. Gespeicherte Ergebnisse waren nicht betroffen
 - „Fehlende Ergebnisse“ (Admin) rechnete schon länger bei Luftdruck mit 4 Durchgängen, jetzt ebenfalls 5. FAQ-Text korrigiert
