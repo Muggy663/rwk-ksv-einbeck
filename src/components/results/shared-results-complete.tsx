@@ -194,12 +194,19 @@ export default function SharedResultsPage({
   useEffect(() => {setSelectedShooterId(''); setJustSavedScoreIdentifiers([]); setExistingScoresForTeamAndRound([]); }, [selectedTeamId]);
   useEffect(() => {setSelectedShooterId(''); setScore(''); setExistingScoresForTeamAndRound([]);}, [selectedRound]);
 
-  // Auto-select first shooter
+  // Auswahl immer mit der angezeigten Liste abgleichen. Die Liste wird erst sofort (ohne Server) und dann
+  // mit den gespeicherten Ergebnissen berechnet. Fiel der automatisch gewählte Schütze dabei heraus (hat schon
+  // ein Ergebnis), blieb er intern gewählt, während das Auswahlfeld einen anderen Namen zeigte.
+  // Folge: "Zur Liste hinzufügen" meldete "X hat bereits ein Ergebnis", obwohl Y angezeigt war.
   useEffect(() => {
-    if (!selectedShooterId && availableShootersForDropdown.length > 0) {
+    if (availableShootersForDropdown.length === 0) {
+      if (selectedShooterId && !isLoadingShooters) setSelectedShooterId('');
+      return;
+    }
+    if (!availableShootersForDropdown.some(sh => sh.id === selectedShooterId)) {
       setSelectedShooterId(availableShootersForDropdown[0].id);
     }
-  }, [availableShootersForDropdown, selectedShooterId]);
+  }, [availableShootersForDropdown, selectedShooterId, isLoadingShooters]);
 
   useEffect(() => {
     if (selectedSeasonId && allLeagues.length > 0) {
