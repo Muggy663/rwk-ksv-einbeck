@@ -20,7 +20,6 @@ import { getLeagueShotConfig } from '@/lib/utils/league-shot-config';
 import { useAuth } from '@/hooks/use-auth';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
-import { plausibilityService } from '@/lib/services/plausibility-service';
 import Link from 'next/link';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { collection, getDoc, query, where, orderBy, writeBatch, serverTimestamp, doc, Timestamp, documentId } from 'firebase/firestore';
@@ -1588,62 +1587,9 @@ export default function SharedResultsPage({
                 type="number" 
                 value={score} 
                 className="w-40 text-center text-lg h-10"
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setScore(value);
-                  
-                  if (value && selectedLeagueId && selectedShooterId && selectedTeamId) {
-                    const scoreVal = parseInt(value);
-                    const league = availableLeaguesForSeason.find(l => l.id === selectedLeagueId);
-                    if (league && !isNaN(scoreVal)) {
-                      const { maxRings: maxScore } = getLeagueShotConfig(league);
-                      const check = {
-                        isValid: scoreVal >= 0 && scoreVal <= maxScore,
-                        warning: scoreVal < 0 ? 'Negative Werte nicht möglich' : 
-                                scoreVal > maxScore ? `Maximum für ${league.type}: ${maxScore} Ringe` : 
-                                scoreVal < maxScore * 0.5 ? `${scoreVal} Ringe sehr niedrig für ${league.type}` : null
-                      };
-                      if (!check.isValid || check.warning) {
-                        toast({
-                          title: check.isValid ? "⚠️ Warnung" : "❌ Ungültiger Wert",
-                          description: check.warning,
-                          variant: check.isValid ? "default" : "destructive",
-                          duration: 3000
-                        });
-                      }
-                      
-                      // Erweiterte Plausibilitätsprüfung
-                      if (check.isValid) {
-                        const shooter = allShootersFromDB.find(s => s.id === selectedShooterId);
-                        const team = allTeamsInSelectedLeague.find(t => t.id === selectedTeamId);
-                        const season = allSeasons.find(s => s.id === selectedSeasonId);
-                        
-                        if (shooter && team && season) {
-                          plausibilityService.checkScorePlausibility(
-                            selectedShooterId,
-                            shooter.name,
-                            selectedTeamId,
-                            team.name,
-                            scoreVal,
-                            league.type,
-                            season.competitionYear
-                          ).then(warnings => {
-                            if (warnings.length > 0) {
-                              toast({
-                                title: "⚠️ Plausibilitätswarnung",
-                                description: warnings[0].message,
-                                variant: "default",
-                                duration: 5000
-                              });
-                            }
-                          }).catch(error => {
-                            logWarn('Plausibility check failed:', error);
-                          });
-                        }
-                      }
-                    }
-                  }
-                }}
+                // Keine Meldungen beim Tippen (kamen bei jeder Ziffer). Die Ringzahl wird beim
+                // "Zur Liste hinzufügen" geprüft (0 bis Maximum der Liga).
+                onChange={(e) => setScore(e.target.value)}
                 disabled={!selectedShooterId}
               />
             </div>

@@ -7,6 +7,7 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 ## Version 3.4.2 (08.12.2026)
 - **💬 Meldungen werden angezeigt**: Die kleinen Hinweis- und Fehlermeldungen (z. B. „Ergebnis hinzugefügt“, „Ergebnis existiert bereits“, „Ungültige Ringzahl“, „Gespeichert“) wurden seit langer Zeit nirgends in der App angezeigt, die Anzeige arbeitete mit einer fest leeren Liste. Dadurch wirkte es z. B. bei „Zur Liste hinzufügen“ so, als passiere nichts, wenn die Eingabe abgelehnt wurde. Jetzt erscheinen die Meldungen (Handy oben, PC unten rechts, nicht unter Notch oder Home-Indikator) und schließen sich nach einigen Sekunden
 - **👤 Ergebniseingabe: falscher Schütze intern gewählt**: Nach der Wahl des Durchgangs wurde automatisch der erste Schütze gewählt, bevor die gespeicherten Ergebnisse geladen waren. Hatte dieser schon ein Ergebnis, verschwand er aus der Liste, blieb aber intern gewählt, während das Feld einen anderen Namen zeigte. „Zur Liste hinzufügen“ lehnte dann mit „<anderer Schütze> hat bereits ein Ergebnis“ ab. Die Auswahl passt sich jetzt immer der angezeigten Liste an (Fehler seit 3.3.11)
+- Ergebniseingabe: Beim Eintippen der Ringzahl erscheinen keine Warnungen mehr (kamen jetzt, wo Meldungen sichtbar sind, bei jeder Ziffer doppelt). Die Ringzahl wird weiterhin beim „Zur Liste hinzufügen“ geprüft
 
 ---
 
