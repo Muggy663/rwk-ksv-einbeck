@@ -1,7 +1,7 @@
 "use client";
 
 import { NurAngemeldet } from '@/components/schiessnachweis/NurAngemeldet';
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -56,6 +56,7 @@ function StatistikenPageInhalt() {
   const [filterZeitraumWert, setFilterZeitraumWert] = useState<string>(ZEITRAUM_STANDARD);
   const [isLoading, setIsLoading] = useState(true);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const zeitraumAngepasst = useRef(false);
 
   useEffect(() => {
     loadData();
@@ -67,6 +68,11 @@ function StatistikenPageInhalt() {
     try {
       const data = await SchießnachweisService.getEinträge();
       setEinträge(data);
+      // Nur ältere Einträge vorhanden: nicht mit einer leeren 12-Monats-Ansicht starten
+      if (!zeitraumAngepasst.current) {
+        zeitraumAngepasst.current = true;
+        if (data.length > 0 && filterZeitraum(data, ZEITRAUM_STANDARD).length === 0) setFilterZeitraumWert('alle');
+      }
     } catch (error) {
       logError('Fehler beim Laden der Daten:', error);
       setLadeFehler(error instanceof Error && (error as any).code === 'auth-timeout' ? error.message : behandleLadefehler(error));

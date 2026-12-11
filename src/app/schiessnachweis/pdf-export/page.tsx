@@ -268,6 +268,12 @@ function PDFExportPageInhalt() {
       toast({ title: "Begleittext fehlt", description: "Erstelle den Begleittext oder schalte ihn aus.", variant: "destructive" });
       return;
     }
+    // Text wurde für eine andere Auswahl erstellt: Zeitraum und Zahlen darin stimmen evtl. nicht mehr
+    if (druckText && textVeraltet && !window.confirm(
+      'Der Begleittext wurde für eine andere Auswahl erstellt. Zeitraum und Zahlen darin stimmen eventuell nicht mehr mit der Aufstellung überein.\n\nAbbrechen = zurück, dann „Begleittext neu erstellen“\nOK = trotzdem so drucken'
+    )) {
+      return;
+    }
 
     setIsGenerating(true);
     // Persönliche Daten beim Erstellen mitsichern (wie "Daten speichern")
@@ -461,7 +467,7 @@ function PDFExportPageInhalt() {
         const w = leseErgebnis(eintrag);
         const wert = vergleichswert(w);
         const rps = proSchuss(wert, eintrag.schussAnzahl);
-        const ergebnisText = w.ganz > 0 ? (w.zehntel !== null ? zahlDe(w.zehntel, 1) : zahlDe(w.ganz, 0)) : '-';
+        const ergebnisText = w.zehntel !== null ? zahlDe(w.zehntel, 1) : w.ganz > 0 ? zahlDe(w.ganz, 0) : '-';
         const ort = [eintrag.standort, eintrag.schiessstand].filter(s => s && String(s).trim()).join(' / ');
         const zeile = [
           eintrag.datum ? format(eintrag.datum, 'dd.MM.yy', { locale: de }) : '',
@@ -469,7 +475,7 @@ function PDFExportPageInhalt() {
           eintrag.disziplin ?? '',
           typeof eintrag.schussAnzahl === 'number' && eintrag.schussAnzahl > 0 ? String(eintrag.schussAnzahl) : '-',
           ergebnisText,
-          w.ganz > 0 && rps !== null ? zahlDe(rps, 2) : '-',
+          wert > 0 && rps !== null ? zahlDe(rps, 2) : '-',
           ort,
         ];
         if (mitNotizen) zeile.push(eintrag.notizen ?? '');

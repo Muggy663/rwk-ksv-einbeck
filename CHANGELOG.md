@@ -32,6 +32,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - **📋 Liste**: Filter, Löschen wirkt sofort und wird bei Fehler zurückgenommen
 - **🔐 Anmeldung**: Alle Schießnachweis-Seiten zeigen ohne Anmeldung einen klaren Hinweis; nach der Anmeldung geht es zurück zur aufgerufenen Seite
 - Assistent: „Zurück“ löscht keine Eingaben mehr, eine eigene Schusszahl bleibt erhalten, eine geleerte Serie leert auch das Ergebnis; durchgehend Ansprache mit „du“
+- **🎯 Ganze Ringe immer je Schuss**: Bei Zehntel-Disziplinen zählt jeder Schuss nur seinen ganzen Ring (10,5 = 10), die ganzen Ringe sind die Summe davon. Bisher wurde bei einer Serie, die nur als Zehntel-Summe erfasst war, die Summe abgerundet (z. B. 312,4 → 312, richtig wäre je nach Schüssen z. B. 300). Bei Zehntel-Disziplinen werden Serien deshalb nur noch mit Einzelschüssen erfasst; ist nur eine Zehntel-Summe bekannt (alter Eintrag, Import), wird nichts mehr abgerundet, sondern „ganze Ringe fehlen“ angezeigt und beim Speichern bzw. Import danach gefragt. In der Datenbank gab es keinen betroffenen Eintrag
+- Bearbeiten: Auch Zurück-Wischen auf dem iPhone und die Zurück-Taste fragen bei ungespeicherten Änderungen nach
+- Entwurf und gemerkte Angaben gelten je Nutzer (geteiltes Gerät)
+- PDF: Passt der Begleittext nicht mehr zur gewählten Auswahl (z. B. Zeitraum geändert), wird vor dem Druck nachgefragt
+- Statistik startet mit „Alle“, wenn es in den letzten 12 Monaten keine Einträge gibt; die Übersicht zeigt Einträge auch, wenn keine Schusszahl erfasst ist; CSV-Import erkennt die Zeichenkodierung zuverlässiger
 
 ---
 

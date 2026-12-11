@@ -70,6 +70,9 @@ export function ErgebnisaufnahmeForm({ disziplin, onSerienChange, initialSerien 
   const maxSumme = runde1(maxSchuss * disziplinConfig.serienGroesse);
   const aktiveIndex = Math.min(activeSerieIndex, Math.max(serien.length - 1, 0));
   const aktiveSerie: ZehnerSerie | undefined = serien[aktiveIndex];
+  // Zehntel-Disziplinen nur mit Einzelschüssen: Die ganzen Ringe sind die Summe der ganzen Ringe je Schuss
+  // (10,5 zählt 10) und lassen sich aus einer Zehntel-Summe nicht berechnen.
+  const modus = zehntelModus ? 'einzelschuss' : eingabeModus;
 
   /** Schussliste einer Serie mit leeren Feldern aufgefüllt (Seriensumme-Serien haben keine Schüsse gespeichert). */
   const schuesseVon = (serie: ZehnerSerie): Schuss[] =>
@@ -151,7 +154,7 @@ export function ErgebnisaufnahmeForm({ disziplin, onSerienChange, initialSerien 
             <span className="text-sm font-medium">Serie {serie.serienNummer}</span>
             <div className="flex items-center gap-2 text-xs">
               <span className="font-bold">{zahlDe(serie.summe, zehntelModus ? 1 : undefined)}</span>
-              <span className="opacity-70">({zahlDe(ausSerien([serie])?.ganz ?? 0, 0)})</span>
+              <span className="opacity-70">({(ausSerien([serie])?.ganz ?? 0) > 0 ? zahlDe(ausSerien([serie])!.ganz, 0) : '–'})</span>
             </div>
           </Button>
         ))}
@@ -197,6 +200,7 @@ export function ErgebnisaufnahmeForm({ disziplin, onSerienChange, initialSerien 
             </div>
           </CardHeader>
           <CardContent>
+            {!zehntelModus && (
             <div className="space-y-3 mb-4">
               <Label className="text-sm font-medium">Eingabe-Modus:</Label>
               <div className="flex flex-col sm:flex-row gap-2">
@@ -218,12 +222,14 @@ export function ErgebnisaufnahmeForm({ disziplin, onSerienChange, initialSerien 
                 </Button>
               </div>
             </div>
+            )}
 
-            {eingabeModus === 'einzelschuss' ? (
+            {modus === 'einzelschuss' ? (
               <div className="space-y-3">
                 {aktiveSerie.schuesse.length === 0 && aktiveSerie.summe > 0 && (
                   <p className="text-xs text-muted-foreground">
                     Für diese Serie ist nur die Summe {zahlDe(aktiveSerie.summe, zehntelModus ? 1 : undefined)} erfasst. Sobald du einen Schuss einträgst, zählen die Einzelschüsse statt der Summe.
+                    {zehntelModus && !Number.isInteger(aktiveSerie.summe) && ' Die ganzen Ringe lassen sich aus der Zehntel-Summe nicht berechnen, bitte trag die Einzelschüsse ein.'}
                   </p>
                 )}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">

@@ -20,29 +20,44 @@ import { datumAusEingabe, heuteSchluessel } from "@/lib/schiessnachweis/datum";
 import { ErgebnisaufnahmeForm } from "@/components/schiessnachweis/ErgebnisaufnahmeForm";
 import { ScheibenScanner } from "@/components/schiessnachweis/ScheibenScanner";
 import { DigitalAnlageImport } from "@/components/schiessnachweis/DigitalAnlageImport";
+import { auth } from "@/lib/firebase/config";
 
 // Zuletzt benutzte Angaben (auf diesem Gerät), damit sie beim nächsten Eintrag schon ausgefüllt sind
+// Je Nutzer getrennt, damit auf einem geteilten Gerät niemand die Angaben eines anderen sieht
 const LETZTE_KEY = "rwk:schiessnachweis-letzte";
+const letzteKey = (uid: string) => `${LETZTE_KEY}:${uid}`;
 type LetzteAngaben = Partial<Record<"typ" | "kategorie" | "disziplin" | "schussAnzahl" | "standort" | "waffe" | "munition", string>>;
 
 // Entwurf für diese Browser-Sitzung: iOS schließt den Tab manchmal, während die Kamera offen ist,
 // und lädt ihn danach neu. Dann sind Eingaben und die feste Eintrags-Kennung noch da (kein Doppel).
 const ENTWURF_KEY = "rwk:schiessnachweis-entwurf";
 const ENTWURF_MAX_MS = 30 * 60 * 1000; // nur kurz: gedacht für das Neuladen nach der Kamera, nicht für alte Reste
-function entwurfLesen(): any | null {
+const entwurfKey = (uid: string) => `${ENTWURF_KEY}:${uid}`;
+/** Alte, nicht nutzerbezogene Schlüssel (bis 3.4.4): gemerkte Angaben dem jetzigen Nutzer geben, Entwurf verwerfen. */
+function alteSchluesselUmziehen(uid: string): void {
+  try { sessionStorage.removeItem(ENTWURF_KEY); } catch { /* egal */ }
   try {
-    const roh = sessionStorage.getItem(ENTWURF_KEY);
+    const alt = localStorage.getItem(LETZTE_KEY);
+    if (alt !== null) {
+      if (localStorage.getItem(letzteKey(uid)) === null) localStorage.setItem(letzteKey(uid), alt);
+      localStorage.removeItem(LETZTE_KEY);
+    }
+  } catch { /* egal */ }
+}
+function entwurfLesen(uid: string): any | null {
+  try {
+    const roh = sessionStorage.getItem(entwurfKey(uid));
     if (!roh) return null;
     const e = JSON.parse(roh);
     if (!e || typeof e.gespeichertAm !== 'number' || Date.now() - e.gespeichertAm > ENTWURF_MAX_MS) return null;
     return e;
   } catch { return null; }
 }
-function entwurfSchreiben(e: unknown): void {
-  try { sessionStorage.setItem(ENTWURF_KEY, JSON.stringify(e)); } catch { /* voll/gesperrt */ }
+function entwurfSchreiben(uid: string, e: unknown): void {
+  try { sessionStorage.setItem(entwurfKey(uid), JSON.stringify(e)); } catch { /* voll/gesperrt */ }
 }
-function entwurfLoeschen(): void {
-  try { sessionStorage.removeItem(ENTWURF_KEY); } catch { /* egal */ }
+function entwurfLoeschen(uid: string): void {
+  try { sessionStorage.removeItem(entwurfKey(uid)); } catch { /* egal */ }
 }
 
 
@@ -90,8 +105,11 @@ export function NeuerEintragContent() {
   const [vorbelegt, setVorbelegt] = useState(false);
 
   const entwurfGeladen = useRef(false);
+  // Die Seite ist nur angemeldet erreichbar (NurAngemeldet), der Nutzer steht also schon fest
+  const uid = useRef(auth.currentUser?.uid ?? 'unbekannt');
   useEffect(() => {
-    const entwurf = entwurfLesen();
+    alteSchluesselUmziehen(uid.current);
+    const entwurf = entwurfLesen(uid.current);
     if (entwurf?.formData) {
       if (typeof entwurf.eintragsId === 'string') eintragsId.current = entwurf.eintragsId;
       setFormData(prev => ({ ...prev, ...entwurf.formData }));
@@ -105,7 +123,7 @@ export function NeuerEintragContent() {
     }
     entwurfGeladen.current = true;
     try {
-      const letzte = JSON.parse(speicherLesen(LETZTE_KEY) || '{}') as LetzteAngaben;
+      const letzte = JSON.parse(speicherLesen(letzteKey(uid.current)) || '{}') as LetzteAngaben;
       if (letzte.kategorie && KATEGORIEN.includes(letzte.kategorie as any)) {
         setFormData(prev => ({ ...prev, ...letzte, standort: letzte.standort || '', waffe: letzte.waffe || '', munition: letzte.munition || '' }));
         setVorbelegt(!!letzte.disziplin);
@@ -118,7 +136,7 @@ export function NeuerEintragContent() {
   useEffect(() => {
     if (!entwurfGeladen.current) return;
     if (step === 'disziplin' && !formData.disziplin) return;
-    entwurfSchreiben({ gespeichertAm: Date.now(), eintragsId: eintragsId.current, formData, serien, berechneteErgebnisse, inputMethod, step });
+    entwurfSchreiben(uid.current, { gespeichertAm: Date.now(), eintragsId: eintragsId.current, formData, serien, berechneteErgebnisse, inputMethod, step });
   }, [formData, serien, berechneteErgebnisse, inputMethod, step]);
 
   // Disziplinen laden wenn Kategorie gewählt
@@ -154,7 +172,7 @@ export function NeuerEintragContent() {
     const w = ausSerien(serien);
     if (w) {
       setBerechneteErgebnisse({ mitZehntel: w.zehntel ?? w.ganz, ohneZehntel: w.ganz });
-      setFormData(prev => ({ ...prev, ergebnis: w.zehntel !== null ? String(w.zehntel) : '', ergebnisGanzeRinge: String(w.ganz) }));
+      setFormData(prev => ({ ...prev, ergebnis: w.zehntel !== null ? String(w.zehntel) : '', ergebnisGanzeRinge: w.ganz > 0 ? String(w.ganz) : '' }));
     } else {
       setBerechneteErgebnisse(null);
       // Alle Schüsse wieder gelöscht: kein altes Ergebnis stehen lassen (sonst würde es gespeichert).
@@ -221,8 +239,8 @@ export function NeuerEintragContent() {
         typ: formData.typ, kategorie: formData.kategorie, disziplin: formData.disziplin, schussAnzahl: formData.schussAnzahl,
         standort: formData.standort === '__custom__' ? '' : formData.standort, waffe: formData.waffe, munition: formData.munition,
       };
-      speicherSchreiben(LETZTE_KEY, JSON.stringify(merken));
-      entwurfLoeschen();
+      speicherSchreiben(letzteKey(uid.current), JSON.stringify(merken));
+      entwurfLoeschen(uid.current);
       if (result.uebertragen) {
         toast({ title: "✅ Gespeichert", description: `${ganzeRinge} Ringe erfolgreich eingetragen.` });
       } else {

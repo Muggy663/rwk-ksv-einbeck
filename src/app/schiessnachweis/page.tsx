@@ -287,7 +287,8 @@ export default function SchießnachweisPage() {
     );
   }
 
-  const keineEinträge = !!statistik && statistik.totalSchüsse === 0;
+  // Leer nur ohne jeden Eintrag (Einträge ohne Schusszahl zählen auch)
+  const keineEinträge = !!statistik && statistik.letzteAktivität === null;
   const letzte = gueltigesDatum(statistik?.letzteAktivität);
 
   const kacheln = [

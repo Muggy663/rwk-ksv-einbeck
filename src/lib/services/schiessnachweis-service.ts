@@ -486,7 +486,7 @@ export class SchießnachweisService {
       if (!datum) { fehlerhaft.push(`Eintrag ${zeile}: Datum fehlt oder ist ungültig`); return; }
       if (!disziplin) { fehlerhaft.push(`Eintrag ${zeile}: Disziplin fehlt`); return; }
       if (!Number.isFinite(schussAnzahl) || schussAnzahl <= 0) { fehlerhaft.push(`Eintrag ${zeile}: Schusszahl fehlt`); return; }
-      if (w.ganz <= 0) { fehlerhaft.push(`Eintrag ${zeile}: Ergebnis fehlt`); return; }
+      if (w.ganz <= 0) { fehlerhaft.push(w.zehntel !== null ? `Eintrag ${zeile}: Ganze Ringe fehlen (aus der Zehntel-Summe ${zahlDe(w.zehntel, 1)} nicht berechenbar)` : `Eintrag ${zeile}: Ergebnis fehlt`); return; }
       const { __zeile, id: altId, ausstehend: _a, ...rest } = r as Record<string, unknown>;
       void __zeile; void _a;
       kandidaten.push({
@@ -609,8 +609,8 @@ export class SchießnachweisService {
         disziplin: text(f, idx.disziplin),
         schussAnzahl: this.leseCsvZahl(text(f, idx.schuss)) ?? 0,
         ergebnisGanzeRinge: ganz ?? undefined,
-        // Gesamt mit Nachkommastellen = Zehntel; sonst ganze Ringe
-        ergebnis: ganz ?? (gesamt !== null ? Math.floor(gesamt) : undefined),
+        // Gesamt mit Nachkommastellen = Zehntel (ganze Ringe daraus nicht berechenbar); sonst ganze Ringe
+        ergebnis: ganz ?? (gesamt !== null && Number.isInteger(gesamt) ? gesamt : undefined),
         // Zehntel: eigene Spalte (eigener Export), sonst "Gesamt" mit Nachkommastelle
         ergebnisZehntel: zehntelSpalte !== null && zehntelSpalte > 0 ? zehntelSpalte : (gesamt !== null && !Number.isInteger(gesamt) ? gesamt : undefined),
         standort: text(f, idx.standort),

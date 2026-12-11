@@ -16,8 +16,27 @@ describe('leseErgebnis – alle gespeicherten Varianten', () => {
     const serien = [{ schuesse: [{ wert: 10.5 }, { wert: 9.8 }] }];
     expect(leseErgebnis({ ergebnis: 20.3, serien })).toEqual({ ganz: 19, zehntel: 20.3 });
   });
-  it('nur Zehntel in ergebnis ohne Serien: abgerundet', () => {
-    expect(leseErgebnis({ ergebnis: 98.4 })).toEqual({ ganz: 98, zehntel: 98.4 });
+  it('nur Zehntel in ergebnis ohne Serien: ganze Ringe unbekannt (nie abrunden)', () => {
+    expect(leseErgebnis({ ergebnis: 98.4 })).toEqual({ ganz: 0, zehntel: 98.4 });
+    expect(ergebnisText({ ganz: 0, zehntel: 98.4 })).toBe('98,4 (ganze Ringe fehlen)');
+  });
+  it('ganze Ringe je Schuss: 3 x 10,5 = 30 ganze Ringe, nicht 31', () => {
+    const serien = [{ schuesse: [{ wert: 10.5 }, { wert: 10.5 }, { wert: 10.5 }] }];
+    expect(ausSerien(serien)).toEqual({ ganz: 30, zehntel: 31.5 });
+  });
+  it('30 Schuss mit 312,4: ganze Ringe aus den Schüssen, nicht 312', () => {
+    const schuesse = Array.from({ length: 30 }, (_, i) => ({ wert: i < 4 ? 10.6 : 10.3 }));
+    const w = ausSerien([{ schuesse: schuesse.slice(0, 10) }, { schuesse: schuesse.slice(10, 20) }, { schuesse: schuesse.slice(20) }]);
+    expect(w).toEqual({ ganz: 300, zehntel: 310.2 });
+  });
+  it('Serie nur mit Zehntel-Summe: ganze Ringe unbekannt', () => {
+    expect(ausSerien([{ schuesse: [], summe: 104.2 }])).toEqual({ ganz: 0, zehntel: 104.2 });
+    expect(ausSerien([{ schuesse: [{ wert: 10.1 }] }, { schuesse: [], summe: 104.2 }])?.ganz).toBe(0);
+    // ganze Seriensumme (Disziplin ohne Zehntel) zählt weiter
+    expect(ausSerien([{ schuesse: [], summe: 95 }])).toEqual({ ganz: 95, zehntel: null });
+  });
+  it('Prüfung meldet fehlende ganze Ringe bei reiner Zehntel-Summe', () => {
+    expect(pruefeErgebnis({ ganz: 0, zehntel: 312.4 }, 30, 10.9)).toMatch(/ganzen Ringe fehlen/);
   });
   it('unplausible Zehntel (kleiner als ganz) werden verworfen', () => {
     expect(leseErgebnis({ ergebnis: 300, ergebnisZehntel: 120 })).toEqual({ ganz: 300, zehntel: null });

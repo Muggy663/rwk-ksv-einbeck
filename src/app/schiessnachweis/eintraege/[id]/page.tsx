@@ -139,6 +139,36 @@ export default function EintragBearbeitenPage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [geaendert]);
 
+  // Schutz vor Zurück-Wischen (iPhone) und Zurück-Taste: Ein zusätzlicher Verlaufseintrag fängt
+  // das erste "Zurück" ab; erst nach Bestätigung geht es wirklich zurück.
+  const zurueckSchutz = useRef(false);
+  const schutzAbbauen = useRef<() => void>(() => {});
+  const geaendertRef = useRef(false);
+  geaendertRef.current = geaendert;
+  useEffect(() => {
+    if (!geaendert || zurueckSchutz.current) return;
+    zurueckSchutz.current = true;
+    // Gleiche Adresse und gleicher Router-Zustand, damit Next.js nichts neu lädt
+    window.history.pushState(window.history.state, '', window.location.href);
+    const beiZurueck = () => {
+      if (!zurueckSchutz.current) return;
+      if (verlassenOk.current || !geaendertRef.current || window.confirm('Du hast ungespeicherte Änderungen. Wirklich verlassen und verwerfen?')) {
+        zurueckSchutz.current = false;
+        verlassenOk.current = true;
+        window.history.back();
+      } else {
+        window.history.pushState(window.history.state, '', window.location.href);
+      }
+    };
+    window.addEventListener('popstate', beiZurueck);
+    schutzAbbauen.current = () => window.removeEventListener('popstate', beiZurueck);
+  }, [geaendert]);
+  useEffect(() => () => {
+    // Beim Verlassen über Links/Speichern: Listener entfernen, damit er auf der nächsten Seite nichts abfängt
+    zurueckSchutz.current = false;
+    schutzAbbauen.current();
+  }, []);
+
   const setzen = (teil: Partial<FormState>) => setForm(prev => (prev ? { ...prev, ...teil } : prev));
 
   const zurueckKlick = (e: React.MouseEvent) => {
@@ -265,7 +295,7 @@ export default function EintragBearbeitenPage() {
     setSerien(neu);
     setSerienGeaendert(true);
     const w = ausSerien(neu);
-    if (w) setForm(prev => (prev ? { ...prev, ganz: String(w.ganz), zehntel: w.zehntel !== null ? alsKomma(w.zehntel) : '' } : prev));
+    if (w) setForm(prev => (prev ? { ...prev, ganz: w.ganz > 0 ? String(w.ganz) : '', zehntel: w.zehntel !== null ? alsKomma(w.zehntel) : '' } : prev));
   };
 
   const alleSerienEntfernen = () => {

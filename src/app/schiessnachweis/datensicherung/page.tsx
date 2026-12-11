@@ -17,8 +17,12 @@ type ImportErgebnis = { neu: number; doppelt: number; fehlerhaft: string[] };
 
 async function dateiAlsText(datei: File): Promise<string> {
   const buffer = await datei.arrayBuffer();
-  let text = new TextDecoder('utf-8').decode(buffer);
-  if (text.includes('\uFFFD')) {
+  let text: string;
+  try {
+    // fatal: ungültiges UTF-8 wirft, statt still Ersatzzeichen einzusetzen (ein echtes "�" in der Datei bleibt erhalten)
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    // Excel speichert CSV unter Windows oft als Windows-1252
     text = new TextDecoder('windows-1252').decode(buffer);
   }
   return text.replace(/^\uFEFF/, '');
