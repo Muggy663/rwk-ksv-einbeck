@@ -8,7 +8,7 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - **❄ Schneefall** über der ganzen App (auf dem Handy weniger Flocken, pausiert im Hintergrund, startet erst nach dem Laden der Inhalte, fängt keine Klicks ab)
 - **💡 Blinkende Lichterkette** an der Kopfleiste und **🎅 Weihnachtsmütze** auf dem Logo der Startseite
 - **🎄 Grußkarte auf der Startseite**, die mit dem Datum wechselt: Adventszeit mit Countdown bis Heiligabend (1.–23.12.), Frohe Weihnachten (24.–26.12.), Guten Rutsch mit Countdown (27.–31.12.), Frohes neues Jahr (1.–6.1.)
-- Schaltet sich nach deutscher Zeit selbst ein und am 7. Januar wieder aus, kein Ausbau nötig. Schnee und Lichter lassen sich auf der Grußkarte ausschalten (wird gemerkt); bei „Bewegung reduzieren“ im Gerät gibt es keinen Schnee. Nicht im Ausdruck
+- Schaltet sich nach deutscher Zeit selbst ein und am 7. Januar wieder aus, kein Ausbau nötig. Schnee und Lichter lassen sich mit dem ❄-Knopf in der Kopfleiste (neben Hell/Dunkel) aus- und einschalten (wird gemerkt); bei „Bewegung reduzieren“ im Gerät gibt es keinen Schnee. Nicht im Ausdruck
 - Vorschau für Tests: `?winter=advent`, `weihnachten`, `silvester`, `neujahr` oder `aus` an die Adresse hängen (gilt bis der Tab geschlossen wird)
 
 ---

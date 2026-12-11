@@ -9,6 +9,7 @@ import { LogOut, LogIn } from 'lucide-react';
 import { MobileBurgerMenu } from '@/components/mobile/MobileBurgerMenu';
 import { InactivityTimer } from '@/components/auth/InactivityTimer';
 import { Lichterkette } from '@/components/winter/Lichterkette';
+import { WinterSchalter } from '@/components/winter/WinterSchalter';
 
 export function Header() {
   const { user, signOut } = useAuth();
@@ -23,6 +24,7 @@ export function Header() {
         <div className="flex-1"></div>
         
         <div className="flex items-center space-x-1 sm:space-x-2 flex-shrink-0 ml-auto">
+          <WinterSchalter />
           <ThemeToggle />
           
           {user ? (

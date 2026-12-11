@@ -1,10 +1,10 @@
 "use client";
 // Gruß-Karte auf der Startseite: Advent -> Weihnachten -> Silvester -> Neujahr, mit Countdown.
 import { winterGruss } from '@/lib/utils/winterzeit';
-import { schneeUmschalten, useWinterzeit } from './useWinterzeit';
+import { useWinterzeit } from './useWinterzeit';
 
 export function WeihnachtsGruss() {
-  const { phase, tag, schneeAn, ruhig } = useWinterzeit();
+  const { phase, tag, ruhig } = useWinterzeit();
   if (!phase || !tag) return null;
   const gruss = winterGruss(phase, tag);
   const feuerwerk = phase === 'silvester' || phase === 'neujahr';
@@ -45,15 +45,6 @@ export function WeihnachtsGruss() {
           </div>
         )}
       </div>
-
-      <button
-        type="button"
-        onClick={() => schneeUmschalten(!schneeAn)}
-        className="relative mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium ring-1 ring-white/30 hover:bg-white/25"
-        style={{ color: 'white' }}
-      >
-        {schneeAn ? '❄ Schnee und Lichter ausschalten' : '❄ Schnee und Lichter einschalten'}
-      </button>
     </section>
   );
 }
