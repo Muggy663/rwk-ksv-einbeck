@@ -1,5 +1,6 @@
 "use client";
 
+import { AusstehendHinweis } from '@/components/schiessnachweis/AusstehendHinweis';
 import { useState, useEffect } from "react";
 import { logError } from '@/lib/utils/secure-logger';
 import { Target, Plus, Calendar, TrendingUp, FileText, User, Trophy } from "lucide-react";
@@ -441,6 +442,9 @@ export default function SchießnachweisPage() {
           </Card>
         );
       })()}
+
+      {/* Noch nicht übertragene Einträge (schwache Verbindung am Stand) */}
+      <AusstehendHinweis beiUebertragen={loadStatistik} />
 
       {/* Tipp des Tages */}
       <TippDesTagesCard />

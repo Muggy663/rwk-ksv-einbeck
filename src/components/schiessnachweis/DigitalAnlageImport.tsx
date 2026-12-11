@@ -30,15 +30,14 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
       return;
     }
 
-    // Vorschau
-    const reader = new FileReader();
-    reader.onload = (e) => setPreview(e.target?.result as string);
-    reader.readAsDataURL(file);
-
     setIsProcessing(true);
     try {
+      // Verkleinern (max. 3200 px, Ziffern bleiben lesbar) und Vorschau als Datei-Adresse: volle
+      // iPhone-Fotos als Text belasteten den Speicher stark und luden bei schwachem Netz sehr lange hoch.
+      const upload = await bildFuerUpload(file, 0.88, { maxKante: 3200 });
+      setPreview(URL.createObjectURL(upload));
       const formData = new FormData();
-      formData.append('image', await bildFuerUpload(file));
+      formData.append('image', upload);
       formData.append('disziplin', disziplin);
 
       const response = await authFetch('/api/schiessnachweis-ocr', { timeoutMs: 90000,

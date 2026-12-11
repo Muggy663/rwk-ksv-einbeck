@@ -106,27 +106,22 @@ export default function EintragBearbeitenPage() {
         munition: eintrag.munition || '',
         waffe: eintrag.waffe || '',
         notizen: eintrag.notizen || ''
-      });
+      }, eintrag);
 
-      if (updated) {
+      toast(updated.uebertragen
+        ? { title: "✅ Gespeichert", description: "Eintrag wurde erfolgreich aktualisiert." }
+        : { title: "📱 Auf dem Gerät gesichert", description: "Die Änderung wird übertragen, sobald die Verbindung besser ist.", duration: 9000 });
 
-        
-        toast({
-          title: "✅ Gespeichert",
-          description: "Eintrag wurde erfolgreich aktualisiert.",
-        });
-        
-        // Zurück zur Liste und neu laden
-        router.push("/schiessnachweis/eintraege");
-        router.refresh(); // Force page refresh
-      } else {
-        throw new Error("Update fehlgeschlagen");
-      }
+      // Zurück zur Liste. Kein router.refresh(): Die Liste lädt selbst; ein Neuladen vom Server
+      // scheiterte bei schwachem Netz und Safari zeigte "Seite kann nicht geöffnet werden".
+      router.push("/schiessnachweis/eintraege");
     } catch (error) {
+      logError('Fehler beim Speichern der Änderung:', error);
       toast({
-        title: "Fehler",
-        description: "Eintrag konnte nicht gespeichert werden.",
-        variant: "destructive"
+        title: "Nicht gespeichert",
+        description: `${error instanceof Error && error.message ? error.message : 'Unbekannter Fehler'} Bitte erneut versuchen.`,
+        variant: "destructive",
+        duration: 9000
       });
     } finally {
       setIsSaving(false);

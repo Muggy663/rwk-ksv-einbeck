@@ -4,6 +4,18 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.4_w (11.12.2026)
+**Schießnachweis: Speichern bei schwachem Netz (Schießstand im Keller)**
+- **📱 Nichts geht mehr verloren**: Ein Eintrag wird zuerst auf dem Gerät gesichert und dann übertragen. Antwortet der Server nicht innerhalb von 20 Sekunden, bleibt er gesichert („Auf dem Gerät gesichert“) und wird automatisch nachgereicht, sobald wieder Netz da ist oder die App wieder geöffnet wird. Bisher drehte „Speichere …“ bei schwachem Netz endlos. In der Übersicht steht dann „X Einträge noch nicht übertragen“ mit „Jetzt übertragen“, in der Liste ein Hinweis am Eintrag
+- **Keine Doppel**: Jeder Eintrag hat ab dem Öffnen des Formulars eine feste Kennung; erneutes Tippen auf „Speichern“ oder Nachreichen legt ihn nicht doppelt an. Doppeltipp ist gesperrt
+- **„Seite kann nicht geöffnet werden“ behoben**: Nach dem Bearbeiten lud die Seite sich vom Server komplett neu; bei schwachem Netz scheiterte das und Safari zeigte diese Meldung. Die Übersicht wird jetzt vorab geladen, und nach einem Update wird nur noch automatisch neu geladen, wenn der Server erreichbar ist
+- **Schneller**: Beim Speichern entfällt eine zusätzliche Serverabfrage, Übersicht und letzte Einträge laden nur noch einmal
+- **Scheibenfoto und Ausdruck**: Fotos werden vor dem Hochladen verkleinert (bisher volle 12–48 Megapixel, das lud bei schwachem Netz ewig und konnte den Safari-Tab abstürzen lassen); die Drehung des Fotos bleibt erhalten
+- Fehlermeldungen nennen den Grund; Ergebnisse mit Komma (iPhone-Tastatur) werden richtig gelesen
+- Ändern legt einen inzwischen gelöschten Eintrag nicht wieder an; Löschen funktioniert auch für noch nicht übertragene Einträge
+
+---
+
 ## Version 3.4.3_w (09.12.2026) 🎄 Winter-Edition
 - **❄ Schneefall** über der ganzen App (auf dem Handy weniger Flocken, pausiert im Hintergrund, startet erst nach dem Laden der Inhalte, fängt keine Klicks ab)
 - **💡 Blinkende Lichterkette** an der Kopfleiste und **🎅 Weihnachtsmütze** auf dem Logo der Startseite

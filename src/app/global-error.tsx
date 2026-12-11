@@ -1,14 +1,14 @@
 "use client";
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
-import { istChunkFehler, neuLadenEinmalig } from "@/lib/utils/chunk-fehler";
+import { istChunkFehler, neuLadenWennErreichbar } from "@/lib/utils/chunk-fehler";
 
 // Letzte Rettung, wenn sogar das Layout abstürzt. Früher stand hier nur die leere
 // Standardseite von Next.js ohne Knopf; in der Homescreen-App kam man nicht mehr weiter.
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {
     Sentry.captureException(error);
-    if (istChunkFehler(error)) neuLadenEinmalig();
+    if (istChunkFehler(error)) void neuLadenWennErreichbar();
   }, [error]);
 
   return (

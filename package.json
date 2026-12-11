@@ -1,6 +1,6 @@
 {
   "name": "rwk-ksv-einbeck-portal",
-  "version": "3.4.3_w",
+  "version": "3.4.4_w",
   "private": true,
   "scripts": {
     "dev": "next dev",

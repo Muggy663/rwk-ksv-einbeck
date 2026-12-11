@@ -3,13 +3,13 @@
 // leere Standardseite ohne Knopf; in der Homescreen-App musste man die App dann beenden.
 import { useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
-import { istChunkFehler, neuLadenEinmalig } from '@/lib/utils/chunk-fehler';
+import { istChunkFehler, neuLadenWennErreichbar } from '@/lib/utils/chunk-fehler';
 
 export default function Fehler({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     logError('Seitenfehler:', error);
     // Nach einem Update fehlen Teile der alten Version: einmal automatisch neu laden
-    if (istChunkFehler(error)) neuLadenEinmalig();
+    if (istChunkFehler(error)) void neuLadenWennErreichbar();
   }, [error]);
 
   return (

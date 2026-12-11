@@ -41,16 +41,13 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
     setIsAnalyzing(true);
     setError(null);
 
-    // Vorschau
-    const previewUrl = await new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve(e.target?.result as string);
-      reader.readAsDataURL(file);
-    });
-
     try {
+      // Foto verkleinern (max. 3200 px) und Vorschau als Datei-Adresse statt als riesiger Text:
+      // Volle 12-48-MP-Fotos ließen den Safari-Tab auf dem iPhone abstürzen und luden ewig hoch.
+      const upload = await bildFuerUpload(file, 0.88, { maxKante: 3200 });
+      const previewUrl = URL.createObjectURL(upload);
       const formData = new FormData();
-      formData.append('image', await bildFuerUpload(file));
+      formData.append('image', upload);
       formData.append('discipline', discipline);
       formData.append('shotCount', shotCount.toString());
 

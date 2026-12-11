@@ -20,6 +20,8 @@ export interface SchießEintrag {
   waffe?: string;
   notizen?: string;
   createdAt: Date;
+  /** Nur auf diesem Gerät gesichert, noch nicht übertragen */
+  ausstehend?: boolean;
 }
 
 export interface ZehnerSerie {

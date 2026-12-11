@@ -24,13 +24,8 @@ export function jpegName(name: string): string {
 }
 
 async function ladeBild(datei: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      return await createImageBitmap(datei);
-    } catch {
-      // weiter mit <img>
-    }
-  }
+  // Zuerst <img>: berücksichtigt die Drehung aus den Foto-Daten (EXIF) zuverlässig, auch in
+  // älteren Safari-Versionen. createImageBitmap ignorierte sie dort teils (Foto käme gedreht an).
   const url = URL.createObjectURL(datei);
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -39,6 +34,11 @@ async function ladeBild(datei: Blob): Promise<CanvasImageSource & { width: numbe
       img.onerror = () => reject(new Error('Bild konnte nicht gelesen werden'));
       img.src = url;
     });
+  } catch (fehler) {
+    if (typeof createImageBitmap === 'function') {
+      return await createImageBitmap(datei, { imageOrientation: 'from-image' });
+    }
+    throw fehler;
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
@@ -48,17 +48,27 @@ async function ladeBild(datei: Blob): Promise<CanvasImageSource & { width: numbe
  * Gibt die Datei unverändert zurück, außer sie ist HEIC/HEIF: dann als JPEG.
  * Wirft einen verständlichen Fehler, wenn der Browser HEIC nicht lesen kann.
  */
-export async function bildFuerUpload(datei: File, qualitaet = 0.9): Promise<File> {
-  if (!istHeic(datei)) return datei;
+export async function bildFuerUpload(datei: File, qualitaet = 0.9, optionen: { maxKante?: number } = {}): Promise<File> {
+  const heic = istHeic(datei);
+  // Ohne maxKante: nur HEIC umwandeln. Mit maxKante: jedes Foto über dieser Größe verkleinern
+  // (iPhone-Fotos haben 12-48 MP; als Ganzes geladen und hochgeladen ist das langsam und kann
+  // den Safari-Tab wegen Speichermangels abstürzen lassen).
+  if (!heic && !optionen.maxKante) return datei;
   let bild: CanvasImageSource & { width: number; height: number };
   try {
     bild = await ladeBild(datei);
   } catch {
+    if (!heic) return datei; // nicht lesbar: unverändert hochladen, der Server entscheidet
     throw new Error('Das Foto ist im HEIC-Format und kann in diesem Browser nicht umgewandelt werden. Bitte als JPEG speichern oder direkt mit der Kamera aufnehmen.');
+  }
+  const max = Math.min(optionen.maxKante ?? MAX_KANTE, MAX_KANTE);
+  if (!heic && Math.max(bild.width, bild.height) <= max) {
+    if ('close' in bild && typeof (bild as ImageBitmap).close === 'function') (bild as ImageBitmap).close();
+    return datei; // klein genug
   }
   // iOS begrenzt die Canvas-Fläche (rund 16 Megapixel); 48-MP-Fotos würden leer bleiben.
   // Für die Bilderkennung reichen 4096 Pixel an der langen Seite.
-  const { breite, hoehe } = zielGroesse(bild.width, bild.height);
+  const { breite, hoehe } = zielGroesse(bild.width, bild.height, max);
   const canvas = document.createElement('canvas');
   canvas.width = breite;
   canvas.height = hoehe;

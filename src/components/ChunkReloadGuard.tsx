@@ -2,7 +2,7 @@
 // Fängt "Loading chunk failed" ab, das nicht in einer Fehlerseite landet (z. B. bei Navigation
 // oder nachgeladenen Komponenten nach einem Update), und lädt einmalig neu.
 import { useEffect } from 'react';
-import { istChunkFehler, neuLadenEinmalig } from '@/lib/utils/chunk-fehler';
+import { istChunkFehler, neuLadenWennErreichbar } from '@/lib/utils/chunk-fehler';
 
 // Ersatz für AbortSignal.timeout auf älteren iPhones (iOS 15 und älter kennen es nicht).
 // Ohne diesen Ersatz scheitern dort alle Anfragen mit Zeitlimit sofort.
@@ -17,10 +17,10 @@ if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout !=
 export function ChunkReloadGuard() {
   useEffect(() => {
     const beiPromise = (e: PromiseRejectionEvent) => {
-      if (istChunkFehler(e.reason)) neuLadenEinmalig();
+      if (istChunkFehler(e.reason)) void neuLadenWennErreichbar();
     };
     const beiFehler = (e: ErrorEvent) => {
-      if (istChunkFehler(e.error ?? e.message)) neuLadenEinmalig();
+      if (istChunkFehler(e.error ?? e.message)) void neuLadenWennErreichbar();
     };
     window.addEventListener('unhandledrejection', beiPromise);
     window.addEventListener('error', beiFehler);

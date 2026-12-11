@@ -1,5 +1,6 @@
 "use client";
 
+import { AusstehendHinweis } from '@/components/schiessnachweis/AusstehendHinweis';
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
@@ -242,6 +243,8 @@ function EintraegeContent() {
 
       {/* Sync banner removed - data is automatically stored in database */}
 
+      <AusstehendHinweis beiUebertragen={loadEinträge} />
+
       {isLoading ? (
         <div className="text-center py-8">
           <p>Lade Einträge...</p>
@@ -293,6 +296,11 @@ function EintraegeContent() {
                     <Badge variant={eintrag.typ === 'wettkampf' ? 'default' : 'secondary'}>
                       {eintrag.typ === 'wettkampf' ? '🏆 Wettkampf' : '🎯 Training'}
                     </Badge>
+                    {eintrag.ausstehend && (
+                      <Badge variant="outline" className="text-xs bg-amber-50 text-amber-800 border-amber-300">
+                        📱 noch nicht übertragen
+                      </Badge>
+                    )}
                     {eintrag.serien && eintrag.serien.length > 0 && (
                       <Badge variant="outline" className="text-xs bg-blue-50 text-blue-700 border-blue-200">
                         📊 {eintrag.serien.length} Serien

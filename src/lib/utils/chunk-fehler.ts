@@ -38,3 +38,31 @@ function sicherSessionStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
     return null;
   }
 }
+
+/**
+ * Wie neuLadenEinmalig, aber nur, wenn der Server gerade erreichbar ist. Bei schwachem Netz
+ * (Schießstand im Keller) scheitert sonst das Neuladen selbst und Safari zeigt
+ * "Seite kann nicht geöffnet werden" statt der noch funktionierenden Seite.
+ */
+let laufendePruefung: Promise<boolean> | null = null;
+export function neuLadenWennErreichbar(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  // Mehrere Chunk-Fehler auf einmal: nur eine Prüfung
+  if (laufendePruefung) return laufendePruefung;
+  laufendePruefung = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const antwort = await fetch('/api/version', { cache: 'no-store', signal: controller.signal });
+      if (!antwort.ok) throw new Error(String(antwort.status));
+    } catch {
+      window.dispatchEvent(new CustomEvent('rwk:verbindungsproblem'));
+      return false;
+    } finally {
+      clearTimeout(timer);
+      setTimeout(() => { laufendePruefung = null; }, 10_000);
+    }
+    return neuLadenEinmalig();
+  })();
+  return laufendePruefung;
+}

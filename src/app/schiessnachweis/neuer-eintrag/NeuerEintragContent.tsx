@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,13 @@ export function NeuerEintragContent() {
   const [step, setStep] = useState<WizardStep>('disziplin');
   const [inputMethod, setInputMethod] = useState<InputMethod>('schnell');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Eine ID je Formular: tippt man nach einem Fehler erneut auf Speichern, entsteht kein Doppel
+  const eintragsId = useRef(SchießnachweisService.neueId());
+  const speichertGerade = useRef(false);
+
+  // Übersicht vorab laden: Nach dem Speichern muss bei schwachem Netz nichts mehr nachgeladen werden
+  // (scheiterte das, lud Safari die Seite komplett neu: "Seite kann nicht geöffnet werden")
+  useEffect(() => { router.prefetch('/schiessnachweis'); }, [router]);
 
   const [formData, setFormData] = useState({
     datum: new Date().toISOString().split('T')[0],
@@ -110,12 +117,15 @@ export function NeuerEintragContent() {
       return;
     }
 
-    const ganzeRinge = berechneteErgebnisse?.ohneZehntel || parseFloat(formData.ergebnisGanzeRinge);
+    const zahl = (wert: string) => parseFloat(String(wert).replace(',', '.'));
+    const ganzeRinge = berechneteErgebnisse?.ohneZehntel || zahl(formData.ergebnisGanzeRinge);
     if (ganzeRinge <= 0) {
       toast({ title: "Ungültiges Ergebnis", description: "Bitte ein gültiges Ergebnis eingeben.", variant: "destructive" });
       return;
     }
 
+    if (speichertGerade.current) return; // Doppeltipp
+    speichertGerade.current = true;
     setIsSubmitting(true);
     try {
       const result = await SchießnachweisService.saveEintrag({
@@ -124,21 +134,31 @@ export function NeuerEintragContent() {
         disziplin: formData.disziplin,
         schussAnzahl: parseInt(formData.schussAnzahl),
         ergebnis: ganzeRinge,
-        ergebnisZehntel: berechneteErgebnisse?.mitZehntel || (formData.ergebnis ? parseFloat(formData.ergebnis) : undefined),
+        ergebnisZehntel: berechneteErgebnisse?.mitZehntel || (formData.ergebnis ? zahl(formData.ergebnis) : undefined),
         standort: (formData.standort && formData.standort !== '__custom__') ? formData.standort : '',
         notizen: formData.notizen || undefined,
         wetter: formData.wetter || undefined,
         waffe: formData.waffe || undefined,
         munition: formData.munition || undefined,
         serien: serien.length > 0 ? serien : undefined,
-      });
-      logDebug('✅ Ergebnis gespeichert:', result);
-      toast({ title: "✅ Gespeichert", description: `${ganzeRinge} Ringe erfolgreich eingetragen.` });
+      }, eintragsId.current);
+      logDebug('✅ Ergebnis gespeichert:', { id: result.eintrag.id, uebertragen: result.uebertragen });
+      if (result.uebertragen) {
+        toast({ title: "✅ Gespeichert", description: `${ganzeRinge} Ringe erfolgreich eingetragen.` });
+      } else {
+        toast({
+          title: "📱 Auf dem Gerät gesichert",
+          description: `${ganzeRinge} Ringe sind gespeichert, aber wegen schwacher Verbindung noch nicht übertragen. Das passiert automatisch, sobald wieder Netz da ist – einfach die App irgendwann wieder öffnen.`,
+          duration: 9000,
+        });
+      }
       router.push('/schiessnachweis');
     } catch (error) {
       logError('Fehler beim Speichern:', error);
-      toast({ title: "Fehler", description: "Eintrag konnte nicht gespeichert werden.", variant: "destructive" });
+      const grund = error instanceof Error && error.message ? error.message : 'Unbekannter Fehler';
+      toast({ title: "Nicht gespeichert", description: `${grund} Bitte erneut auf „Eintrag speichern“ tippen.`, variant: "destructive", duration: 9000 });
     } finally {
+      speichertGerade.current = false;
       setIsSubmitting(false);
     }
   };

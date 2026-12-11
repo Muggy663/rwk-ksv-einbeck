@@ -1,5 +1,23 @@
 import { SchießEintrag, SchießStatistik } from '@/types/schiessnachweis';
-import { logError, logDebug } from '@/lib/utils/secure-logger';
+import { logError, logDebug, logWarn } from '@/lib/utils/secure-logger';
+import { mitZeitlimit, mitWiederholung, istWiederholbar } from '@/lib/utils/retry';
+import { ladeAusstehende, merkeAusstehend, entferneAusstehend, ausAblage } from '@/lib/schiessnachweis/ausstehend';
+
+/** Zeitlimit für eine Schreibbestätigung des Servers. Danach bleibt der Eintrag im Postausgang. */
+const SCHREIB_ZEITLIMIT_MS = 20000;
+
+/** Ergebnis von Speichern/Ändern: übertragen = vom Server bestätigt, sonst auf dem Gerät gesichert. */
+export interface SpeicherErgebnis {
+  eintrag: SchießEintrag;
+  uebertragen: boolean;
+}
+
+// Je Nutzer nur einmal pro Seitenaufruf auf Migration prüfen (sparte bisher bei jedem Speichern eine Serverabfrage nicht)
+const migrationGeprueft = new Set<string>();
+// Gleichzeitige Ladevorgänge (Startseite lädt Statistik und letzte Einträge) teilen sich eine Abfrage
+let laufendesLaden: { uid: string; promise: Promise<SchießEintrag[]> } | null = null;
+let onlineBeobachter = false;
+let nachreichenLaeuft = false;
 
 export class SchießnachweisService {
   private static convertToDate(value: any, fallback?: Date): Date {
@@ -37,7 +55,8 @@ export class SchießnachweisService {
   private static clean(eintrag: any): any {
     const c: any = {};
     Object.entries(eintrag).forEach(([key, value]) => {
-      if (value !== undefined) c[key] = value;
+      // "ausstehend" ist nur eine Anzeige auf diesem Gerät und gehört nicht in die Datenbank/den Export
+      if (value !== undefined && key !== 'ausstehend') c[key] = value;
     });
     return c;
   }
@@ -64,13 +83,15 @@ export class SchießnachweisService {
     const { db } = await import('@/lib/firebase/config');
     const { doc, getDocFromServer, collection, writeBatch } = await import('firebase/firestore');
 
+    if (migrationGeprueft.has(uid)) return;
     const parentRef = doc(db, 'schiessnachweis_data', uid);
-    const parentSnap = await getDocFromServer(parentRef);
-    if (!parentSnap.exists()) return; // Nichts Altes vorhanden.
+    const parentSnap = await mitWiederholung(() => getDocFromServer(parentRef), { zeitlimitMs: 15000 });
+    if (!parentSnap.exists()) { migrationGeprueft.add(uid); return; } // Nichts Altes vorhanden.
 
     const data = parentSnap.data() as any;
     const legacy = Array.isArray(data?.einträge) ? data.einträge : [];
     if (data?.migratedToSubcollection === true || legacy.length === 0) {
+      migrationGeprueft.add(uid);
       return; // Bereits migriert oder nichts zu migrieren.
     }
 
@@ -97,19 +118,114 @@ export class SchießnachweisService {
     const finalBatch = writeBatch(db);
     finalBatch.set(parentRef, { einträge: [], migratedToSubcollection: true, migratedAt: new Date() }, { merge: true });
     await finalBatch.commit();
+    migrationGeprueft.add(uid);
     logDebug('✅ Migration abgeschlossen.');
   }
 
   static async getEinträge(): Promise<SchießEintrag[]> {
     if (typeof window === 'undefined') return [];
+    const uid = await this.waitForUid();
+    if (!uid) {
+      logDebug('⚠️ Benutzer nicht angemeldet - keine Daten verfügbar');
+      return [];
+    }
+    this.beobachteVerbindung();
+    if (laufendesLaden?.uid === uid) return laufendesLaden.promise;
+    const promise = this.ladeEinträge(uid).finally(() => {
+      // kurz geteilt lassen, damit direkt folgende Aufrufe (zweite Karte) nicht erneut laden
+      setTimeout(() => { if (laufendesLaden?.promise === promise) laufendesLaden = null; }, 1500);
+    });
+    laufendesLaden = { uid, promise };
+    return promise;
+  }
 
+  /** Noch nicht übertragene Einträge dieses Geräts (für Hinweise in der Oberfläche). */
+  static async anzahlAusstehend(): Promise<number> {
+    const uid = await this.waitForUid().catch(() => null);
+    return uid ? ladeAusstehende(uid).length : 0;
+  }
+
+  /**
+   * Reicht gesicherte Einträge nach. Gleiche ID bei jedem Versuch, daher keine Doppel.
+   * Rückgabe: Anzahl jetzt übertragener Einträge. Wirft nicht.
+   */
+  static async uebertrageAusstehende(): Promise<number> {
+    if (nachreichenLaeuft) return 0;
+    nachreichenLaeuft = true;
+    let uebertragen = 0;
+    try {
+      const uid = await this.waitForUid();
+      if (!uid) return 0;
+      const liste = ladeAusstehende(uid);
+      if (liste.length === 0) return 0;
+      for (const e of liste) {
+        try {
+          const ok = await this.sendeAusstehenden(uid, e.id, e.art, e.daten);
+          // nur entfernen, wenn seit dem Lesen nichts dazukam (sonst ginge eine neue Änderung verloren)
+          entferneAusstehend(uid, e.id, undefined, e.gesichertAm);
+          if (ok) uebertragen++;
+        } catch (fehler) {
+          if (istWiederholbar(fehler)) {
+            // Netz/Zeitlimit: später alles erneut versuchen
+            logWarn('Schießnachweis: Nachreichen später erneut', fehler instanceof Error ? fehler.message : String(fehler));
+            break;
+          }
+          // Dauerhafter Fehler (z. B. Rechte): diesen Eintrag überspringen, die übrigen trotzdem senden
+          logError('Schießnachweis: gesicherter Eintrag kann nicht übertragen werden:', fehler);
+        }
+      }
+    } catch (fehler) {
+      logWarn('Schießnachweis: Nachreichen nicht möglich', fehler instanceof Error ? fehler.message : String(fehler));
+    } finally {
+      nachreichenLaeuft = false;
+      if (uebertragen > 0) {
+        laufendesLaden = null; // nächstes Laden holt den neuen Stand
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('rwk:schiessnachweis-uebertragen', { detail: uebertragen }));
+      }
+    }
+    return uebertragen;
+  }
+
+  /**
+   * Schreibt einen gesicherten Eintrag. "neu" legt an (gleiche ID, daher kein Doppel), eine
+   * Änderung aktualisiert nur einen vorhandenen Eintrag: Wurde er inzwischen gelöscht, wird er
+   * NICHT neu angelegt (Rückgabe false, Änderung verworfen).
+   */
+  private static async sendeAusstehenden(uid: string, id: string, art: 'neu' | 'aenderung', abgelegt: Record<string, unknown>): Promise<boolean> {
+    const { db } = await import('@/lib/firebase/config');
+    const { doc, setDoc, updateDoc } = await import('firebase/firestore');
+    const ref = doc(db, 'schiessnachweis_data', uid, 'eintraege', id);
+    const daten = this.clean(ausAblage(abgelegt));
+    if (art === 'neu') {
+      await mitZeitlimit(setDoc(ref, { ...daten, id }), SCHREIB_ZEITLIMIT_MS);
+      return true;
+    }
+    try {
+      await mitZeitlimit(updateDoc(ref, daten), SCHREIB_ZEITLIMIT_MS);
+      return true;
+    } catch (fehler) {
+      const code = String((fehler as { code?: unknown })?.code ?? '').replace(/^firestore\//, '');
+      if (code === 'not-found') {
+        logWarn('Schießnachweis: Änderung verworfen, Eintrag existiert nicht mehr', id);
+        return false;
+      }
+      throw fehler;
+    }
+  }
+
+  private static beobachteVerbindung(): void {
+    if (onlineBeobachter || typeof window === 'undefined') return;
+    onlineBeobachter = true;
+    const nachreichen = () => { void this.uebertrageAusstehende(); };
+    window.addEventListener('online', nachreichen);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') nachreichen(); });
+  }
+
+  private static async ladeEinträge(uid: string): Promise<SchießEintrag[]> {
     // Wirft bei Ladefehlern (statt [] zu liefern), damit "Laden fehlgeschlagen" von "keine Einträge" unterscheidbar bleibt.
     {
-      const uid = await this.waitForUid();
-      if (!uid) {
-        logDebug('⚠️ Benutzer nicht angemeldet - keine Daten verfügbar');
-        return [];
-      }
+      // Gesicherte Einträge im Hintergrund nachreichen (blockiert das Laden nicht; die Liste zeigt sie ohnehin)
+      void this.uebertrageAusstehende();
 
       const { db } = await import('@/lib/firebase/config');
       const { doc, getDocFromServer, collection } = await import('firebase/firestore');
@@ -129,9 +245,20 @@ export class SchießnachweisService {
       }
 
       const subRef = collection(db, 'schiessnachweis_data', uid, 'eintraege');
+      // Postausgang VOR der Serverabfrage lesen: Wird währenddessen nachgereicht, steckt der Eintrag
+      // dann entweder in der Serverantwort oder in diesem Stand, nie in keinem von beiden.
+      const ausstehendVorher = ladeAusstehende(uid);
       const snap = await getDocsRobust(subRef);
 
       const einträge = snap.docs.map((d) => this.fromRaw({ ...d.data(), id: d.id }));
+      // Noch nicht übertragene Einträge dieses Geräts einmischen, damit nichts "verschwunden" aussieht
+      for (const a of ausstehendVorher) {
+        const vorhanden = einträge.findIndex(e => e.id === a.id);
+        // Eine Änderung zu einem Eintrag, den der Server nicht (mehr) kennt, nicht als Eintrag zeigen
+        if (vorhanden < 0 && a.art !== 'neu') continue;
+        const lokal = this.fromRaw({ ...(vorhanden >= 0 ? einträge[vorhanden] : {}), ...ausAblage(a.daten), id: a.id, ausstehend: true });
+        if (vorhanden >= 0) einträge[vorhanden] = lokal; else einträge.push(lokal);
+      }
       logDebug(`✅ ${einträge.length} Einträge aus Datenbank geladen`);
       return einträge;
     }
@@ -150,39 +277,96 @@ export class SchießnachweisService {
     return { uid, db, subRef: collection(db, 'schiessnachweis_data', uid, 'eintraege') };
   }
 
-  static async saveEintrag(eintrag: Omit<SchießEintrag, 'id' | 'createdAt'>): Promise<SchießEintrag> {
-    const neuerEintrag: SchießEintrag = {
-      ...eintrag,
-      id: Date.now().toString() + '_' + Math.random().toString(36).substr(2, 9),
-      createdAt: new Date()
-    };
-
-    const { subRef } = await this.requireSubcollection();
-    const { doc, setDoc } = await import('firebase/firestore');
-    // Ein Dokument pro Eintrag – umgeht das 1-MB-Limit und vermeidet Lost Updates.
-    await setDoc(doc(subRef, neuerEintrag.id), this.clean(neuerEintrag));
-    logDebug('💾 Schießnachweis-Eintrag gespeichert');
-    return neuerEintrag;
+  /** Neue, eindeutige Eintrags-ID. Einmal je Formular erzeugen und bei Wiederholungen weiterverwenden. */
+  static neueId(): string {
+    return Date.now().toString() + '_' + Math.random().toString(36).substring(2, 11);
   }
 
-  static async updateEintrag(id: string, updates: Partial<Omit<SchießEintrag, 'id' | 'createdAt'>>): Promise<SchießEintrag | null> {
-    const { subRef } = await this.requireSubcollection();
-    const { doc, getDoc, updateDoc } = await import('firebase/firestore');
-    const ref = doc(subRef, id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
+  /**
+   * Speichert einen neuen Eintrag: erst auf dem Gerät sichern, dann übertragen (mit Zeitlimit).
+   * Ohne Bestätigung bleibt er gesichert und wird automatisch nachgereicht (uebertragen = false).
+   */
+  static async saveEintrag(eintrag: Omit<SchießEintrag, 'id' | 'createdAt'>, id: string = this.neueId()): Promise<SpeicherErgebnis> {
+    const neuerEintrag: SchießEintrag = { ...eintrag, id, createdAt: new Date() };
+    const uid = await this.waitForUid();
+    if (!uid) {
+      throw new Error('Du musst angemeldet sein, um Einträge zu speichern. Bitte unter /schiessnachweis/login anmelden.');
+    }
+    const gesichert = merkeAusstehend(uid, id, 'neu', this.clean(neuerEintrag));
+    try {
+      const { subRef } = await mitZeitlimit(this.requireSubcollection(), SCHREIB_ZEITLIMIT_MS);
+      const { doc, setDoc } = await import('firebase/firestore');
+      // Ein Dokument pro Eintrag – umgeht das 1-MB-Limit und vermeidet Lost Updates.
+      await mitZeitlimit(setDoc(doc(subRef, id), this.clean(neuerEintrag)), SCHREIB_ZEITLIMIT_MS);
+      entferneAusstehend(uid, id);
+      laufendesLaden = null;
+      logDebug('💾 Schießnachweis-Eintrag gespeichert');
+      return { eintrag: neuerEintrag, uebertragen: true };
+    } catch (fehler) {
+      if (!istWiederholbar(fehler) || !gesichert) {
+        entferneAusstehend(uid, id);
+        throw fehler;
+      }
+      logWarn('Schießnachweis: Übertragung ausstehend, auf dem Gerät gesichert', fehler instanceof Error ? fehler.message : String(fehler));
+      laufendesLaden = null;
+      return { eintrag: { ...neuerEintrag, ausstehend: true }, uebertragen: false };
+    }
+  }
 
-    await updateDoc(ref, this.clean(updates));
-    const updated = await getDoc(ref);
-    return this.fromRaw({ ...updated.data(), id });
+  /** Ändert einen Eintrag (sichern, übertragen, sonst nachreichen). Legt gelöschte Einträge nicht neu an. */
+  static async updateEintrag(id: string, updates: Partial<Omit<SchießEintrag, 'id' | 'createdAt'>>, bisher?: SchießEintrag): Promise<SpeicherErgebnis> {
+    const uid = await this.waitForUid();
+    if (!uid) {
+      throw new Error('Du musst angemeldet sein, um Einträge zu ändern.');
+    }
+    const daten = this.clean(updates);
+    const gesichert = merkeAusstehend(uid, id, 'aenderung', daten);
+    const eintrag = ladeAusstehende(uid).find(a => a.id === id);
+    const ergebnis = this.fromRaw({ ...(bisher ?? {}), ...daten, id });
+    laufendesLaden = null;
+    try {
+      await mitZeitlimit(this.requireSubcollection(), SCHREIB_ZEITLIMIT_MS); // Migration sicherstellen
+      // Liegt der Eintrag noch ungesendet als "neu" vor, enthält er die Änderung schon und wird angelegt
+      const ok = await this.sendeAusstehenden(uid, id, eintrag?.art ?? 'aenderung', eintrag?.daten ?? daten);
+      entferneAusstehend(uid, id, undefined, eintrag?.gesichertAm);
+      if (!ok) throw new Error('Dieser Eintrag existiert nicht mehr (wurde er auf einem anderen Gerät gelöscht?).');
+      return { eintrag: ergebnis, uebertragen: true };
+    } catch (fehler) {
+      if (!istWiederholbar(fehler) || !gesichert) {
+        // Dauerhafter Fehler: Die Änderung nicht still weiter nachreichen (ein ungesendeter "neu"-Eintrag bleibt)
+        if (eintrag?.art !== 'neu') entferneAusstehend(uid, id);
+        throw fehler;
+      }
+      logWarn('Schießnachweis: Änderung ausstehend, auf dem Gerät gesichert', fehler instanceof Error ? fehler.message : String(fehler));
+      return { eintrag: { ...ergebnis, ausstehend: true }, uebertragen: false };
+    }
   }
 
   static async deleteEintrag(id: string): Promise<void> {
-    const { subRef } = await this.requireSubcollection();
+    const uid = await this.waitForUid();
+    if (!uid) throw new Error('Du musst angemeldet sein, um Einträge zu löschen.');
+    // Zuerst aus dem Postausgang nehmen, damit ein späteres Nachreichen den Eintrag nicht wieder anlegt
+    const nurLokal = ladeAusstehende(uid).some(a => a.id === id && a.art === 'neu');
+    entferneAusstehend(uid, id);
+    laufendesLaden = null;
+    const { db } = await import('@/lib/firebase/config');
     const { doc, deleteDoc } = await import('firebase/firestore');
-    await deleteDoc(doc(subRef, id));
+    const loeschen = deleteDoc(doc(db, 'schiessnachweis_data', uid, 'eintraege', id));
+    if (nurLokal) {
+      // War nie auf dem Server (oder wird gerade erst angelegt): Löschen läuft im Hintergrund mit
+      loeschen.catch(() => undefined);
+      return;
+    }
+    try {
+      await mitZeitlimit(loeschen, SCHREIB_ZEITLIMIT_MS);
+    } catch (fehler) {
+      if (fehler instanceof Error && (fehler as { code?: string }).code === 'timeout') {
+        throw new Error('Das Löschen wurde vom Server noch nicht bestätigt (schwache Verbindung). Es wird übertragen, solange die Seite geöffnet bleibt; bitte die Liste später prüfen.');
+      }
+      throw fehler;
+    }
   }
-  
+
   static async getStatistik(): Promise<SchießStatistik> {
     {
       // Wirft bei Ladefehlern; Nullen nur, wenn wirklich keine Einträge vorhanden sind.
@@ -222,7 +406,7 @@ export class SchießnachweisService {
 
   static async exportData(): Promise<string> {
     const einträge = await this.getEinträge();
-    return JSON.stringify(einträge, null, 2);
+    return JSON.stringify(einträge.map(e => this.clean(e)), null, 2);
   }
 
   static async importData(rawData: string): Promise<number> {
