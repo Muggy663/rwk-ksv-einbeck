@@ -6,7 +6,7 @@ export interface SchießEintrag {
   schussAnzahl: number;
   ergebnis: number; // Zehntel-Ergebnis (mit Kommastellen)
   ergebnisGanzeRinge?: number; // Ganze Ringe (ohne Kommastellen)
-  ergebnisZehntel?: number; // Zehntel-Ergebnis (Optional für Leistungsschützen)
+  ergebnisZehntel?: number | null; // Zehntel-Ergebnis (Optional für Leistungsschützen)
   serien?: ZehnerSerie[];
   ergebnisDetails?: {
     mitZehntel: number;
@@ -45,6 +45,8 @@ export interface SchießStatistik {
   durchschnittErgebnis: number;
   bestesErgebnis: number;
   letzteAktivität: Date | null;
+  /** Verschiedene Schießtage (nicht Einträge) */
+  schiesstage?: number;
 }
 
 export const DISZIPLINEN = [

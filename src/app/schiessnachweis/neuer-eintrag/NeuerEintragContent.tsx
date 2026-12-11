@@ -15,6 +15,8 @@ import { SchießnachweisService } from "@/lib/services/schiessnachweis-service";
 import { KATEGORIEN, getDisziplinenByKategorie, getDisziplinConfig, WETTKAMPF_TYPEN, BELIEBTE_SCHIESSSTAENDE, ZehnerSerie } from "@/types/schiessnachweis";
 import { useToast } from "@/hooks/use-toast";
 import { speicherLesen, speicherSchreiben } from "@/lib/utils/safe-storage";
+import { ausSerien, leseEingabe, pruefeErgebnis, schreibeErgebnis, zahlDe, type ErgebnisWerte } from "@/lib/schiessnachweis/ergebnis";
+import { datumAusEingabe, heuteSchluessel } from "@/lib/schiessnachweis/datum";
 import { ErgebnisaufnahmeForm } from "@/components/schiessnachweis/ErgebnisaufnahmeForm";
 import { ScheibenScanner } from "@/components/schiessnachweis/ScheibenScanner";
 import { DigitalAnlageImport } from "@/components/schiessnachweis/DigitalAnlageImport";
@@ -43,11 +45,6 @@ function entwurfLoeschen(): void {
   try { sessionStorage.removeItem(ENTWURF_KEY); } catch { /* egal */ }
 }
 
-/** Heutiges Datum als JJJJ-MM-TT in Ortszeit (toISOString lieferte nach Mitternacht noch den Vortag). */
-function heuteLokal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 type WizardStep = 'disziplin' | 'methode' | 'ergebnis' | 'details';
 type InputMethod = 'schnell' | 'serien' | 'foto' | 'digital';
@@ -58,6 +55,8 @@ export function NeuerEintragContent() {
 
   const [step, setStep] = useState<WizardStep>('disziplin');
   const [inputMethod, setInputMethod] = useState<InputMethod>('schnell');
+  const inputMethodRef = useRef<InputMethod>('schnell');
+  inputMethodRef.current = inputMethod;
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Eine ID je Formular: tippt man nach einem Fehler erneut auf Speichern, entsteht kein Doppel
   const eintragsId = useRef(SchießnachweisService.neueId());
@@ -68,7 +67,7 @@ export function NeuerEintragContent() {
   useEffect(() => { router.prefetch('/schiessnachweis'); }, [router]);
 
   const [formData, setFormData] = useState({
-    datum: heuteLokal(),
+    datum: heuteSchluessel(),
     typ: 'training' as string,
     kategorie: '',
     disziplin: '',
@@ -133,48 +132,47 @@ export function NeuerEintragContent() {
   }, [formData.kategorie]);
 
   // Schussanzahl automatisch setzen (erste verfügbare Schussanzahl als Default)
+  const letzteDisziplin = useRef<string | null>(null);
   useEffect(() => {
     if (formData.disziplin) {
       const config = getDisziplinConfig(formData.disziplin);
+      const echterWechsel = letzteDisziplin.current !== null && letzteDisziplin.current !== formData.disziplin;
       if (config?.schussAnzahl && config.schussAnzahl.length > 0) {
-        setFormData(prev => config.schussAnzahl.map(String).includes(prev.schussAnzahl) ? prev : ({ ...prev, schussAnzahl: config.schussAnzahl[0].toString() }));
+        setFormData(prev => {
+          // Eigene Schusszahl behalten, außer die Disziplin wurde wirklich gewechselt oder es gibt noch keine
+          if (prev.schussAnzahl && Number(prev.schussAnzahl) > 0 && (!echterWechsel || config.schussAnzahl.map(String).includes(prev.schussAnzahl))) return prev;
+          return { ...prev, schussAnzahl: config.schussAnzahl[0].toString() };
+        });
       }
     }
+    letzteDisziplin.current = formData.disziplin || letzteDisziplin.current;
   }, [formData.disziplin]);
 
-  // Serien-Berechnung
+  // Serien-Berechnung: jede Serie zählt mit ihren Einzelschüssen oder (falls nur Summe erfasst) mit der Summe.
+  // Bisher wurde eine zweite Serie, die nur als Summe erfasst war, nicht mitgezählt.
   useEffect(() => {
-    if (serien.length > 0) {
-      let mitZehntel = 0;
-      let ohneZehntel = 0;
-      serien.forEach(serie => {
-        if (Array.isArray(serie.schuesse)) {
-          serie.schuesse.forEach(schuss => {
-            // Schuss kann ein Objekt {wert, ring, zehntel} oder eine Zahl sein
-            const wert = typeof schuss === 'number' ? schuss : (schuss?.wert || 0);
-            if (wert && !isNaN(wert)) {
-              mitZehntel += wert;
-              ohneZehntel += Math.floor(wert);
-            }
-          });
-        }
-        // Fallback: verwende serie.summe wenn vorhanden
-        if (mitZehntel === 0 && serie.summe > 0) {
-          mitZehntel += serie.summe;
-          ohneZehntel += Math.floor(serie.summe);
-        }
-      });
-      const mitZehntelRounded = Math.round(mitZehntel * 10) / 10;
-      setBerechneteErgebnisse({ mitZehntel: mitZehntelRounded || 0, ohneZehntel: ohneZehntel || 0 });
-      setFormData(prev => ({
-        ...prev,
-        ergebnis: (mitZehntelRounded || 0).toString(),
-        ergebnisGanzeRinge: (ohneZehntel || 0).toString()
-      }));
+    const w = ausSerien(serien);
+    if (w) {
+      setBerechneteErgebnisse({ mitZehntel: w.zehntel ?? w.ganz, ohneZehntel: w.ganz });
+      setFormData(prev => ({ ...prev, ergebnis: w.zehntel !== null ? String(w.zehntel) : '', ergebnisGanzeRinge: String(w.ganz) }));
     } else {
       setBerechneteErgebnisse(null);
+      // Alle Schüsse wieder gelöscht: kein altes Ergebnis stehen lassen (sonst würde es gespeichert).
+      // In der Schnelleingabe gibt es keine Serien, dort bleibt die getippte Zahl.
+      if (inputMethodRef.current !== 'schnell') setFormData(prev => (prev.ergebnis || prev.ergebnisGanzeRinge ? { ...prev, ergebnis: '', ergebnisGanzeRinge: '' } : prev));
     }
   }, [serien]);
+
+  // Eingabeart wählen; nur bei einem WECHSEL wird ein vorhandenes Ergebnis verworfen
+  const waehleMethode = (m: InputMethod) => {
+    if (m !== inputMethod) {
+      setSerien([]);
+      setBerechneteErgebnisse(null);
+      setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
+    }
+    setInputMethod(m);
+    setStep('ergebnis');
+  };
 
   const handleSubmit = async () => {
     if (!formData.disziplin || !formData.schussAnzahl || (!formData.ergebnisGanzeRinge && !berechneteErgebnisse)) {
@@ -186,10 +184,18 @@ export function NeuerEintragContent() {
       toast({ title: "Datum fehlt", description: "Bitte ein Datum auswählen.", variant: "destructive" });
       return;
     }
-    const zahl = (wert: string) => parseFloat(String(wert).replace(',', '.'));
-    const ganzeRinge = berechneteErgebnisse?.ohneZehntel || zahl(formData.ergebnisGanzeRinge);
-    if (ganzeRinge <= 0) {
-      toast({ title: "Ungültiges Ergebnis", description: "Bitte ein gültiges Ergebnis eingeben.", variant: "destructive" });
+    const werte: ErgebnisWerte = berechneteErgebnisse
+      ? { ganz: berechneteErgebnisse.ohneZehntel, zehntel: berechneteErgebnisse.mitZehntel > berechneteErgebnisse.ohneZehntel ? berechneteErgebnisse.mitZehntel : null }
+      : { ganz: leseEingabe(formData.ergebnisGanzeRinge) ?? 0, zehntel: leseEingabe(formData.ergebnis) };
+    const fehlerText = pruefeErgebnis(werte, parseInt(formData.schussAnzahl), getDisziplinConfig(formData.disziplin)?.kommastellen ? 10.9 : 10);
+    if (fehlerText) {
+      toast({ title: "Ergebnis prüfen", description: fehlerText, variant: "destructive" });
+      return;
+    }
+    const ganzeRinge = werte.ganz;
+    const datum = datumAusEingabe(formData.datum);
+    if (!datum) {
+      toast({ title: "Datum fehlt", description: "Bitte ein Datum auswählen.", variant: "destructive" });
       return;
     }
 
@@ -198,12 +204,11 @@ export function NeuerEintragContent() {
     setIsSubmitting(true);
     try {
       const result = await SchießnachweisService.saveEintrag({
-        datum: new Date(formData.datum),
+        datum,
         typ: formData.typ as any,
         disziplin: formData.disziplin,
         schussAnzahl: parseInt(formData.schussAnzahl),
-        ergebnis: ganzeRinge,
-        ergebnisZehntel: berechneteErgebnisse?.mitZehntel || (formData.ergebnis ? zahl(formData.ergebnis) : undefined),
+        ...schreibeErgebnis(werte),
         standort: (formData.standort && formData.standort !== '__custom__') ? formData.standort : '',
         notizen: formData.notizen || undefined,
         wetter: formData.wetter || undefined,
@@ -353,7 +358,7 @@ export function NeuerEintragContent() {
 
             <button
               type="button"
-              onClick={() => { setInputMethod('schnell'); setStep('ergebnis'); }}
+              onClick={() => { waehleMethode('schnell'); }}
               className="w-full p-4 rounded-lg border-2 border-muted hover:border-primary text-left flex items-center gap-4 transition-colors"
             >
               <div className="p-2 bg-green-100 dark:bg-green-900/50 rounded-lg"><Hash className="h-6 w-6 text-green-700 dark:text-green-300" /></div>
@@ -365,7 +370,7 @@ export function NeuerEintragContent() {
 
             <button
               type="button"
-              onClick={() => { setInputMethod('serien'); setStep('ergebnis'); }}
+              onClick={() => { waehleMethode('serien'); }}
               className="w-full p-4 rounded-lg border-2 border-muted hover:border-primary text-left flex items-center gap-4 transition-colors"
             >
               <div className="p-2 bg-blue-100 dark:bg-blue-900/50 rounded-lg"><List className="h-6 w-6 text-blue-700 dark:text-blue-300" /></div>
@@ -377,7 +382,7 @@ export function NeuerEintragContent() {
 
             <button
               type="button"
-              onClick={() => { setInputMethod('foto'); setStep('ergebnis'); }}
+              onClick={() => { waehleMethode('foto'); }}
               className="w-full p-4 rounded-lg border-2 border-purple-200 dark:border-purple-700 hover:border-purple-400 bg-purple-50 dark:bg-purple-950/20 text-left flex items-center gap-4 transition-colors"
             >
               <div className="p-2 bg-purple-100 dark:bg-purple-900/50 rounded-lg"><Camera className="h-6 w-6 text-purple-700 dark:text-purple-300" /></div>
@@ -389,7 +394,7 @@ export function NeuerEintragContent() {
 
             <button
               type="button"
-              onClick={() => { setInputMethod('digital'); setStep('ergebnis'); }}
+              onClick={() => { waehleMethode('digital'); }}
               className="w-full p-4 rounded-lg border-2 border-muted hover:border-primary text-left flex items-center gap-4 transition-colors"
             >
               <div className="p-2 bg-orange-100 dark:bg-orange-900/50 rounded-lg"><FileText className="h-6 w-6 text-orange-700 dark:text-orange-300" /></div>
@@ -522,10 +527,7 @@ export function NeuerEintragContent() {
             <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 space-y-2 border-t bg-card/95 px-6 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] backdrop-blur supports-[backdrop-filter]:bg-card/80">
               <div className="flex gap-2">
                 <Button variant="ghost" onClick={() => {
-                  // Ergebnis zurücksetzen beim Zurückgehen
-                  setSerien([]);
-                  setBerechneteErgebnisse(null);
-                  setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
+                  // Nichts verwerfen: erst ein Wechsel der Eingabeart setzt das Ergebnis zurück
                   setStep('methode');
                 }} className="flex-shrink-0 h-12" aria-label="Zurück">
                   <ChevronLeft className="h-5 w-5" />
@@ -565,6 +567,10 @@ export function NeuerEintragContent() {
               <div><strong>{formData.disziplin}</strong> — {formData.schussAnzahl} Schuss</div>
               <div className="text-lg font-bold text-primary">
                 {berechneteErgebnisse?.ohneZehntel || formData.ergebnisGanzeRinge} Ringe
+                {(() => {
+                  const z = berechneteErgebnisse ? (berechneteErgebnisse.mitZehntel > berechneteErgebnisse.ohneZehntel ? berechneteErgebnisse.mitZehntel : null) : leseEingabe(formData.ergebnis);
+                  return z ? <span className="ml-2 text-sm font-normal text-muted-foreground">({zahlDe(z, 1)} mit Zehntel)</span> : null;
+                })()}
               </div>
               <div className="text-muted-foreground">{formData.datum} • {WETTKAMPF_TYPEN.find(t => t.value === formData.typ)?.label}</div>
             </div>

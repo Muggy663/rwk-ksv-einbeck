@@ -21,6 +21,18 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - **📷 Eingabe übersteht Neuladen**: Schließt iOS den Tab während die Kamera offen ist und lädt ihn danach neu, ist die angefangene Eingabe (bis 30 Minuten) noch da – mit derselben Kennung, also ohne Doppel
 - Behoben: „Löschen“ im Datumsfeld auf dem iPhone ließ die Bearbeiten-Seite abstürzen; ein neuer Eintrag hatte nach Mitternacht noch das Datum vom Vortag; Löschfehler nennen den Grund; „Erneut versuchen“ nach einem Ladefehler lädt wirklich neu
 
+**Schießnachweis: komplett überarbeitet**
+
+- **🎯 Ein einheitliches Ergebnis**: Ganze Ringe und Zehntel wurden je nach Weg (Assistent, Bearbeiten, alte Einträge) unterschiedlich gespeichert, dadurch zeigten Liste, Details, Statistik und PDF teils verschiedene Werte. Jetzt gilt überall dieselbe Regel; alte Einträge werden beim Lesen richtig gedeutet und beim nächsten Speichern vereinheitlicht. Unmögliche Ergebnisse (mehr als 10 bzw. 10,9 pro Schuss, Kommazahl bei ganzen Ringen) werden abgelehnt
+- **📅 Datum ohne Verrutschen**: Einträge werden als Kalendertag gespeichert und verschieben sich nicht mehr durch Zeitzone oder Uhrzeit um einen Tag
+- **📊 Statistik je Disziplin und Schusszahl**, Durchschnitt pro Schuss, Anzahl Schießtage
+- **📄 PDF-Nachweis**: Schießtage statt Einzeleinträge, Zeitraum-Vorlagen (z. B. letzte 12 Monate), Vorschau des KI-Textes vor dem Druck. An die KI werden keine WBK-Nummer und keine Adresse mehr geschickt
+- **💾 Sicherung**: JSON-Sicherung und -Wiederherstellung mit Bericht (neu / schon vorhanden / fehlerhaft), keine Doppel beim erneuten Einspielen; CSV-Import liest Zehntel und mehrzeilige Notizen richtig
+- **✏️ Bearbeiten wie beim Neuanlegen**: gleiche Eingabe, gleiche Prüfungen, Warnung bei ungespeicherten Änderungen
+- **📋 Liste**: Filter, Löschen wirkt sofort und wird bei Fehler zurückgenommen
+- **🔐 Anmeldung**: Alle Schießnachweis-Seiten zeigen ohne Anmeldung einen klaren Hinweis; nach der Anmeldung geht es zurück zur aufgerufenen Seite
+- Assistent: „Zurück“ löscht keine Eingaben mehr, eine eigene Schusszahl bleibt erhalten, eine geleerte Serie leert auch das Ergebnis; durchgehend Ansprache mit „du“
+
 ---
 
 ## Version 3.4.3_w (09.12.2026) 🎄 Winter-Edition

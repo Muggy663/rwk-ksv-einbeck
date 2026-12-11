@@ -2,17 +2,19 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { loginUrlMitRueckkehr, sicherenRedirectPfad } from '@/lib/auth/login-redirect';
 
 export default function SchiessnachweisLoginPage() {
   const router = useRouter();
-  
+
   useEffect(() => {
-    router.replace('/login');
+    const params = new URLSearchParams(window.location.search);
+    const ziel =
+      sicherenRedirectPfad(params.get('redirect')) ||
+      sicherenRedirectPfad(params.get('next')) ||
+      '/schiessnachweis';
+    router.replace(loginUrlMitRueckkehr(ziel));
   }, [router]);
-  
-  return (
-    <div className="flex items-center justify-center min-h-screen">
-      <p className="text-muted-foreground">Weiterleitung...</p>
-    </div>
-  );
+
+  return null;
 }

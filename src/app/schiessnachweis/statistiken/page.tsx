@@ -1,27 +1,59 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { logError, logDebug } from '@/lib/utils/secure-logger';
+import { NurAngemeldet } from '@/components/schiessnachweis/NurAngemeldet';
+import { useState, useEffect, useMemo } from "react";
+import { logError } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
-import { ArrowLeft, TrendingUp, Calendar, Target, Trophy, Download } from "lucide-react";
+import { ArrowLeft, TrendingUp, Calendar, Target, Trophy } from "lucide-react";
 import Link from "next/link";
 import { SchießnachweisService } from "@/lib/services/schiessnachweis-service";
 import { SchießEintrag } from "@/types/schiessnachweis";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
-import { format, subMonths } from "date-fns";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
+import { format } from "date-fns";
 import { de } from "date-fns/locale";
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { behandleLadefehler } from '@/lib/utils/verbindung';
+import { zahlDe } from '@/lib/schiessnachweis/ergebnis';
+import {
+  ZEITRAUM_STANDARD,
+  besteJeGruppe,
+  disziplinVerteilung,
+  filterGruppe,
+  filterZeitraum,
+  gruppenLabel,
+  gruppenOptionen,
+  gruppenRangliste,
+  trainingVsWettkampf,
+  verlaufPunkte,
+  wochentagsVerteilung,
+  zeitraumOptionen,
+  type VerlaufPunkt,
+} from '@/lib/schiessnachweis/statistik-auswertung';
 
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
+const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#e76f51', '#2a9d8f'];
 
-export default function StatistikenPage() {
+function VerlaufTooltip({ active, payload, einheit }: { active?: boolean; payload?: Array<{ payload: VerlaufPunkt }>; einheit: 'proSchuss' | 'ergebnis' }) {
+  if (!active || !payload || payload.length === 0) return null;
+  const p = payload[0].payload;
+  return (
+    <div className="rounded-lg border bg-background p-3 text-sm shadow-md">
+      <div className="font-semibold">{p.datumLang}</div>
+      <div>{p.disziplin} · {p.schussAnzahl} Schuss</div>
+      <div className="text-muted-foreground">{p.typ === 'training' ? 'Training' : 'Wettkampf'}</div>
+      <div className="mt-1 font-medium">
+        {zahlDe(p.ganz, 0)} Ringe{p.zehntel !== null ? ` (${zahlDe(p.zehntel, 1)} mit Zehntel)` : ''}
+      </div>
+      {einheit === 'proSchuss' && <div>{zahlDe(p.proSchuss, 2)} Ringe pro Schuss</div>}
+    </div>
+  );
+}
+
+function StatistikenPageInhalt() {
   const [einträge, setEinträge] = useState<SchießEintrag[]>([]);
-  const [filterDisziplin, setFilterDisziplin] = useState<string>("alle");
-  const [filterZeitraum, setFilterZeitraum] = useState<string>("12monate");
-  const [ergebnisTyp, setErgebnisTyp] = useState<string>("auto");
+  const [filterGruppeWert, setFilterGruppeWert] = useState<string>("alle");
+  const [filterZeitraumWert, setFilterZeitraumWert] = useState<string>(ZEITRAUM_STANDARD);
   const [isLoading, setIsLoading] = useState(true);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
 
@@ -43,269 +75,79 @@ export default function StatistikenPage() {
     }
   };
 
-  // Gefilterte Daten basierend auf Auswahl
-  const getFilteredData = () => {
-    let filtered = [...einträge];
-    
-    // Disziplin-Filter
-    if (filterDisziplin !== "alle") {
-      filtered = filtered.filter(e => e.disziplin === filterDisziplin);
-    }
-    
-    // Zeitraum-Filter
-    const now = new Date();
-    let startDate: Date;
-    
-    switch (filterZeitraum) {
-      case "1monat":
-        startDate = subMonths(now, 1);
-        break;
-      case "3monate":
-        startDate = subMonths(now, 3);
-        break;
-      case "6monate":
-        startDate = subMonths(now, 6);
-        break;
-      case "12monate":
-        // Für "Letztes Jahr" - zeige alle Daten der letzten 365 Tage
-        startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-        break;
-      case "2024":
-        // Spezifisch für 2024
-        startDate = new Date(2024, 0, 1); // 1. Januar 2024
-        break;
-      default:
-        startDate = new Date(0); // Alle Zeit
-    }
-    
-    if (filterZeitraum !== "alle") {
-      filtered = filtered.filter(e => e.datum >= startDate);
-    }
-    
-    return filtered;
-  };
+  const zeitraumOpt = useMemo(() => zeitraumOptionen(einträge), [einträge]);
+  const imZeitraum = useMemo(() => filterZeitraum(einträge, filterZeitraumWert), [einträge, filterZeitraumWert]);
+  const gruppenOpt = useMemo(() => gruppenOptionen(imZeitraum), [imZeitraum]);
 
-  // Leistungsentwicklung über Zeit
-  const getLeistungsentwicklung = () => {
-    const filtered = getFilteredData();
-    
-    if (filtered.length === 0) {
-      return [];
-    }
-    
-    // Sortiere nach Datum und zeige individuelle Einträge
-    return filtered
-      .sort((a, b) => a.datum.getTime() - b.datum.getTime())
-      .map((eintrag, index) => {
-        // Wähle Ergebnis basierend auf Filter und Verfügbarkeit
-        let ergebnis = null;
-        if (ergebnisTyp === "auto") {
-          ergebnis = eintrag.ergebnis || eintrag.ergebnisGanzeRinge;
-        } else if (ergebnisTyp === "zehntel") {
-          // Nur Zehntel-Werte, null wenn nicht verfügbar (zeigt Lücken)
-          ergebnis = eintrag.ergebnis || null;
-        } else if (ergebnisTyp === "ganze") {
-          ergebnis = eintrag.ergebnisGanzeRinge;
-        }
-        
-        return {
-          datum: format(eintrag.datum, 'dd.MM.yy', { locale: de }),
-          ringe: ergebnis, // Kann null sein für Lücken
-          typ: eintrag.typ,
-          disziplin: eintrag.disziplin,
-          index: index + 1
-        };
-      });
-  };
+  // Gewählte Gruppe nur gültig, wenn sie im Zeitraum vorkommt
+  const aktiveGruppe = filterGruppeWert !== "alle" && gruppenOpt.some(o => o.value === filterGruppeWert) ? filterGruppeWert : "alle";
+  const gefiltert = useMemo(() => filterGruppe(imZeitraum, aktiveGruppe), [imZeitraum, aktiveGruppe]);
 
-  // Disziplinen-Verteilung
-  const getDisziplinenVerteilung = () => {
-    const filtered = getFilteredData();
-    const disziplinCount: { [key: string]: number } = {};
-    
-    filtered.forEach(e => {
-      disziplinCount[e.disziplin] = (disziplinCount[e.disziplin] || 0) + 1;
-    });
-    
-    return Object.entries(disziplinCount).map(([name, value]) => ({
-      name,
-      value,
-      percentage: Math.round((value / filtered.length) * 100)
-    }));
-  };
+  const modus = aktiveGruppe === "alle" ? 'proSchuss' : 'ergebnis';
+  const verlauf = useMemo(() => verlaufPunkte(gefiltert, modus), [gefiltert, modus]);
+  const verteilung = useMemo(() => disziplinVerteilung(gefiltert), [gefiltert]);
+  const tvw = useMemo(() => trainingVsWettkampf(gefiltert), [gefiltert]);
+  const rangliste = useMemo(() => gruppenRangliste(gefiltert), [gefiltert]);
+  const wochentage = useMemo(() => wochentagsVerteilung(gefiltert), [gefiltert]);
+  const beste = useMemo(() => besteJeGruppe(gefiltert, 5), [gefiltert]);
 
-  // Training vs Wettkampf Statistik
-  const getAktivitätsVerteilung = () => {
-    const filtered = getFilteredData();
-    const trainings = filtered.filter(e => e.typ === 'training');
-    const wettkämpfe = filtered.filter(e => e.typ === 'wettkampf');
-    
-    return [
-      {
-        name: 'Training',
-        anzahl: trainings.length,
-        durchschnitt: trainings.length > 0 
-          ? Math.round((trainings.reduce((sum, e) => sum + e.ergebnis, 0) / trainings.length) * 10) / 10
-          : 0
-      },
-      {
-        name: 'Wettkampf',
-        anzahl: wettkämpfe.length,
-        durchschnitt: wettkämpfe.length > 0 
-          ? Math.round((wettkämpfe.reduce((sum, e) => sum + e.ergebnis, 0) / wettkämpfe.length) * 10) / 10
-          : 0
-      }
-    ];
-  };
+  const tvwDaten = [
+    { name: 'Training', anzahl: tvw.training.anzahl },
+    { name: 'Wettkampf', anzahl: tvw.wettkampf.anzahl },
+  ];
 
-  // Beste Ergebnisse
-  const getBestResults = () => {
-    const filtered = getFilteredData();
-    return filtered
-      .sort((a, b) => {
-        let ergebnisA = 0;
-        let ergebnisB = 0;
-        
-        if (ergebnisTyp === "auto") {
-          ergebnisA = a.ergebnis || a.ergebnisGanzeRinge || 0;
-          ergebnisB = b.ergebnis || b.ergebnisGanzeRinge || 0;
-        } else if (ergebnisTyp === "zehntel") {
-          ergebnisA = a.ergebnis || 0;
-          ergebnisB = b.ergebnis || 0;
-        } else if (ergebnisTyp === "ganze") {
-          ergebnisA = a.ergebnisGanzeRinge || 0;
-          ergebnisB = b.ergebnisGanzeRinge || 0;
-        }
-        
-        return ergebnisB - ergebnisA;
-      })
-      .filter(e => {
-        if (ergebnisTyp === "auto") {
-          return (e.ergebnis || e.ergebnisGanzeRinge || 0) > 0;
-        } else if (ergebnisTyp === "zehntel") {
-          return (e.ergebnis || 0) > 0;
-        } else {
-          return (e.ergebnisGanzeRinge || 0) > 0;
-        }
-      })
-      .slice(0, 5)
-      .map((e, index) => {
-        let displayErgebnis = 0;
-        if (ergebnisTyp === "auto") {
-          displayErgebnis = e.ergebnis || e.ergebnisGanzeRinge || 0;
-        } else if (ergebnisTyp === "zehntel") {
-          displayErgebnis = e.ergebnis || 0;
-        } else {
-          displayErgebnis = e.ergebnisGanzeRinge || 0;
-        }
-        
-        return {
-          rang: index + 1,
-          datum: format(e.datum, 'dd.MM.yyyy', { locale: de }),
-          disziplin: e.disziplin,
-          ergebnis: displayErgebnis,
-          typ: e.typ,
-          standort: e.standort
-        };
-      });
+  const filterZurücksetzen = () => {
+    setFilterZeitraumWert('alle');
+    setFilterGruppeWert('alle');
   };
-
-  const handleExportStatistik = () => {
-    // Hier könnte PDF-Export implementiert werden
-    logDebug('Export Statistik');
-  };
-
-  const leistungsdaten = getLeistungsentwicklung();
-  const disziplinendaten = getDisziplinenVerteilung();
-  const aktivitätsdaten = getAktivitätsVerteilung();
-  const besteErgebnisse = getBestResults();
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl">
-      <div className="mb-6">
-        <Button asChild variant="ghost" className="mb-4">
+    <div className="container mx-auto p-4 sm:p-6 max-w-7xl">
+      <div className="mb-4">
+        <Button asChild variant="ghost" className="mb-2 -ml-3">
           <Link href="/schiessnachweis">
             <ArrowLeft className="h-4 w-4 mr-2" />
             Zurück zum Schießnachweis
           </Link>
         </Button>
-        
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <TrendingUp className="h-6 w-6" />
-              Statistiken & Analysen
-            </h1>
-            <p className="text-muted-foreground">
-              Detaillierte Auswertung Ihrer Schießaktivitäten
-            </p>
-          </div>
-          <Button onClick={handleExportStatistik} variant="outline" className="hidden sm:flex">
-            <Download className="h-4 w-4 mr-2" />
-            Statistik exportieren
-          </Button>
-        </div>
+
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <TrendingUp className="h-6 w-6" />
+          Statistiken & Analysen
+        </h1>
+        <p className="text-muted-foreground">
+          Auswertung deiner Schießaktivitäten
+        </p>
       </div>
 
       {/* Filter */}
       <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>Statistik-Anzeige</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 gap-4">
-            <div>
-              <label className="text-sm font-medium mb-2 block">Disziplin</label>
+        <CardContent className="p-4">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
+            <div className="min-w-0">
+              <label htmlFor="stat-zeitraum" className="text-sm font-medium mb-1 block">Zeitraum</label>
               <NativeSelect
-                value={filterDisziplin}
-                onValueChange={setFilterDisziplin}
-                options={[
-                  { value: "alle", label: "Alle Disziplinen" },
-                  ...[...new Set(einträge.map(e => e.disziplin))].sort().map(disziplin => ({
-                    value: disziplin,
-                    label: disziplin
-                  }))
-                ]}
-                className="text-lg h-12"
+                id="stat-zeitraum"
+                value={filterZeitraumWert}
+                onValueChange={setFilterZeitraumWert}
+                options={zeitraumOpt}
+                className="h-11 text-base"
               />
             </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block">Zeitraum</label>
+            <div className="min-w-0">
+              <label htmlFor="stat-disziplin" className="text-sm font-medium mb-1 block">Disziplin</label>
               <NativeSelect
-                value={filterZeitraum}
-                onValueChange={setFilterZeitraum}
-                options={[
-                  { value: "1monat", label: "Letzter Monat" },
-                  { value: "3monate", label: "Letzte 3 Monate" },
-                  { value: "6monate", label: "Letzte 6 Monate" },
-                  { value: "12monate", label: "Letzte 365 Tage" },
-                  { value: "2024", label: "Jahr 2024" },
-                  { value: "alle", label: "Alle Zeit" }
-                ]}
-                className="text-lg h-12"
+                id="stat-disziplin"
+                value={aktiveGruppe}
+                onValueChange={setFilterGruppeWert}
+                options={[{ value: "alle", label: "Alle Disziplinen" }, ...gruppenOpt]}
+                className="h-11 text-base"
               />
-            </div>
-            <div>
-              <label className="text-sm font-medium mb-2 block flex items-center gap-2">
-                <Target className="h-4 w-4" />
-                Ergebnis-Anzeige
-              </label>
-              <NativeSelect
-                value={ergebnisTyp}
-                onValueChange={setErgebnisTyp}
-                options={[
-                  { value: "auto", label: "🎯 Intelligent (beste verfügbare)" },
-                  { value: "zehntel", label: "🎯 Nur Zehntel-Ringe" },
-                  { value: "ganze", label: "🎯 Nur ganze Ringe" }
-                ]}
-                className="text-lg h-12"
-              />
-              <p className="text-xs text-muted-foreground mt-2">
-                {ergebnisTyp === "auto" ? "Zeigt Zehntel wenn vorhanden, sonst ganze Ringe" : 
-                 ergebnisTyp === "zehntel" ? "Lücken in Grafik bei fehlenden Zehntel-Werten" : "Konsistente Anzeige nur ganzer Ringe"}
-              </p>
             </div>
           </div>
+          <p className="text-xs text-muted-foreground mt-2">
+            Ergebnisse siehst du mit Zehntel, wo sie erfasst sind, sonst in ganzen Ringen. Verschiedene Disziplinen und Schusszahlen werden nie zusammen gemittelt.
+          </p>
         </CardContent>
       </Card>
 
@@ -325,7 +167,7 @@ export default function StatistikenPage() {
             <Target className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
             <h3 className="text-lg font-semibold mb-2">Keine Daten verfügbar</h3>
             <p className="text-muted-foreground mb-4">
-              Tragen Sie erst einige Schießaktivitäten ein, um Statistiken zu sehen.
+              Trage erst einige Schießaktivitäten ein, um Statistiken zu sehen.
             </p>
             <Button asChild>
               <Link href="/schiessnachweis/neuer-eintrag">
@@ -334,265 +176,250 @@ export default function StatistikenPage() {
             </Button>
           </CardContent>
         </Card>
+      ) : gefiltert.length === 0 ? (
+        <Card>
+          <CardContent className="text-center py-8">
+            <Calendar className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+            <h3 className="text-lg font-semibold mb-2">Keine Einträge im gewählten Zeitraum</h3>
+            <p className="text-muted-foreground mb-4">
+              Für diese Auswahl gibt es keine Einträge. Weite den Zeitraum aus.
+            </p>
+            <Button onClick={filterZurücksetzen}>Alle Einträge anzeigen</Button>
+          </CardContent>
+        </Card>
       ) : (
         <div className="space-y-6">
           {/* Leistungsentwicklung */}
           <Card>
-            <CardHeader>
+            <CardHeader className="p-4 sm:p-6">
               <CardTitle>Leistungsentwicklung</CardTitle>
               <CardDescription>
-                {ergebnisTyp === "auto" ? "🧠 Intelligente Anzeige: Zehntel-Ringe wenn verfügbar, sonst ganze Ringe" : 
-                 ergebnisTyp === "zehntel" ? "🎯 Präzisions-Modus: Nur Zehntel-Ringe (Lücken bei fehlenden Werten)" : "🔢 Standard-Modus: Nur ganze Ringe"}
+                {modus === 'proSchuss'
+                  ? 'Ringe pro Schuss, damit verschiedene Disziplinen und Schusszahlen vergleichbar sind. Wähle eine Disziplin, um das Ergebnis zu sehen.'
+                  : `Ergebnis in Ringen: ${gruppenLabel(aktiveGruppe)}. Zehntel, wo erfasst.`}
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              <div className="h-[300px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={leistungsdaten}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="datum" />
-                    <YAxis />
-                    <Tooltip 
-                      formatter={(value, _name, props) => {
-                        if (value === null) return ['Kein Wert', 'Fehlend'];
-                        return [
-                          `${value} Ringe`,
-                          props.payload.typ === 'training' ? '🎯 Training' : '🏆 Wettkampf'
-                        ];
-                      }}
-                      labelFormatter={(label) => `📅 ${label}`}
-                    />
-                    <Legend />
-                    <Line 
-                      type="monotone" 
-                      dataKey="ringe" 
-                      stroke="#0088FE" 
-                      name="Ringzahl"
-                      strokeWidth={2}
-                      dot={{ fill: '#0088FE', strokeWidth: 2, r: 4 }}
-                      connectNulls={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
+            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+              {verlauf.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4">
+                  Keine Einträge mit gültigem Ergebnis und Schusszahl im gewählten Zeitraum.
+                </p>
+              ) : (
+                <div className="h-[260px] sm:h-[300px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={verlauf} margin={{ top: 5, right: 8, left: 0, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis
+                        dataKey="idx"
+                        minTickGap={32}
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(i: number) => verlauf[i]?.datumKurz ?? ''}
+                      />
+                      <YAxis
+                        domain={['auto', 'auto']}
+                        width={44}
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v: number) => zahlDe(v, modus === 'proSchuss' ? 1 : undefined)}
+                      />
+                      <Tooltip content={<VerlaufTooltip einheit={modus} />} />
+                      <Line
+                        type="monotone"
+                        dataKey="y"
+                        stroke="#0088FE"
+                        name={modus === 'proSchuss' ? 'Ringe pro Schuss' : 'Ergebnis'}
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                        isAnimationActive={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </CardContent>
           </Card>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Aktivitäts-Verteilung */}
+            {/* Training vs Wettkampf */}
             <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  Training vs Wettkampf
-
-                </CardTitle>
-                <CardDescription>Verteilung und Durchschnittsergebnisse</CardDescription>
+              <CardHeader className="p-4 sm:p-6">
+                <CardTitle>Training vs Wettkampf</CardTitle>
+                <CardDescription>Anzahl der Einträge und Durchschnitt in Ringen pro Schuss</CardDescription>
               </CardHeader>
-              <CardContent>
-                {true ? (
-                  <div className="space-y-4">
-                    <div className="h-[200px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={aktivitätsdaten}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="name" />
-                          <YAxis />
-                          <Tooltip />
-                          <Bar dataKey="anzahl" fill="#0088FE" name="Anzahl" />
-                          <Bar dataKey="durchschnitt" fill="#00C49F" name="Ø Ergebnis" />
-                        </BarChart>
-                      </ResponsiveContainer>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-4">
+                <div className="h-[160px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={tvwDaten} margin={{ top: 5, right: 8, left: 0, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} width={32} tick={{ fontSize: 11 }} />
+                      <Tooltip formatter={(v) => [`${v} Einträge`, 'Anzahl']} />
+                      <Bar dataKey="anzahl" fill="#0088FE" name="Einträge" isAnimationActive={false} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-muted-foreground">Training</div>
+                    <div className="font-semibold">
+                      {tvw.training.proSchuss !== null ? `Ø ${zahlDe(tvw.training.proSchuss, 2)} Ringe/Schuss` : 'Kein Durchschnitt'}
                     </div>
-                    {(() => {
-                      // Einfache Trend-Analyse ohne Premium-Service
-                      const filtered = getFilteredData();
-                      const trainings = filtered.filter(e => e.typ === 'training');
-                      const wettkämpfe = filtered.filter(e => e.typ === 'wettkampf');
-                      
-                      const avgTraining = trainings.length > 0 
-                        ? trainings.reduce((sum, e) => sum + (e.ergebnis || e.ergebnisGanzeRinge || 0), 0) / trainings.length
-                        : 0;
-                      const avgWettkampf = wettkämpfe.length > 0 
-                        ? wettkämpfe.reduce((sum, e) => sum + (e.ergebnis || e.ergebnisGanzeRinge || 0), 0) / wettkämpfe.length
-                        : 0;
-                      
-                      const trend = avgWettkampf > avgTraining ? 'steigend' : avgWettkampf < avgTraining ? 'fallend' : 'stabil';
-                      const trendDescription = trend === 'steigend' ? 'Wettkampf besser' : 
-                                             trend === 'fallend' ? 'Training besser' : 'Ausgeglichen';
-                      
-                      return (
-                        <div className="bg-blue-50 dark:bg-blue-950/20 p-3 rounded-lg">
-                          <h4 className="font-semibold text-blue-900 dark:text-blue-100 mb-2">🎯 Analyse</h4>
-                          <div className="grid grid-cols-2 gap-2 text-sm">
-                            <div>
-                              <span className="text-blue-700 dark:text-blue-300">Trend:</span>
-                              <span className={`ml-2 font-medium ${
-                                trend === 'steigend' ? 'text-green-600' :
-                                trend === 'fallend' ? 'text-red-600' : 'text-blue-600'
-                              }`}>
-                                {trend === 'steigend' ? '📈' : 
-                                 trend === 'fallend' ? '📉' : '➡️'} 
-                                {trendDescription}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-blue-700 dark:text-blue-300">Aktivität:</span>
-                              <span className="ml-2 font-medium text-blue-900 dark:text-blue-100">
-                                {filtered.length} Einträge
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()
-                    }
                   </div>
-                ) : null}
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-muted-foreground">Wettkampf</div>
+                    <div className="font-semibold">
+                      {tvw.wettkampf.proSchuss !== null ? `Ø ${zahlDe(tvw.wettkampf.proSchuss, 2)} Ringe/Schuss` : 'Kein Durchschnitt'}
+                    </div>
+                  </div>
+                </div>
+                {tvw.vergleichMoeglich ? (
+                  <p className="text-sm rounded-lg bg-blue-50 dark:bg-blue-950/20 p-3">
+                    {tvw.trend === 'wettkampf-besser' && 'Im Wettkampf triffst du pro Schuss im Schnitt besser als im Training.'}
+                    {tvw.trend === 'training-besser' && 'Im Training triffst du pro Schuss im Schnitt besser als im Wettkampf.'}
+                    {tvw.trend === 'gleich' && 'Training und Wettkampf liegen pro Schuss gleichauf.'}
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Für einen Vergleich brauchst du Einträge mit Ergebnis sowohl im Training als auch im Wettkampf.
+                  </p>
+                )}
               </CardContent>
             </Card>
 
             {/* Disziplinen-Verteilung */}
             <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  Disziplinen-Verteilung
-
-                </CardTitle>
-                <CardDescription>Häufigkeit der verschiedenen Disziplinen</CardDescription>
+              <CardHeader className="p-4 sm:p-6">
+                <CardTitle>Disziplinen-Verteilung</CardTitle>
+                <CardDescription>Anteil der Einträge je Disziplin</CardDescription>
               </CardHeader>
-              <CardContent>
-                {true ? (
-                  <div className="h-[250px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={disziplinendaten}
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={80}
-                          fill="#8884d8"
-                          dataKey="value"
-                          label={({ name, percentage }) => `${name}: ${percentage}%`}
-                        >
-                          {disziplinendaten.map((_entry, index) => (
-                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                ) : null}
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+                <div className="h-[180px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={verteilung} cx="50%" cy="50%" outerRadius={75} dataKey="anzahl" nameKey="name" isAnimationActive={false}>
+                        {verteilung.map((v, index) => (
+                          <Cell key={v.name} fill={COLORS[index % COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(v, n) => [`${v} Einträge`, String(n)]} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <ul className="mt-3 space-y-1.5 text-sm">
+                  {verteilung.map((v, index) => (
+                    <li key={v.name} className="flex items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: COLORS[index % COLORS.length] }} />
+                        <span className="truncate">{v.name}</span>
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">{v.anzahl} · {v.prozent} %</span>
+                    </li>
+                  ))}
+                </ul>
               </CardContent>
             </Card>
           </div>
 
-          {/* Erweiterte Analysen */}
-          {(() => {
-            const filtered = getFilteredData();
-            const disziplinStats = [...new Set(filtered.map(e => e.disziplin))].map(disziplin => {
-              const entries = filtered.filter(e => e.disziplin === disziplin);
-              const avg = entries.reduce((sum, e) => sum + (e.ergebnis || e.ergebnisGanzeRinge || 0), 0) / entries.length;
-              return { disziplin, durchschnitt: avg.toFixed(1), anzahl: entries.length };
-            }).sort((a, b) => parseFloat(b.durchschnitt) - parseFloat(a.durchschnitt));
-            
-            const weeklyData = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']
-              .map((day, index) => ({
-                day,
-                count: filtered.filter(e => new Date(e.datum).getDay() === (index + 1) % 7).length
-              }));
-            
-            return (
-              <div className="space-y-6">
-                {/* Disziplin-Vergleich */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      🏆 Disziplin-Leistungsvergleich
-                    </CardTitle>
-                    <CardDescription>Ihre Stärken und Schwächen im Überblick</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-3">
-                      {disziplinStats.slice(0, 5).map((stat, index) => (
-                        <div key={stat.disziplin} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg">
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center justify-center w-6 h-6 bg-primary text-primary-foreground rounded-full text-xs font-bold">
-                              {index + 1}
-                            </div>
-                            <div>
-                              <div className="font-medium">{stat.disziplin}</div>
-                              <div className="text-sm text-muted-foreground">{stat.anzahl} Einträge</div>
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <div className="font-bold text-lg">{stat.durchschnitt}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </CardContent>
-                </Card>
-                
-                {/* Wochenmuster */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <Calendar className="h-5 w-5" />
-                      Wochenmuster-Analyse
-                    </CardTitle>
-                    <CardDescription>An welchen Wochentagen schießen Sie am häufigsten?</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="h-[200px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={weeklyData}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="day" />
-                          <YAxis />
-                          <Tooltip />
-                          <Bar dataKey="count" fill="#8B5CF6" name="Anzahl" />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            );
-          })()}
-          
-          {/* Beste Ergebnisse */}
+          {/* Disziplin-Vergleich */}
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Trophy className="h-5 w-5" />
-                Top 5 Ergebnisse
-              </CardTitle>
-              <CardDescription>Ihre besten Leistungen im gewählten Zeitraum</CardDescription>
+            <CardHeader className="p-4 sm:p-6">
+              <CardTitle>Disziplin-Vergleich</CardTitle>
+              <CardDescription>Durchschnitt je Disziplin und Schusszahl, sortiert nach Ringen pro Schuss</CardDescription>
             </CardHeader>
-            <CardContent>
-              {besteErgebnisse.length > 0 ? (
+            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+              {rangliste.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Keine Einträge mit gültigem Ergebnis und Schusszahl.</p>
+              ) : (
                 <div className="space-y-3">
-                  {besteErgebnisse.map((result) => (
-                    <div key={`${result.datum}-${result.ergebnis}`} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg">
-                      <div className="flex items-center gap-4">
-                        <div className="flex items-center justify-center w-8 h-8 bg-primary text-primary-foreground rounded-full text-sm font-bold">
-                          {result.rang}
+                  {rangliste.map((g, index) => (
+                    <div key={g.schluessel} className="flex items-center justify-between gap-3 p-3 bg-muted/30 rounded-lg">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-6 w-6 shrink-0 items-center justify-center bg-primary text-primary-foreground rounded-full text-xs font-bold">
+                          {index + 1}
                         </div>
-                        <div>
-                          <div className="font-medium">
-                            {result.ergebnis} Ringe
-                          </div>
+                        <div className="min-w-0">
+                          <div className="font-medium">{g.label}</div>
                           <div className="text-sm text-muted-foreground">
-                            {result.disziplin} • {result.datum}
+                            {g.gueltig} {g.gueltig === 1 ? 'Eintrag' : 'Einträge'} · {g.schiesstage} {g.schiesstage === 1 ? 'Schießtag' : 'Schießtage'}
                           </div>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="text-sm font-medium capitalize">
-                          {result.typ === 'training' ? '🎯 Training' : '🏆 Wettkampf'}
+                      <div className="shrink-0 text-right">
+                        <div className="font-bold text-lg">{zahlDe(g.durchschnittProSchuss, 2)}</div>
+                        <div className="text-xs text-muted-foreground">
+                          Ringe/Schuss
+                          {g.durchschnitt !== null && <> · Ø {zahlDe(g.durchschnitt, g.mitZehntel ? 1 : 0)}</>}
                         </div>
-                        <div className="text-xs text-muted-foreground">{result.standort}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Wochenmuster */}
+          <Card>
+            <CardHeader className="p-4 sm:p-6">
+              <CardTitle className="flex items-center gap-2">
+                <Calendar className="h-5 w-5" />
+                Wochenmuster
+              </CardTitle>
+              <CardDescription>An welchen Wochentagen du schießt (Schießtage)</CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+              <div className="h-[180px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={wochentage} margin={{ top: 5, right: 8, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="tag" tick={{ fontSize: 12 }} />
+                    <YAxis allowDecimals={false} width={32} tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(v) => [`${v} Schießtage`, 'Anzahl']} />
+                    <Bar dataKey="anzahl" fill="#8B5CF6" name="Schießtage" isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Beste Ergebnisse */}
+          <Card>
+            <CardHeader className="p-4 sm:p-6">
+              <CardTitle className="flex items-center gap-2">
+                <Trophy className="h-5 w-5" />
+                Beste Ergebnisse
+              </CardTitle>
+              <CardDescription>Top 5 je Disziplin und Schusszahl im gewählten Zeitraum</CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+              {beste.length > 0 ? (
+                <div className="space-y-5">
+                  {beste.map((gruppe) => (
+                    <div key={gruppe.schluessel}>
+                      <h4 className="mb-2 text-sm font-semibold">{gruppe.label}</h4>
+                      <div className="space-y-2">
+                        {gruppe.eintraege.map((result) => (
+                          <div key={result.id} className="flex items-center justify-between gap-3 p-3 bg-muted/30 rounded-lg">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-primary text-primary-foreground rounded-full text-sm font-bold">
+                                {result.rang}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-medium">
+                                  {zahlDe(result.ganz, 0)} Ringe{result.zehntel !== null ? ` (${zahlDe(result.zehntel, 1)})` : ''}
+                                </div>
+                                <div className="text-sm text-muted-foreground">
+                                  {format(result.datum, 'dd.MM.yyyy', { locale: de })}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="text-sm font-medium">
+                                {result.typ === 'training' ? 'Training' : 'Wettkampf'}
+                              </div>
+                              {result.standort && <div className="text-xs text-muted-foreground">{result.standort}</div>}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))}
@@ -607,5 +434,13 @@ export default function StatistikenPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function StatistikenPage() {
+  return (
+    <NurAngemeldet zielPfad="/schiessnachweis/statistiken">
+      <StatistikenPageInhalt />
+    </NurAngemeldet>
   );
 }

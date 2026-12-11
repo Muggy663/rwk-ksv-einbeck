@@ -1,135 +1,169 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, User, Mail, Save, Edit2 } from "lucide-react";
+import { ArrowLeft, User, Mail, Save, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { auth, db } from '@/lib/firebase/config';
-import { updateProfile } from 'firebase/auth';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { updateProfile, type User as FirebaseUser } from 'firebase/auth';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { useToast } from "@/hooks/use-toast";
-import { useRouter } from "next/navigation";
+import { mitZeitlimit } from '@/lib/utils/retry';
+import { FehlerKarte } from '@/components/ui/fehler-karte';
+import { AnmeldungErforderlich } from '@/components/schiessnachweis/AnmeldungErforderlich';
+
+// Nur diese Felder dürfen laut Firestore-Regeln zusammen (plus updatedAt) geändert werden.
+const FELDER = ['displayName', 'lastName', 'verein', 'kreisverband', 'strasse', 'plz', 'wohnort'] as const;
+type Feld = typeof FELDER[number];
+type Formular = Record<Feld, string>;
+
+const LEER: Formular = { displayName: '', lastName: '', verein: '', kreisverband: '', strasse: '', plz: '', wohnort: '' };
+const ZEITLIMIT_MS = 20000;
+
+const eingabeKlasse = "h-11 text-base md:text-base";
+
+/** "Max Mustermann" ohne Nachnamen: am letzten Leerzeichen trennen. */
+function namenTrennen(werte: Formular): Formular {
+  const vor = werte.displayName.trim();
+  if (!werte.lastName.trim() && vor.includes(' ')) {
+    const pos = vor.lastIndexOf(' ');
+    return { ...werte, displayName: vor.slice(0, pos).trim(), lastName: vor.slice(pos + 1).trim() };
+  }
+  return werte;
+}
 
 export default function ProfilPage() {
   const { toast } = useToast();
-  const router = useRouter();
-  const [user, setUser] = useState<any>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [verein, setVerein] = useState("");
-  const [kreisverband, setKreisverband] = useState("");
-  const [strasse, setStrasse] = useState("");
-  const [plz, setPlz] = useState("");
-  const [wohnort, setWohnort] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editingField, setEditingField] = useState<string | null>(null);
-  const [hasChanges, setHasChanges] = useState(false);
-  // originalData-Wert wird aktuell nicht gelesen, nur gesetzt (für spätere "Änderungen verwerfen"-Funktion vorgehalten)
-  const [, setOriginalData] = useState({displayName: "", lastName: "", verein: "", kreisverband: "", strasse: "", plz: "", wohnort: ""});
+  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [authBereit, setAuthBereit] = useState(false);
+  const [ladeNr, setLadeNr] = useState(0);
+  const [laedt, setLaedt] = useState(true);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [dokExistiert, setDokExistiert] = useState(false);
+  const [dokWerte, setDokWerte] = useState<Formular>(LEER);    // so liegt es in Firestore
+  const [startWerte, setStartWerte] = useState<Formular>(LEER); // Ausgangslage im Formular (Namen ggf. getrennt)
+  const [form, setForm] = useState<Formular>(LEER);
+  const [speichert, setSpeichert] = useState(false);
+  const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged(async (currentUser) => {
-      if (currentUser) {
-        setUser(currentUser);
-        setDisplayName(currentUser.displayName || "");
-        
-        try {
-          const userDoc = await getDoc(doc(db, 'user_permissions', currentUser.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data();
-            const loadedData = {
-              displayName: data.displayName || "",
-              lastName: data.lastName || "",
-              verein: data.verein || "",
-              kreisverband: data.kreisverband || "",
-              strasse: data.strasse || "",
-              plz: data.plz || "",
-              wohnort: data.wohnort || ""
-            };
-            if (data.displayName) setDisplayName(data.displayName);
-            if (data.lastName) setLastName(data.lastName);
-            if (data.verein) setVerein(data.verein);
-            if (data.kreisverband) setKreisverband(data.kreisverband);
-            if (data.strasse) setStrasse(data.strasse);
-            if (data.plz) setPlz(data.plz);
-            if (data.wohnort) setWohnort(data.wohnort);
-            setOriginalData(loadedData);
-          }
-        } catch (error) {
-          logError('Fehler beim Laden der Profildaten:', error);
-        }
-      } else {
-        router.push('/login');
-      }
-      setLoading(false);
+    const abmelden = auth.onAuthStateChanged((u) => {
+      setUser(u);
+      setAuthBereit(true);
+      if (!u) setLaedt(false);
     });
+    return () => abmelden();
+  }, []);
 
-    return () => unsubscribe();
-  }, [router]);
+  const uid = user?.uid;
+  useEffect(() => {
+    if (!uid) return;
+    let aktiv = true;
+    (async () => {
+      setLaedt(true);
+      setLadeFehler(null);
+      try {
+        const snap = await mitZeitlimit(getDoc(doc(db, 'user_permissions', uid)), ZEITLIMIT_MS);
+        if (!aktiv) return;
+        const d = snap.exists() ? snap.data() : {};
+        const roh: Formular = { ...LEER };
+        for (const f of FELDER) roh[f] = typeof d[f] === 'string' ? d[f] : '';
+        const authName = auth.currentUser?.displayName || '';
+        const grundlage: Formular = { ...roh, displayName: roh.displayName || authName };
+        const start = namenTrennen(grundlage);
+        setDokExistiert(snap.exists());
+        setDokWerte(roh);
+        setStartWerte(start);
+        setForm(start);
+      } catch (error) {
+        logError('Fehler beim Laden der Profildaten:', error);
+        if (aktiv) setLadeFehler('Dein Profil konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.');
+      } finally {
+        if (aktiv) setLaedt(false);
+      }
+    })();
+    return () => { aktiv = false; };
+  }, [uid, ladeNr]);
+
+  const geaendert = FELDER.some((f) => form[f].trim() !== startWerte[f].trim());
+  const kannSpeichern = !laedt && !ladeFehler && !speichert && geaendert;
+
+  const setzeFeld = useCallback((feld: Feld, wert: string) => {
+    setForm((alt) => ({ ...alt, [feld]: wert }));
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
+    if (!user || !kannSpeichern) return;
+    setSpeicherFehler(null);
 
-    if (!displayName.trim()) {
-      toast({
-        title: "Fehler",
-        description: "Bitte geben Sie einen Namen ein.",
-        variant: "destructive"
-      });
-      setIsSubmitting(false);
+    const neu: Formular = { ...LEER };
+    for (const f of FELDER) neu[f] = form[f].trim();
+
+    if (!neu.displayName) {
+      setSpeicherFehler('Bitte gib einen Vornamen ein.');
       return;
     }
 
+    // Nur geänderte Felder gegenüber dem gespeicherten Dokument schreiben.
+    const aenderungen: Partial<Formular> = {};
+    for (const f of FELDER) {
+      if (neu[f] !== dokWerte[f]) aenderungen[f] = neu[f];
+    }
+
+    setSpeichert(true);
     try {
-      const fullName = `${displayName.trim()} ${lastName.trim()}`.trim();
-      
-      await updateProfile(user, {
-        displayName: fullName || displayName.trim()
-      });
+      const ref = doc(db, 'user_permissions', user.uid);
+      if (dokExistiert) {
+        if (Object.keys(aenderungen).length > 0) {
+          await mitZeitlimit(updateDoc(ref, { ...aenderungen, updatedAt: new Date().toISOString() }), ZEITLIMIT_MS);
+        }
+      } else {
+        // Neues Dokument: nur erlaubte Felder, keine Rollen-/userType-Felder.
+        await mitZeitlimit(setDoc(ref, { ...neu, updatedAt: new Date().toISOString() }), ZEITLIMIT_MS);
+        setDokExistiert(true);
+      }
+      setDokWerte(neu);
+      setStartWerte(neu);
+      setForm(neu);
 
-      await setDoc(doc(db, 'user_permissions', user.uid), {
-        displayName: displayName.trim(),
-        lastName: lastName.trim(),
-        verein: verein.trim(),
-        kreisverband: kreisverband.trim(),
-        strasse: strasse.trim(),
-        plz: plz.trim(),
-        wohnort: wohnort.trim(),
-        email: user.email,
-        userType: 'INDIVIDUAL',
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
+      // Anzeigename in Firebase Auth: Fehler hier sind nicht kritisch, die Daten sind gespeichert.
+      try {
+        const vollerName = `${neu.displayName} ${neu.lastName}`.trim();
+        await mitZeitlimit(updateProfile(user, { displayName: vollerName }), ZEITLIMIT_MS);
+        await user.reload();
+      } catch (nebenFehler) {
+        logError('Auth-Anzeigename konnte nicht aktualisiert werden:', nebenFehler);
+      }
 
-      toast({
-        title: "✅ Profil aktualisiert",
-        description: "Ihre Daten wurden erfolgreich gespeichert.",
-      });
-
-      await user.reload();
-      setUser(auth.currentUser);
-      setIsEditing(false);
-      setHasChanges(false);
-      setOriginalData({displayName: displayName.trim(), lastName: lastName.trim(), verein: verein.trim(), kreisverband: kreisverband.trim(), strasse: strasse.trim(), plz: plz.trim(), wohnort: wohnort.trim()});
-    } catch (error: any) {
+      toast({ title: "Profil gespeichert", description: "Deine Daten wurden gespeichert." });
+    } catch (error) {
       logError('Profil-Update fehlgeschlagen:', error);
-      toast({
-        title: "Fehler",
-        description: error.message || "Profil konnte nicht aktualisiert werden.",
-        variant: "destructive"
-      });
+      const code = (error as { code?: string })?.code;
+      setSpeicherFehler(
+        code === 'permission-denied'
+          ? 'Speichern nicht erlaubt. Bitte melde dich ab und wieder an und versuche es erneut.'
+          : 'Dein Profil konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut. Deine Eingaben bleiben erhalten.'
+      );
     } finally {
-      setIsSubmitting(false);
+      setSpeichert(false);
     }
   };
 
-  if (loading) {
+  const zurueck = (
+    <Button asChild variant="ghost" className="mb-4 h-11">
+      <Link href="/schiessnachweis">
+        <ArrowLeft className="h-4 w-4 mr-2" />
+        Zurück zum Schießnachweis
+      </Link>
+    </Button>
+  );
+
+  if (!authBereit || (user && laedt && !ladeFehler)) {
     return (
       <div className="container mx-auto p-4 text-center">
         <div className="py-12">Lade...</div>
@@ -137,16 +171,18 @@ export default function ProfilPage() {
     );
   }
 
+  if (!user) {
+    return (
+      <div className="container mx-auto p-4 sm:p-6 max-w-2xl">
+        {zurueck}
+        <AnmeldungErforderlich zielPfad="/schiessnachweis/profil" text="Melde dich an, um dein Profil zu bearbeiten." />
+      </div>
+    );
+  }
+
   return (
     <div className="container mx-auto p-4 sm:p-6 max-w-2xl">
-      <div className="mb-6">
-        <Button asChild variant="ghost" className="mb-4">
-          <Link href="/schiessnachweis">
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Zurück zum Schießnachweis
-          </Link>
-        </Button>
-      </div>
+      {zurueck}
 
       <Card>
         <CardHeader className="text-center">
@@ -154,296 +190,96 @@ export default function ProfilPage() {
             <User className="h-6 w-6 text-blue-600 dark:text-blue-400" />
           </div>
           <CardTitle className="text-2xl">Mein Profil</CardTitle>
-          <CardDescription>
-            Ihre persönlichen Daten
-          </CardDescription>
+          <CardDescription>Deine persönlichen Daten</CardDescription>
         </CardHeader>
         <CardContent>
-          {!isEditing ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground">E-Mail</p>
-                  <p className="font-medium">{user?.email || "-"}</p>
-                </div>
-                <Mail className="h-4 w-4 text-muted-foreground" />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground mb-1">Vorname</p>
-                  {editingField === 'displayName' ? (
-                    <Input
-                      value={displayName}
-                      onChange={(e) => {setDisplayName(e.target.value); setHasChanges(true);}}
-                      onBlur={() => setEditingField(null)}
-                      autoFocus
-                      className="h-8"
-                    />
-                  ) : (
-                    <p className="font-medium">{displayName || "-"}</p>
-                  )}
-                </div>
-                <Edit2 
-                  className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground" 
-                  onClick={() => setEditingField('displayName')}
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground mb-1">Nachname</p>
-                  {editingField === 'lastName' ? (
-                    <Input
-                      value={lastName}
-                      onChange={(e) => {setLastName(e.target.value); setHasChanges(true);}}
-                      onBlur={() => setEditingField(null)}
-                      autoFocus
-                      className="h-8"
-                    />
-                  ) : (
-                    <p className="font-medium">{lastName || "-"}</p>
-                  )}
-                </div>
-                <Edit2 
-                  className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground" 
-                  onClick={() => setEditingField('lastName')}
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground mb-1">Verein</p>
-                  {editingField === 'verein' ? (
-                    <Input
-                      value={verein}
-                      onChange={(e) => {setVerein(e.target.value); setHasChanges(true);}}
-                      onBlur={() => setEditingField(null)}
-                      autoFocus
-                      className="h-8"
-                    />
-                  ) : (
-                    <p className="font-medium">{verein || "-"}</p>
-                  )}
-                </div>
-                <Edit2 
-                  className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground" 
-                  onClick={() => setEditingField('verein')}
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground mb-1">Kreisverband</p>
-                  {editingField === 'kreisverband' ? (
-                    <Input
-                      value={kreisverband}
-                      onChange={(e) => {setKreisverband(e.target.value); setHasChanges(true);}}
-                      onBlur={() => setEditingField(null)}
-                      autoFocus
-                      className="h-8"
-                    />
-                  ) : (
-                    <p className="font-medium">{kreisverband || "-"}</p>
-                  )}
-                </div>
-                <Edit2 
-                  className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground" 
-                  onClick={() => setEditingField('kreisverband')}
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                <div className="flex-1">
-                  <p className="text-xs text-muted-foreground mb-1">Adresse</p>
-                  {editingField === 'adresse' ? (
-                    <div className="space-y-2">
-                      <Input
-                        value={strasse}
-                        onChange={(e) => {setStrasse(e.target.value); setHasChanges(true);}}
-                        placeholder="Straße"
-                        className="h-8"
-                      />
-                      <div className="flex gap-2">
-                        <Input
-                          value={plz}
-                          onChange={(e) => {setPlz(e.target.value); setHasChanges(true);}}
-                          placeholder="PLZ"
-                          className="h-8 w-24"
-                        />
-                        <Input
-                          value={wohnort}
-                          onChange={(e) => {setWohnort(e.target.value); setHasChanges(true);}}
-                          onBlur={() => setEditingField(null)}
-                          placeholder="Wohnort"
-                          className="h-8 flex-1"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="font-medium">
-                      {strasse || plz || wohnort 
-                        ? `${strasse}${strasse && (plz || wohnort) ? ', ' : ''}${plz} ${wohnort}`.trim()
-                        : "-"
-                      }
-                    </p>
-                  )}
-                </div>
-                <Edit2 
-                  className="h-4 w-4 text-muted-foreground cursor-pointer hover:text-foreground" 
-                  onClick={() => setEditingField('adresse')}
-                />
-              </div>
-
-              <div className="flex gap-2">
-                {hasChanges && (
-                  <Button 
-                    onClick={handleSave}
-                    className="flex-1"
-                    disabled={isSubmitting}
-                  >
-                    <Save className="h-4 w-4 mr-2" />
-                    {isSubmitting ? 'Speichert...' : 'Änderungen speichern'}
-                  </Button>
-                )}
-                <Button 
-                  onClick={() => setIsEditing(true)}
-                  variant="outline"
-                  className={hasChanges ? "flex-1" : "w-full"}
-                >
-                  <Edit2 className="h-4 w-4 mr-2" />
-                  Alles bearbeiten
-                </Button>
-              </div>
-            </div>
+          {ladeFehler ? (
+            <FehlerKarte
+              titel="Profil konnte nicht geladen werden"
+              meldung={ladeFehler}
+              onRetry={() => setLadeNr((n) => n + 1)}
+            />
           ) : (
             <form onSubmit={handleSave} className="space-y-4">
               <div>
                 <Label htmlFor="email">E-Mail</Label>
                 <div className="relative">
-                  <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="email"
-                    type="email"
-                    value={user?.email || ""}
-                    className="pl-10 bg-muted"
-                    disabled
-                  />
+                  <Mail className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
+                  <Input id="email" type="email" value={user.email || ""} className={`pl-10 bg-muted ${eingabeKlasse}`} disabled />
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">
-                  E-Mail kann nicht geändert werden
-                </p>
+                <p className="text-xs text-muted-foreground mt-1">Die E-Mail-Adresse kann nicht geändert werden.</p>
               </div>
-              
+
               <div>
                 <Label htmlFor="displayName">Vorname</Label>
-                <Input
-                  id="displayName"
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Vorname"
-                  required
-                />
+                <Input id="displayName" autoComplete="given-name" value={form.displayName} onChange={(e) => setzeFeld('displayName', e.target.value)} placeholder="Vorname" className={eingabeKlasse} required />
               </div>
 
               <div>
                 <Label htmlFor="lastName">Nachname</Label>
-                <Input
-                  id="lastName"
-                  type="text"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  placeholder="Nachname"
-                />
+                <Input id="lastName" autoComplete="family-name" value={form.lastName} onChange={(e) => setzeFeld('lastName', e.target.value)} placeholder="Nachname" className={eingabeKlasse} />
               </div>
 
               <div>
                 <Label htmlFor="verein">Verein</Label>
-                <Input
-                  id="verein"
-                  type="text"
-                  value={verein}
-                  onChange={(e) => setVerein(e.target.value)}
-                  placeholder="z.B. KSV Einbeck"
-                />
+                <Input id="verein" value={form.verein} onChange={(e) => setzeFeld('verein', e.target.value)} placeholder="z. B. KSV Einbeck" className={eingabeKlasse} />
               </div>
 
               <div>
                 <Label htmlFor="kreisverband">Kreisverband</Label>
-                <Input
-                  id="kreisverband"
-                  type="text"
-                  value={kreisverband}
-                  onChange={(e) => setKreisverband(e.target.value)}
-                  placeholder="z.B. Kreisverband Northeim"
-                />
+                <Input id="kreisverband" value={form.kreisverband} onChange={(e) => setzeFeld('kreisverband', e.target.value)} placeholder="z. B. Kreisverband Northeim" className={eingabeKlasse} />
               </div>
 
               <div>
                 <Label htmlFor="strasse">Straße</Label>
-                <Input
-                  id="strasse"
-                  type="text"
-                  value={strasse}
-                  onChange={(e) => setStrasse(e.target.value)}
-                  placeholder="Straße und Hausnummer"
-                />
+                <Input id="strasse" autoComplete="street-address" value={form.strasse} onChange={(e) => setzeFeld('strasse', e.target.value)} placeholder="Straße und Hausnummer" className={eingabeKlasse} />
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-1">
                   <Label htmlFor="plz">PLZ</Label>
-                  <Input
-                    id="plz"
-                    type="text"
-                    value={plz}
-                    onChange={(e) => setPlz(e.target.value)}
-                    placeholder="12345"
-                  />
+                  <Input id="plz" inputMode="numeric" autoComplete="postal-code" value={form.plz} onChange={(e) => setzeFeld('plz', e.target.value)} placeholder="12345" className={eingabeKlasse} />
                 </div>
                 <div className="col-span-2">
                   <Label htmlFor="wohnort">Wohnort</Label>
-                  <Input
-                    id="wohnort"
-                    type="text"
-                    value={wohnort}
-                    onChange={(e) => setWohnort(e.target.value)}
-                    placeholder="Stadt"
-                  />
+                  <Input id="wohnort" autoComplete="address-level2" value={form.wohnort} onChange={(e) => setzeFeld('wohnort', e.target.value)} placeholder="Stadt" className={eingabeKlasse} />
                 </div>
               </div>
 
-              <div className="flex gap-2">
-                <Button 
+              {speicherFehler && (
+                <div role="alert" className="rounded-lg border border-destructive/50 bg-destructive/5 p-3 text-sm">
+                  {speicherFehler}
+                </div>
+              )}
+
+              <div className="sticky bottom-0 -mx-6 -mb-6 flex gap-2 border-t bg-background/95 px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
+                <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setIsEditing(false)}
-                  className="flex-1"
+                  className="h-12 flex-1 text-base"
+                  disabled={!geaendert || speichert}
+                  onClick={() => { setForm(startWerte); setSpeicherFehler(null); }}
                 >
-                  Abbrechen
+                  <Undo2 className="h-4 w-4 mr-2" />
+                  Verwerfen
                 </Button>
-                <Button 
-                  type="submit" 
-                  className="flex-1" 
-                  disabled={isSubmitting}
-                >
+                <Button type="submit" className="h-12 flex-1 text-base" disabled={!kannSpeichern}>
                   <Save className="h-4 w-4 mr-2" />
-                  {isSubmitting ? 'Speichert...' : 'Speichern'}
+                  {speichert ? 'Speichert...' : 'Speichern'}
                 </Button>
               </div>
             </form>
           )}
 
-          <div className="mt-6 p-4 bg-blue-50 dark:bg-blue-950/20 rounded-lg">
-            <h4 className="font-medium text-blue-900 dark:text-blue-100 mb-2">
-              📧 E-Mail-Bestätigung
-            </h4>
-            <p className="text-sm text-blue-700 dark:text-blue-300">
-              {user?.emailVerified ? (
-                <span className="text-green-600 dark:text-green-400">✅ E-Mail bestätigt</span>
+          <div className="mt-8 p-4 bg-blue-50 dark:bg-blue-950/20 rounded-lg">
+            <h4 className="font-medium text-blue-900 dark:text-blue-100 mb-2">E-Mail-Bestätigung</h4>
+            <p className="text-sm">
+              {user.emailVerified ? (
+                <span className="text-green-700 dark:text-green-400">E-Mail bestätigt</span>
               ) : (
-                <span className="text-yellow-600 dark:text-yellow-400">⚠️ E-Mail noch nicht bestätigt. Bitte prüfen Sie Ihren Posteingang.</span>
+                <span className="text-yellow-700 dark:text-yellow-400">
+                  E-Mail noch nicht bestätigt. Du kannst die Bestätigungs-Mail auf der Übersichtsseite erneut senden.
+                </span>
               )}
             </p>
           </div>

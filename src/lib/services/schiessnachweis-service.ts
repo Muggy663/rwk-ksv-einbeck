@@ -2,6 +2,15 @@ import { SchießEintrag, SchießStatistik } from '@/types/schiessnachweis';
 import { logError, logDebug, logWarn } from '@/lib/utils/secure-logger';
 import { mitZeitlimit, mitWiederholung, istWiederholbar } from '@/lib/utils/retry';
 import { ladeAusstehende, merkeAusstehend, entferneAusstehend, ausAblage } from '@/lib/schiessnachweis/ausstehend';
+import { leseErgebnis, schreibeErgebnis, vergleichswert, proSchuss, runde1, zahlDe, bereinigeSerien } from '@/lib/schiessnachweis/ergebnis';
+import { datumAusDeutsch, tagSchluessel, anzahlSchiesstage } from '@/lib/schiessnachweis/datum';
+
+/** Ergebnis eines Imports (für eine verständliche Meldung) */
+export interface ImportErgebnis {
+  neu: number;
+  doppelt: number;
+  fehlerhaft: string[];
+}
 
 /** Zeitlimit für eine Schreibbestätigung des Servers. Danach bleibt der Eintrag im Postausgang. */
 const SCHREIB_ZEITLIMIT_MS = 20000;
@@ -54,6 +63,10 @@ export class SchießnachweisService {
   // Entfernt undefined-Werte (Firestore erlaubt kein undefined).
   private static clean(eintrag: any): any {
     const c: any = {};
+    // Leere Schussfelder/Serien nicht speichern; [] bleibt [] (= "alle Serien entfernt")
+    if (Array.isArray(eintrag?.serien) && eintrag.serien.length > 0) {
+      eintrag = { ...eintrag, serien: bereinigeSerien(eintrag.serien) ?? [] };
+    }
     Object.entries(eintrag).forEach(([key, value]) => {
       // "ausstehend" ist nur eine Anzeige auf diesem Gerät und gehört nicht in die Datenbank/den Export
       if (value !== undefined && key !== 'ausstehend') c[key] = value;
@@ -65,8 +78,20 @@ export class SchießnachweisService {
   private static fromRaw(raw: any): SchießEintrag {
     const datum = this.convertToDate(raw.datum);
     const createdAt = this.convertToDate(raw.createdAt, datum);
-    return { ...raw, datum, createdAt } as SchießEintrag;
+    // Ergebnis in eine einheitliche Form bringen (in der Datenbank liegen mehrere Varianten, siehe ergebnis.ts)
+    const w = leseErgebnis(raw);
+    const felder = schreibeErgebnis(w);
+    return {
+      ...raw,
+      datum,
+      createdAt,
+      ergebnis: felder.ergebnis,
+      ergebnisGanzeRinge: felder.ergebnisGanzeRinge,
+      ergebnisZehntel: felder.ergebnisZehntel ?? undefined,
+      schussAnzahl: typeof raw.schussAnzahl === 'number' ? raw.schussAnzahl : Number(raw.schussAnzahl) || 0,
+    } as SchießEintrag;
   }
+
 
   /**
    * Migriert bei Bedarf das alte Datenmodell (alle Einträge in EINEM Dokument
@@ -173,8 +198,16 @@ export class SchießnachweisService {
             logWarn('Schießnachweis: Nachreichen später erneut', fehler instanceof Error ? fehler.message : String(fehler));
             break;
           }
-          // Dauerhafter Fehler (z. B. Rechte): diesen Eintrag überspringen, die übrigen trotzdem senden
+          // Dauerhafter Fehler (z. B. Rechte, ungültige Daten): nicht bei jedem Laden erneut versuchen.
+          // Der Eintrag wird beiseitegelegt (nicht gelöscht), die übrigen werden trotzdem gesendet.
           logError('Schießnachweis: gesicherter Eintrag kann nicht übertragen werden:', fehler);
+          try {
+            const schluessel = 'rwk:schiessnachweis-nicht-uebertragbar:' + uid;
+            const alt = JSON.parse(localStorage.getItem(schluessel) || '[]');
+            alt.push({ ...e, fehler: String((fehler as { code?: unknown })?.code ?? (fehler as Error)?.message ?? ''), am: Date.now() });
+            localStorage.setItem(schluessel, JSON.stringify(alt.slice(-50)));
+          } catch { /* Speicher voll: dann bleibt er im Postausgang */ }
+          entferneAusstehend(uid, e.id, undefined, e.gesichertAm);
         }
       }
     } catch (fehler) {
@@ -380,273 +413,260 @@ export class SchießnachweisService {
   }
 
   static async getStatistik(): Promise<SchießStatistik> {
-    {
-      // Wirft bei Ladefehlern; Nullen nur, wenn wirklich keine Einträge vorhanden sind.
-      const einträge = await this.getEinträge();
-      
-      if (einträge.length === 0) {
-        return {
-          totalSchüsse: 0,
-          totalTrainings: 0,
-          totalWettkämpfe: 0,
-          durchschnittErgebnis: 0,
-          bestesErgebnis: 0,
-          letzteAktivität: null
-        };
-      }
-
-      const totalSchüsse = einträge.reduce((sum, e) => sum + e.schussAnzahl, 0);
-      const totalTrainings = einträge.filter(e => e.typ === 'training').length;
-      const totalWettkämpfe = einträge.filter(e => e.typ === 'wettkampf').length;
-
-      // Durchschnitt pro Eintrag (Ringe pro Schuss, für Vergleichbarkeit)
-      const ergebnisse = einträge.map(e => e.ergebnis / e.schussAnzahl); // Ringe pro Schuss
-      const durchschnittErgebnis = ergebnisse.reduce((sum, e) => sum + e, 0) / ergebnisse.length;
-      const bestesErgebnis = Math.max(...ergebnisse);
-      const letzteAktivität = new Date(Math.max(...einträge.map(e => e.datum.getTime())));
-
-      return {
-        totalSchüsse,
-        totalTrainings,
-        totalWettkämpfe,
-        durchschnittErgebnis: Math.round(durchschnittErgebnis * 10) / 10,
-        bestesErgebnis,
-        letzteAktivität
-      };
-    }
-  }
-
-  static async exportData(): Promise<string> {
+    // Wirft bei Ladefehlern; Nullen nur, wenn wirklich keine Einträge vorhanden sind.
     const einträge = await this.getEinträge();
-    return JSON.stringify(einträge.map(e => this.clean(e)), null, 2);
+    if (einträge.length === 0) {
+      return { totalSchüsse: 0, totalTrainings: 0, totalWettkämpfe: 0, durchschnittErgebnis: 0, bestesErgebnis: 0, letzteAktivität: null, schiesstage: 0 };
+    }
+    const totalSchüsse = einträge.reduce((sum, e) => sum + (e.schussAnzahl > 0 ? e.schussAnzahl : 0), 0);
+    const totalTrainings = einträge.filter(e => e.typ === 'training').length;
+    const totalWettkämpfe = einträge.filter(e => e.typ === 'wettkampf').length;
+    // Ringe pro Schuss (vergleichbar über Disziplinen/Schusszahlen); Einträge ohne Schusszahl zählen nicht
+    const jeSchuss = einträge
+      .map(e => proSchuss(vergleichswert(leseErgebnis(e)), e.schussAnzahl))
+      .filter((v): v is number => v !== null && v > 0);
+    const durchschnittErgebnis = jeSchuss.length ? jeSchuss.reduce((a, b) => a + b, 0) / jeSchuss.length : 0;
+    const bestesErgebnis = jeSchuss.length ? Math.max(...jeSchuss) : 0;
+    const letzteAktivität = new Date(Math.max(...einträge.map(e => e.datum.getTime())));
+    return {
+      totalSchüsse,
+      totalTrainings,
+      totalWettkämpfe,
+      durchschnittErgebnis: Math.round(durchschnittErgebnis * 100) / 100,
+      bestesErgebnis: Math.round(bestesErgebnis * 100) / 100,
+      letzteAktivität,
+      schiesstage: anzahlSchiesstage(einträge.map(e => e.datum)),
+    };
   }
 
-  static async importData(rawData: string): Promise<number> {
-    try {
-      // BOM entfernen, falls vorhanden
-      const data = rawData.replace(/^\uFEFF/, '').trim();
+  /** Vollständige Sicherung als JSON (mit Serien und Zehnteln, verlustfrei wieder einlesbar). */
+  static async exportData(): Promise<string | null> {
+    const einträge = await this.getEinträge();
+    if (einträge.length === 0) return null;
+    return JSON.stringify({ format: 'rwk-schiessnachweis', version: 1, exportiertAm: new Date().toISOString(), einträge: einträge.map(e => this.clean(e)) }, null, 2);
+  }
 
-      if (!data) {
-        throw new Error('Die Datei ist leer.');
-      }
-
-      // Format automatisch erkennen: JSON (beginnt mit [ oder {) oder CSV
-      const isJson = data.startsWith('[') || data.startsWith('{');
-      const importedEinträge = isJson ? JSON.parse(data) : this.parseCSV(data);
-
-      if (!Array.isArray(importedEinträge)) {
-        throw new Error('Kein gültiges Datenformat erkannt.');
-      }
-
-      const { db, subRef } = await this.requireSubcollection();
-      const { doc, writeBatch } = await import('firebase/firestore');
-
-      // Vorhandene Einträge zur Duplikat-Erkennung laden.
-      const vorhandene = await this.getEinträge();
-
-      // Neue (nicht-doppelte) Einträge sammeln.
-      const neue = importedEinträge.filter((imported: any) => {
-        const importDatum = new Date(imported.datum);
-        return !vorhandene.some(existing =>
-          existing.datum.getTime() === importDatum.getTime() &&
-          existing.disziplin === imported.disziplin &&
-          existing.ergebnis === imported.ergebnis
-        );
-      });
-
-      // In Firestore-Batches (max. 500 Operationen) schreiben.
-      for (let i = 0; i < neue.length; i += 450) {
-        const batch = writeBatch(db);
-        for (const imported of neue.slice(i, i + 450)) {
-          const id = Date.now().toString() + '_' + Math.random().toString(36).substring(2, 9);
-          const eintrag = this.clean({
-            ...imported,
-            id,
-            datum: new Date(imported.datum),
-            createdAt: new Date(imported.createdAt || imported.datum),
-          });
-          batch.set(doc(subRef, id), eintrag);
-        }
-        await batch.commit();
-      }
-
-      return neue.length;
-    } catch (error) {
-      logError('Fehler beim Importieren der Daten:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Ungültiges Datenformat';
-      throw new Error(`Import fehlgeschlagen: ${errorMessage}`);
-    }
+  /** Schlüssel zur Erkennung doppelter Einträge: Kalendertag + Disziplin + Schusszahl + ganze Ringe + Art. */
+  private static doppelSchluessel(e: { datum: Date; disziplin?: string; schussAnzahl?: number; typ?: string } & Record<string, unknown>): string {
+    const w = leseErgebnis(e as Record<string, unknown>);
+    const text = (v: unknown) => String(v ?? '').trim().toLowerCase();
+    return [tagSchluessel(e.datum), text(e.disziplin), e.schussAnzahl || 0, w.ganz, w.zehntel ?? '', e.typ || '', text(e.standort), text(e.notizen)].join('|');
   }
 
   /**
-   * Parst eine CSV-Datei im Format des eigenen Exports (Semikolon-getrennt,
-   * Werte in Anführungszeichen, deutsche Zahlenformatierung mit Komma).
+   * Importiert eine eigene Sicherung (JSON) oder CSV (Format des eigenen Exports, Semikolon).
+   * Fehlerhafte Zeilen werden nicht importiert, sondern mit Zeilennummer gemeldet; doppelte übersprungen.
    */
-  private static parseCSV(csv: string): Partial<SchießEintrag>[] {
-    const lines = csv.split(/\r?\n/).filter(line => line.trim().length > 0);
+  static async importData(rawData: string): Promise<ImportErgebnis> {
+    const data = rawData.replace(/^\uFEFF/, '').trim();
+    if (!data) throw new Error('Die Datei ist leer.');
 
-    if (lines.length < 2) {
-      throw new Error('CSV enthält keine Datenzeilen.');
+    let roh: Array<Record<string, unknown>>;
+    const fehlerhaft: string[] = [];
+    if (data.startsWith('[') || data.startsWith('{')) {
+      let json: unknown;
+      try { json = JSON.parse(data); } catch { throw new Error('Die JSON-Datei ist beschädigt und kann nicht gelesen werden.'); }
+      const liste = Array.isArray(json) ? json : (json as { einträge?: unknown })?.einträge;
+      if (!Array.isArray(liste)) throw new Error('Keine Einträge in der Datei gefunden.');
+      roh = liste as Array<Record<string, unknown>>;
+    } else {
+      const { eintraege, fehler } = this.parseCSV(data);
+      roh = eintraege;
+      fehlerhaft.push(...fehler);
     }
 
-    const parseLine = (line: string): string[] => {
-      const fields: string[] = [];
-      let current = '';
-      let inQuotes = false;
-
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"') {
-          if (inQuotes && line[i + 1] === '"') {
-            current += '"'; // Escapetes Anführungszeichen
-            i++;
-          } else {
-            inQuotes = !inQuotes;
-          }
-        } else if (char === ';' && !inQuotes) {
-          fields.push(current);
-          current = '';
-        } else {
-          current += char;
-        }
-      }
-      fields.push(current);
-      return fields.map(f => f.trim());
-    };
-
-    const headers = parseLine(lines[0]);
-    const colIndex = (name: string) => headers.findIndex(h => h.toLowerCase() === name.toLowerCase());
-
-    const idxDatum = colIndex('Datum');
-    const idxTyp = colIndex('Typ');
-    const idxDisziplin = colIndex('Disziplin');
-    const idxSchuss = colIndex('Schussanzahl');
-    const idxGanzeRinge = colIndex('Ergebnis_Ganze_Ringe');
-    const idxGesamt = colIndex('Ergebnis_Gesamt');
-    const idxStandort = colIndex('Standort');
-    const idxSchiessstand = colIndex('Schießstand');
-    const idxWetter = colIndex('Wetter');
-    const idxMunition = colIndex('Munition');
-    const idxWaffe = colIndex('Waffe');
-    const idxNotizen = colIndex('Notizen');
-
-    if (idxDatum === -1 || idxDisziplin === -1) {
-      throw new Error('CSV-Format nicht erkannt (Spalten "Datum"/"Disziplin" fehlen).');
-    }
-
-    // Deutsches Datum (dd.MM.yyyy) in Date umwandeln
-    const parseDate = (value: string): Date => {
-      const match = value.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
-      if (match) {
-        const [, d, m, y] = match;
-        const year = y.length === 2 ? 2000 + parseInt(y) : parseInt(y);
-        return new Date(year, parseInt(m) - 1, parseInt(d));
-      }
-      const fallback = new Date(value);
-      return isNaN(fallback.getTime()) ? new Date() : fallback;
-    };
-
-    // Deutsche Zahl (Komma als Dezimaltrenner) in number umwandeln
-    const parseNum = (value: string): number => {
-      if (!value) return 0;
-      const n = parseFloat(value.replace(/\./g, '').replace(',', '.'));
-      return isNaN(n) ? 0 : n;
-    };
-
-    const get = (fields: string[], idx: number) => (idx >= 0 && idx < fields.length ? fields[idx] : '');
-
-    return lines.slice(1).map(line => {
-      const fields = parseLine(line);
-      const typRaw = get(fields, idxTyp).toLowerCase();
-      const ganzeRinge = parseNum(get(fields, idxGanzeRinge));
-      const gesamt = parseNum(get(fields, idxGesamt));
-
-      return {
-        datum: parseDate(get(fields, idxDatum)),
-        typ: typRaw === 'wettkampf' ? 'wettkampf' : 'training',
-        disziplin: get(fields, idxDisziplin),
-        schussAnzahl: parseNum(get(fields, idxSchuss)),
-        ergebnis: gesamt || ganzeRinge,
-        ergebnisGanzeRinge: ganzeRinge || undefined,
-        standort: get(fields, idxStandort),
-        schiessstand: get(fields, idxSchiessstand) || undefined,
-        wetter: get(fields, idxWetter) || undefined,
-        munition: get(fields, idxMunition) || undefined,
-        waffe: get(fields, idxWaffe) || undefined,
-        notizen: get(fields, idxNotizen) || undefined,
-      } as Partial<SchießEintrag>;
+    // Einträge prüfen und vereinheitlichen
+    const kandidaten: Array<Record<string, unknown> & { datum: Date }> = [];
+    roh.forEach((r, i) => {
+      const zeile = typeof r.__zeile === 'number' ? r.__zeile : i + 1;
+      const datum = r.datum instanceof Date ? r.datum : datumAusDeutsch(String(r.datum ?? ''));
+      const schussAnzahl = Number(r.schussAnzahl);
+      const disziplin = String(r.disziplin ?? '').trim();
+      const w = leseErgebnis(r);
+      if (!datum) { fehlerhaft.push(`Eintrag ${zeile}: Datum fehlt oder ist ungültig`); return; }
+      if (!disziplin) { fehlerhaft.push(`Eintrag ${zeile}: Disziplin fehlt`); return; }
+      if (!Number.isFinite(schussAnzahl) || schussAnzahl <= 0) { fehlerhaft.push(`Eintrag ${zeile}: Schusszahl fehlt`); return; }
+      if (w.ganz <= 0) { fehlerhaft.push(`Eintrag ${zeile}: Ergebnis fehlt`); return; }
+      const { __zeile, id: altId, ausstehend: _a, ...rest } = r as Record<string, unknown>;
+      void __zeile; void _a;
+      kandidaten.push({
+        ...rest,
+        __id: typeof altId === 'string' ? altId : undefined,
+        datum,
+        disziplin,
+        schussAnzahl,
+        typ: r.typ === 'wettkampf' ? 'wettkampf' : 'training',
+        standort: typeof r.standort === 'string' ? r.standort : '',
+        createdAt: r.createdAt ? new Date(String(r.createdAt)) : new Date(),
+        ...schreibeErgebnis(w),
+      });
     });
+
+    const { db, subRef } = await this.requireSubcollection();
+    const { doc, writeBatch } = await import('firebase/firestore');
+    const bestand = await this.getEinträge();
+    const vorhanden = new Set(bestand.map(e => this.doppelSchluessel(e as any)));
+    const vorhandeneIds = new Set(bestand.map(e => e.id));
+    const neu: Array<Record<string, unknown>> = [];
+    let doppelt = 0;
+    for (const k of kandidaten) {
+      // Eigene JSON-Sicherung: gleiche Kennung = derselbe Eintrag
+      if (typeof k.__id === 'string' && vorhandeneIds.has(k.__id)) { doppelt++; continue; }
+      const schluessel = this.doppelSchluessel(k as any);
+      if (vorhanden.has(schluessel)) { doppelt++; continue; }
+      vorhanden.add(schluessel); // auch Doppel innerhalb der Datei
+      neu.push(k);
+    }
+
+    let geschrieben = 0;
+    try {
+      for (let i = 0; i < neu.length; i += 450) {
+        const batch = writeBatch(db);
+        for (const e of neu.slice(i, i + 450)) {
+          // Kennung aus der Sicherung übernehmen (erneuter Import erkennt ihn dann sicher als doppelt)
+          const { __id, ...daten } = e as Record<string, unknown>;
+          const id = typeof __id === 'string' && /^[\w-]{6,80}$/.test(__id) ? __id : this.neueId();
+          const createdAt = daten.createdAt instanceof Date && !isNaN(daten.createdAt.getTime()) ? daten.createdAt : new Date();
+          batch.set(doc(subRef, id), this.clean({ ...daten, id, createdAt }));
+        }
+        await mitZeitlimit(batch.commit(), 30000);
+        geschrieben += Math.min(450, neu.length - i);
+      }
+    } catch (fehler) {
+      logError('Fehler beim Importieren der Daten:', fehler);
+      throw new Error(`Import abgebrochen nach ${geschrieben} von ${neu.length} Einträgen (${fehler instanceof Error ? fehler.message : 'Verbindung'}). Einfach erneut importieren: Bereits übernommene werden als doppelt erkannt.`);
+    } finally {
+      laufendesLaden = null;
+    }
+    return { neu: geschrieben, doppelt, fehlerhaft };
   }
-  
+
+  /** CSV in Felder zerlegen: Semikolon, Anführungszeichen, Zeilenumbrüche innerhalb von Anführungszeichen. */
+  static zerlegeCSV(csv: string): string[][] {
+    const zeilen: string[][] = [];
+    let feld = '';
+    let zeile: string[] = [];
+    let inQuotes = false;
+    for (let i = 0; i < csv.length; i++) {
+      const z = csv[i];
+      if (inQuotes) {
+        if (z === '"') {
+          if (csv[i + 1] === '"') { feld += '"'; i++; } else inQuotes = false;
+        } else feld += z;
+      } else if (z === '"') inQuotes = true;
+      else if (z === ';') { zeile.push(feld.trim()); feld = ''; }
+      else if (z === '\n' || z === '\r') {
+        if (z === '\r' && csv[i + 1] === '\n') i++;
+        zeile.push(feld.trim()); feld = '';
+        if (zeile.some(f => f !== '')) zeilen.push(zeile);
+        zeile = [];
+      } else feld += z;
+    }
+    zeile.push(feld.trim());
+    if (zeile.some(f => f !== '')) zeilen.push(zeile);
+    return zeilen;
+  }
+
+  /** Zahl aus CSV: "98,5", "1.234,5" (deutsch) oder "98.5" (englisch). Leer/ungültig -> null. */
+  static leseCsvZahl(wert: string): number | null {
+    const t = (wert || '').replace(/^'/, '').trim();
+    if (!t) return null;
+    let n: number;
+    if (t.includes(',')) n = Number(t.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) n = Number(t.replace(/\./g, ''));
+    else n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  /** Liest eine CSV im Format des eigenen Exports. Liefert Einträge (mit Zeilennummer) und Fehlermeldungen. */
+  private static parseCSV(csv: string): { eintraege: Array<Record<string, unknown>>; fehler: string[] } {
+    const zeilen = this.zerlegeCSV(csv);
+    if (zeilen.length < 2) throw new Error('Die CSV-Datei enthält keine Datenzeilen.');
+    const kopf = zeilen[0].map(h => h.replace(/^'/, '').toLowerCase());
+    const spalte = (name: string) => kopf.indexOf(name.toLowerCase());
+    const idx = {
+      datum: spalte('Datum'), typ: spalte('Typ'), disziplin: spalte('Disziplin'), schuss: spalte('Schussanzahl'),
+      ganz: spalte('Ergebnis_Ganze_Ringe'), gesamt: spalte('Ergebnis_Gesamt'), zehntel: spalte('Ergebnis_Zehntel'),
+      standort: spalte('Standort'), schiessstand: spalte('Schießstand'), wetter: spalte('Wetter'),
+      munition: spalte('Munition'), waffe: spalte('Waffe'), notizen: spalte('Notizen'),
+    };
+    if (idx.datum === -1 || idx.disziplin === -1) {
+      throw new Error('CSV-Format nicht erkannt (Spalten "Datum" und "Disziplin" fehlen). Bitte eine Datei aus „CSV exportieren“ verwenden.');
+    }
+    const fehler: string[] = [];
+    const text = (f: string[], i: number) => (i >= 0 && i < f.length ? f[i].replace(/^'(?=[=+\-@])/, '') : '');
+    const eintraege = zeilen.slice(1).map((f, n) => {
+      const zeile = n + 2; // Zeile in der Datei (Kopf = 1)
+      const datum = datumAusDeutsch(text(f, idx.datum));
+      if (!datum) fehler.push(`Zeile ${zeile}: Datum "${text(f, idx.datum)}" ungültig`);
+      const ganz = this.leseCsvZahl(text(f, idx.ganz));
+      const zehntelSpalte = this.leseCsvZahl(text(f, idx.zehntel));
+      const gesamt = this.leseCsvZahl(text(f, idx.gesamt));
+      return {
+        __zeile: zeile,
+        datum: datum ?? '',
+        typ: text(f, idx.typ).toLowerCase() === 'wettkampf' ? 'wettkampf' : 'training',
+        disziplin: text(f, idx.disziplin),
+        schussAnzahl: this.leseCsvZahl(text(f, idx.schuss)) ?? 0,
+        ergebnisGanzeRinge: ganz ?? undefined,
+        // Gesamt mit Nachkommastellen = Zehntel; sonst ganze Ringe
+        ergebnis: ganz ?? (gesamt !== null ? Math.floor(gesamt) : undefined),
+        // Zehntel: eigene Spalte (eigener Export), sonst "Gesamt" mit Nachkommastelle
+        ergebnisZehntel: zehntelSpalte !== null && zehntelSpalte > 0 ? zehntelSpalte : (gesamt !== null && !Number.isInteger(gesamt) ? gesamt : undefined),
+        standort: text(f, idx.standort),
+        schiessstand: text(f, idx.schiessstand) || undefined,
+        wetter: text(f, idx.wetter) || undefined,
+        munition: text(f, idx.munition) || undefined,
+        waffe: text(f, idx.waffe) || undefined,
+        notizen: text(f, idx.notizen) || undefined,
+      } as Record<string, unknown>;
+    }).filter(e => e.datum !== '');
+    return { eintraege, fehler };
+  }
+
   static async refreshData(): Promise<SchießEintrag[]> {
     return await this.getEinträge();
   }
-  
-  static async exportToCSV(): Promise<string> {
+
+  /** CSV zum Ansehen in Excel (Semikolon, deutsche Zahlen). Null = keine Einträge. */
+  static async exportToCSV(): Promise<string | null> {
     const einträge = await this.getEinträge();
-    
-    if (einträge.length === 0) {
-      return 'Keine Daten zum Exportieren vorhanden';
-    }
-    
-    // CSV Header mit deutscher Formatierung
-    const headers = [
-      'Datum',
-      'Typ',
-      'Disziplin',
-      'Schussanzahl',
-      'Ergebnis_Ganze_Ringe',
-      'Ergebnis_Zehntel_Ringe',
-      'Ergebnis_Gesamt',
-      'Durchschnitt_pro_Schuss',
-      'Standort',
-      'Schießstand',
-      'Wetter',
-      'Munition',
-      'Waffe',
-      'Serien',
-      'Notizen'
-    ];
-    
-    const sanitizeRegex = /[<>"'&]/g;
-    
-    // CSV Zeilen erstellen
-    const rows = einträge.map(eintrag => {
-      const zehntelRinge = eintrag.ergebnis && eintrag.ergebnisGanzeRinge ? 
-        (eintrag.ergebnis - eintrag.ergebnisGanzeRinge) : 0;
-      
-      const durchschnitt = eintrag.ergebnis && eintrag.schussAnzahl ? 
-        (eintrag.ergebnis / eintrag.schussAnzahl) : 0;
-      
-      // Serien-Information formatieren
-      const serienInfo = eintrag.serien && eintrag.serien.length > 0 ? 
-        eintrag.serien.map(s => `Serie ${s.serienNummer}: ${s.summe.toLocaleString('de-DE')}`).join('; ') : 
-        'Keine Serien';
-      
+    if (einträge.length === 0) return null;
+    const headers = ['Datum', 'Typ', 'Disziplin', 'Schussanzahl', 'Ergebnis_Ganze_Ringe', 'Ergebnis_Zehntel', 'Ergebnis_Gesamt',
+      'Durchschnitt_pro_Schuss', 'Standort', 'Schießstand', 'Wetter', 'Munition', 'Waffe', 'Serien', 'Notizen'];
+    // Excel führt Zellen, die mit = + - @ beginnen, als Formel aus: mit ' entschärfen (der Import entfernt es wieder)
+    const zelle = (v: unknown) => {
+      let t = v === null || v === undefined ? '' : String(v);
+      if (/^[=+\-@]/.test(t)) t = "'" + t;
+      return `"${t.replace(/"/g, '""')}"`;
+    };
+    const sortiert = [...einträge].sort((a, b) => a.datum.getTime() - b.datum.getTime());
+    const rows = sortiert.map(e => {
+      const w = leseErgebnis(e);
+      const js = proSchuss(w.zehntel ?? w.ganz, e.schussAnzahl);
+      const serien = e.serien && e.serien.length > 0
+        ? e.serien.map(sr => `Serie ${sr.serienNummer}: ${zahlDe(runde1(sr.summe || 0))}`).join('; ')
+        : '';
       return [
-        eintrag.datum.toLocaleDateString('de-DE'),
-        eintrag.typ,
-        eintrag.disziplin,
-        eintrag.schussAnzahl.toString(),
-        (eintrag.ergebnisGanzeRinge || 0).toString(),
-        zehntelRinge.toString().replace('.', ','), // Deutsche Formatierung mit Komma
-        (eintrag.ergebnis || 0).toString().replace('.', ','), // Deutsche Formatierung
-        durchschnitt.toString().replace('.', ','),
-        (eintrag.standort || '').replace(sanitizeRegex, ''),
-        (eintrag.schiessstand || '').replace(sanitizeRegex, ''),
-        (eintrag.wetter || '').replace(sanitizeRegex, ''),
-        (eintrag.munition || '').replace(sanitizeRegex, ''),
-        (eintrag.waffe || '').replace(sanitizeRegex, ''),
-        serienInfo.replace(sanitizeRegex, ''),
-        (eintrag.notizen || '').replace(sanitizeRegex, '')
-      ].map(field => `"${field.toString().replace(/"/g, '""')}"`); // CSV-Escaping
+        e.datum.toLocaleDateString('de-DE'),
+        e.typ,
+        e.disziplin,
+        e.schussAnzahl,
+        w.ganz,
+        w.zehntel !== null ? zahlDe(w.zehntel, 1) : '',
+        w.zehntel !== null ? zahlDe(w.zehntel, 1) : String(w.ganz),
+        js !== null ? zahlDe(js, 2) : '',
+        e.standort || '',
+        e.schiessstand || '',
+        e.wetter || '',
+        e.munition || '',
+        e.waffe || '',
+        serien,
+        e.notizen || '',
+      ].map(zelle);
     });
-    
-    // CSV zusammenfügen (CRLF für maximale Excel-Kompatibilität)
-    const csvContent = [headers.join(';'), ...rows.map(row => row.join(';'))].join('\r\n');
-    
-    // UTF-8 BOM voranstellen, damit Excel Umlaute (ä, ö, ü, ß) korrekt darstellt
-    return '\uFEFF' + csvContent;
+    // CRLF und UTF-8-BOM: Excel zeigt Umlaute richtig
+    return '\uFEFF' + [headers.join(';'), ...rows.map(r => r.join(';'))].join('\r\n');
   }
 
 }

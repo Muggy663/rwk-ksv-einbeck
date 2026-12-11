@@ -1,17 +1,18 @@
 import { AI_CONFIG } from '@/lib/ai/config';
 import { NextRequest, NextResponse } from 'next/server';
-import { logError, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { GoogleGenAI } from '@google/genai';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
 import { cleanText } from '@/lib/utils/text-clean';
+import { standardBegleittext, kuerzeText, BEGLEITTEXT_MAX } from '@/lib/schiessnachweis/pdf-text';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
-export async function POST(request: NextRequest) {
-  let personalData: any;
-  let stats: any;
+// Textkörper ohne Anrede/Gruß; der Client ergänzt beides und bleibt unter BEGLEITTEXT_MAX
+const KOERPER_MAX = BEGLEITTEXT_MAX - 120;
 
+export async function POST(request: NextRequest) {
   // Anmeldung erforderlich (Aufrufer: Schießnachweis, nur für angemeldete Nutzer)
   const authUser = await verifyApiAuth(request);
   if (!authUser) {
@@ -19,122 +20,72 @@ export async function POST(request: NextRequest) {
   }
   const rl = checkRateLimit(`gemini-behoerdentext:${authUser.uid}`, 15, 10 * 60_000);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSec) as NextResponse;
+
+  let body: any;
   try {
-    logDebug('🤖 Gemini Behördentext API aufgerufen');
-    
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ success: false, error: 'Ungültige Anfrage' }, { status: 400 });
+  }
+
+  // Eingaben begrenzen. Es werden bewusst nur Name, Verein und Zahlen übernommen.
+  // Waffenbesitzkarte, Adresse und Geburtsdatum werden weder gelesen noch weitergegeben.
+  const zahl = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : 0);
+  const daten = {
+    vorname: cleanText(body?.personalData?.vorname, 50),
+    name: cleanText(body?.personalData?.name, 50),
+    vereinsname: cleanText(body?.personalData?.vereinsname, 100),
+    zeitraum: cleanText(body?.stats?.zeitraum, 60),
+    schiesstage: zahl(body?.stats?.schiesstage),
+    eintraege: zahl(body?.stats?.eintraege),
+    trainings: zahl(body?.stats?.totalTrainings),
+    wettkaempfe: zahl(body?.stats?.totalWettkämpfe),
+    schuesse: zahl(body?.stats?.totalSchüsse),
+    disziplinen: (Array.isArray(body?.stats?.disziplinen) ? body.stats.disziplinen : [])
+      .slice(0, 10)
+      .map((d: unknown) => cleanText(d, 60))
+      .filter(Boolean) as string[],
+  };
+
+  const fallback = () =>
+    NextResponse.json({ success: true, text: standardBegleittext(daten), fallback: true });
+
+  try {
     if (!process.env.GEMINI_API_KEY) {
-      logError('❌ Gemini API Key fehlt');
-      return NextResponse.json({
-        success: false,
-        error: 'Gemini API Key nicht konfiguriert'
-      }, { status: 500 });
+      logError('Gemini API Key fehlt');
+      return fallback();
     }
 
-    const body = await request.json();
-    logDebug('📝 Request Body:', body);
-    ({ personalData, stats } = body);
-    // Eingaben begrenzen: kurze Texte, Zahlen als Zahlen (keine Anweisungen in den Prompt einschleusen)
-    personalData = {
-      vorname: cleanText(personalData?.vorname, 50),
-      name: cleanText(personalData?.name, 50),
-      vereinsname: cleanText(personalData?.vereinsname, 100),
-      waffenbesitzkarte: cleanText(personalData?.waffenbesitzkarte, 50),
-    };
-    const zahl = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-    stats = {
-      zeitraum: cleanText(stats?.zeitraum, 60),
-      totalTrainings: zahl(stats?.totalTrainings),
-      totalWettkämpfe: zahl(stats?.totalWettkämpfe),
-      totalSchüsse: zahl(stats?.totalSchüsse),
-    };
-    
-    const systemPrompt = `Du bist ein Experte für offizielle Behördenschreiben im Schießsport. 
-Erstelle einen professionellen Begleittext für einen Schießnachweis in ICH-FORM.
+    const prompt = `Du schreibst den Textkörper eines kurzen Begleitschreibens zu einem Schießnachweis, in ICH-FORM, sachlich und höflich.
 
-Der Text soll:
-- In der ICH-Form geschrieben sein
-- Professionell und behördenfreundlich klingen
-- Die Schießtätigkeit als regelmäßig und gesetzeskonform darstellen
-- Bezug zum Waffengesetz nehmen
-- Höflich und respektvoll formuliert sein
-- Korrekte deutsche Präpositionen verwenden ("im" für maskuline Vereine, "in der" für feminine)
+Regeln:
+- Verwende ausschließlich die unten genannten Angaben. Erfinde nichts (keine Daten, Zahlen, Orte, Waffen, Funktionen).
+- Nenne den Zeitraum und die Zahl der Schießtage. Nenne Einträge und Schüsse nur, wenn sie unten stehen.
+- Behaupte nichts über Regelmäßigkeit, Rechtmäßigkeit oder Gesetzeskonformität und nimm nicht auf Rechtsvorschriften Bezug.
+- Nenne keine Waffenbesitzkarte und keine Adresse.
+- Keine Anrede und keine Grußformel, kein Markdown, keine Aufzählung.
+- Maximal 3 Sätze und höchstens ${KOERPER_MAX - 100} Zeichen.
+- Verein nur nennen, wenn angegeben, mit korrekter Präposition ("im KSV Einbeck", "in der Einbecker Schützengilde").
 
-WICHTIG: Verwende die korrekten deutschen Präpositionen:
-- "im [Vereinsname]" für maskuline Vereine (z.B. "im SC Naensen", "im KSV Einbeck")
-- "in der [Vereinsname]" für feminine Vereine (z.B. "in der Einbecker Schützengilde")
+Angaben:
+- Name: ${daten.vorname} ${daten.name}
+- Verein: ${daten.vereinsname || 'nicht angegeben'}
+- Zeitraum: ${daten.zeitraum}
+- Schießtage: ${daten.schiesstage}
+- Einträge: ${daten.eintraege} (davon Training: ${daten.trainings}, Wettkampf: ${daten.wettkaempfe})
+- Schüsse insgesamt: ${daten.schuesse}${daten.disziplinen.length ? `\n- Disziplinen: ${daten.disziplinen.join(', ')}` : ''}`;
 
-Format: Kurzer, prägnanter Text ohne Anrede/Grußformel (wird separat hinzugefügt).`;
-
-    const prompt = `${systemPrompt}
-
-Persönliche Daten:
-- Name: ${personalData.vorname} ${personalData.name}
-- Verein: ${personalData.vereinsname || 'Schützenverein'}
-- WBK-Nr.: ${personalData.waffenbesitzkarte || 'nicht angegeben'}
-
-Statistiken:
-- Zeitraum: ${stats.zeitraum}
-- Trainingseinheiten: ${stats.totalTrainings}
-- Wettkämpfe: ${stats.totalWettkämpfe}
-- Gesamtschüsse: ${stats.totalSchüsse}
-
-Erstelle einen kurzen, professionellen Text in ICH-FORM für Behörden.`;
-
-    logDebug('🚀 Sende Anfrage an Gemini...');
     const response = await genAI.models.generateContent({
       model: AI_CONFIG.model,
-      contents: [{ role: 'user', parts: [{ text: prompt }] }]
-    });
-    logDebug('✅ Gemini Response erhalten');
-
-    const text = (response.text || '').trim();
-    logDebug('📄 Generierter Text:', text.substring(0, 100) + '...');
-    
-    return NextResponse.json({
-      success: true,
-      text
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
     });
 
+    const text = kuerzeText((response.text || '').replace(/\*\*/g, '').trim(), KOERPER_MAX);
+    if (!text) return fallback();
+
+    return NextResponse.json({ success: true, text });
   } catch (error) {
-    logError('❌ Gemini Behördentext Fehler:', error);
-    logError('Error Details:', {
-      message: getErrorMessage(error),
-      name: error instanceof Error ? error.name : 'unknown'
-    });
-    
-    try {
-      // Fallback-Text mit korrekter deutscher Grammatik
-      const vereinsname = personalData?.vereinsname || 'meinem Schützenverein';
-      let vereinText;
-      
-      if (personalData?.vereinsname) {
-        if (vereinsname.includes('Schützengilde') || vereinsname.includes('Gilde')) {
-          vereinText = `in der ${vereinsname}`;
-        } else if (vereinsname.startsWith('SC ') || vereinsname.startsWith('KSV ') || vereinsname.includes('Verein')) {
-          vereinText = `im ${vereinsname}`;
-        } else {
-          vereinText = `im ${vereinsname}`; // Default für unbekannte Vereine
-        }
-      } else {
-        vereinText = 'in meinem Schützenverein';
-      }
-      
-      const fallbackText = `hiermit bestätige ich, dass ich ${vereinText} aktiv bin und regelmäßig trainiere. Im dokumentierten Zeitraum ${stats?.zeitraum || 'des letzten Jahres'} habe ich ${stats?.totalTrainings > 0 ? `${stats.totalTrainings} Trainingseinheiten absolviert` : 'regelmäßig trainiert'} und ${stats?.totalWettkämpfe > 0 ? `an ${stats.totalWettkämpfe} Wettkämpfen teilgenommen` : 'an Wettkämpfen teilgenommen'}. Insgesamt habe ich ${stats?.totalSchüsse || 0} Schüsse abgegeben.\n\nDie nachfolgende Aufstellung dokumentiert meine regelmäßige Schießtätigkeit gemäß den Anforderungen des Waffengesetzes.`;
-      
-      logDebug('🔄 Verwende Fallback-Text');
-      return NextResponse.json({
-        success: true,
-        text: fallbackText,
-        fallback: true
-      });
-    } catch (fallbackError) {
-      logError('❌ Auch Fallback fehlgeschlagen:', fallbackError);
-      return NextResponse.json({
-        success: false,
-        error: `Fehler bei Textgenerierung: ${getErrorMessage(error)}`,
-        fallbackError: getErrorMessage(fallbackError)
-      }, { status: 500 });
-    }
+    logError('Gemini Behördentext Fehler:', getErrorMessage(error));
+    return fallback();
   }
 }
-

@@ -197,12 +197,15 @@ export default function UnifiedLoginPage() {
   };
 
   const redirectBasedOnPermissions = async (uid: string) => {
+    // Rückkehrziel innerhalb des Schießnachweises gilt für alle (z. B. Login aus "Einträge" oder "PDF")
+    const rueckkehrZiel = sicherenRedirectPfad(new URLSearchParams(window.location.search).get('redirect'));
+    const schiessnachweisZiel = rueckkehrZiel && rueckkehrZiel.startsWith('/schiessnachweis') ? rueckkehrZiel : '/schiessnachweis';
     try {
       const userDoc = await getDoc(doc(db, 'user_permissions', uid));
       
       if (!userDoc.exists()) {
         // Kein Dokument = Schießnachweis-User
-        router.push('/schiessnachweis');
+        router.push(schiessnachweisZiel);
         return;
       }
       
@@ -215,7 +218,7 @@ export default function UnifiedLoginPage() {
       
       if (isIndividual || !hasRWKAccess) {
         // Nur Schießnachweis
-        router.push('/schiessnachweis');
+        router.push(schiessnachweisZiel);
       } else {
         // Hat RWK/KM-Zugriff: zurück zur Seite, von der der Login kam (z. B. "Jetzt melden"), sonst Arbeitsbereich
         const rueckkehr = sicherenRedirectPfad(new URLSearchParams(window.location.search).get('redirect'));
@@ -224,7 +227,7 @@ export default function UnifiedLoginPage() {
     } catch (error) {
       logError('Fehler beim Laden der Berechtigungen:', error);
       // Fallback: Schießnachweis
-      router.push('/schiessnachweis');
+      router.push(schiessnachweisZiel);
     }
   };
 
