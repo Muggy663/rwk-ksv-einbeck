@@ -14,6 +14,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - Fehlermeldungen nennen den Grund; Ergebnisse mit Komma (iPhone-Tastatur) werden richtig gelesen
 - Ändern legt einen inzwischen gelöschten Eintrag nicht wieder an; Löschen funktioniert auch für noch nicht übertragene Einträge
 
+**Schießnachweis: kürzerer Ablauf**
+- **💾 Speichern direkt beim Ergebnis**: Nach der Eingabe bzw. KI-Erkennung steht „Eintrag speichern“ sofort da, unten am Bildschirm festgeheftet (verschwindet auch bei langen Schusslisten nicht). Ort, Notizen, Waffe und Munition sind optional über einen eigenen Knopf erreichbar. Bisher: „Übernehmen“ → „Weiter“ → „Eintrag speichern“ in einem vierten Schritt
+- **🤖 KI-Erkennung ohne „Übernehmen“**: Erkannte Schüsse (Scheibenfoto und Ausdruck) werden sofort übernommen und bleiben zum Korrigieren sichtbar. Bisher verschwand die Liste nach „Übernehmen“, und ohne diesen Knopf blieb „Weiter“ gesperrt. Korrekturen einzelner Schüsse werden jetzt zuverlässig übernommen, auch mit Komma
+- **🧠 Letzte Angaben gemerkt**: Kategorie, Disziplin, Schusszahl, Art (Training/Wettkampf), Ort, Waffe und Munition sind beim nächsten Eintrag schon ausgefüllt
+
 ---
 
 ## Version 3.4.3_w (09.12.2026) 🎄 Winter-Edition

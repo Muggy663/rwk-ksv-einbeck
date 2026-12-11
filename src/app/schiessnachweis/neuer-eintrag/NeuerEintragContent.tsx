@@ -9,11 +9,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
-import { ArrowLeft, Save, Camera, Hash, List, ChevronRight, ChevronLeft, MapPin, FileText, RotateCcw } from "lucide-react";
+import { ArrowLeft, Save, Camera, Hash, List, ChevronRight, ChevronLeft, MapPin, FileText } from "lucide-react";
 import Link from "next/link";
 import { SchießnachweisService } from "@/lib/services/schiessnachweis-service";
 import { KATEGORIEN, getDisziplinenByKategorie, getDisziplinConfig, WETTKAMPF_TYPEN, BELIEBTE_SCHIESSSTAENDE, ZehnerSerie } from "@/types/schiessnachweis";
 import { useToast } from "@/hooks/use-toast";
+import { speicherLesen, speicherSchreiben } from "@/lib/utils/safe-storage";
+
+// Zuletzt benutzte Angaben (auf diesem Gerät), damit sie beim nächsten Eintrag schon ausgefüllt sind
+const LETZTE_KEY = "rwk:schiessnachweis-letzte";
+type LetzteAngaben = Partial<Record<"typ" | "kategorie" | "disziplin" | "schussAnzahl" | "standort" | "waffe" | "munition", string>>;
 import { ErgebnisaufnahmeForm } from "@/components/schiessnachweis/ErgebnisaufnahmeForm";
 import { ScheibenScanner } from "@/components/schiessnachweis/ScheibenScanner";
 import { DigitalAnlageImport } from "@/components/schiessnachweis/DigitalAnlageImport";
@@ -57,13 +62,25 @@ export function NeuerEintragContent() {
     ohneZehntel: number;
   } | null>(null);
   const [availableDisziplinen, setAvailableDisziplinen] = useState<string[]>([]);
+  const [vorbelegt, setVorbelegt] = useState(false);
+
+  useEffect(() => {
+    try {
+      const letzte = JSON.parse(speicherLesen(LETZTE_KEY) || '{}') as LetzteAngaben;
+      if (letzte.kategorie && KATEGORIEN.includes(letzte.kategorie as any)) {
+        setFormData(prev => ({ ...prev, ...letzte, standort: letzte.standort || '', waffe: letzte.waffe || '', munition: letzte.munition || '' }));
+        setVorbelegt(!!letzte.disziplin);
+      }
+    } catch { /* nichts gemerkt */ }
+  }, []);
 
   // Disziplinen laden wenn Kategorie gewählt
   useEffect(() => {
     if (formData.kategorie) {
       const disziplinen = getDisziplinenByKategorie(formData.kategorie);
       setAvailableDisziplinen(disziplinen.map(d => d.name));
-      setFormData(prev => ({ ...prev, disziplin: '' }));
+      // Nur leeren, wenn die (z. B. gemerkte) Disziplin nicht zur Kategorie gehört
+      setFormData(prev => disziplinen.some(d => d.name === prev.disziplin) ? prev : ({ ...prev, disziplin: '' }));
     }
   }, [formData.kategorie]);
 
@@ -72,7 +89,7 @@ export function NeuerEintragContent() {
     if (formData.disziplin) {
       const config = getDisziplinConfig(formData.disziplin);
       if (config?.schussAnzahl && config.schussAnzahl.length > 0) {
-        setFormData(prev => ({ ...prev, schussAnzahl: config.schussAnzahl[0].toString() }));
+        setFormData(prev => config.schussAnzahl.map(String).includes(prev.schussAnzahl) ? prev : ({ ...prev, schussAnzahl: config.schussAnzahl[0].toString() }));
       }
     }
   }, [formData.disziplin]);
@@ -143,6 +160,11 @@ export function NeuerEintragContent() {
         serien: serien.length > 0 ? serien : undefined,
       }, eintragsId.current);
       logDebug('✅ Ergebnis gespeichert:', { id: result.eintrag.id, uebertragen: result.uebertragen });
+      const merken: LetzteAngaben = {
+        typ: formData.typ, kategorie: formData.kategorie, disziplin: formData.disziplin, schussAnzahl: formData.schussAnzahl,
+        standort: formData.standort === '__custom__' ? '' : formData.standort, waffe: formData.waffe, munition: formData.munition,
+      };
+      speicherSchreiben(LETZTE_KEY, JSON.stringify(merken));
       if (result.uebertragen) {
         toast({ title: "✅ Gespeichert", description: `${ganzeRinge} Ringe erfolgreich eingetragen.` });
       } else {
@@ -191,6 +213,9 @@ export function NeuerEintragContent() {
         <Card>
           <CardContent className="pt-6 space-y-4">
             <h2 className="text-lg font-semibold">Was hast du geschossen?</h2>
+            {vorbelegt && (
+              <p className="text-xs text-muted-foreground -mt-2">Vorausgefüllt mit deinen letzten Angaben – bei Bedarf ändern.</p>
+            )}
 
             <div>
               <Label>Datum</Label>
@@ -390,6 +415,12 @@ export function NeuerEintragContent() {
                 })()}
                 shotCount={parseInt(formData.schussAnzahl) || 10}
                 onResult={(result) => {
+                  if (result.shots.length === 0) {
+                    setSerien([]);
+                    setBerechneteErgebnisse(null);
+                    setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
+                    return;
+                  }
                   const serienGroesse = getDisziplinConfig(formData.disziplin)?.serienGroesse || 10;
                   const newSerien: ZehnerSerie[] = [];
                   for (let i = 0; i < result.shots.length; i += serienGroesse) {
@@ -420,6 +451,7 @@ export function NeuerEintragContent() {
                 disziplin={formData.disziplin}
                 onImport={(importedSerien) => {
                   setSerien(importedSerien);
+                  if (importedSerien.length === 0) setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
                 }}
               />
             )}
@@ -432,31 +464,36 @@ export function NeuerEintragContent() {
               </div>
             )}
 
-            <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => {
-                // Ergebnis zurücksetzen beim Zurückgehen
-                setSerien([]);
-                setBerechneteErgebnisse(null);
-                setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
-                setStep('methode');
-              }} className="flex-1">
-                <ChevronLeft className="mr-1 h-4 w-4" /> Zurück
-              </Button>
-              {(berechneteErgebnisse || formData.ergebnisGanzeRinge) && (
-                <Button variant="outline" size="sm" className="text-red-600 border-red-200 hover:bg-red-50" onClick={() => {
+            {/* Klebt unten am Bildschirm: Speichern ist immer erreichbar, auch nach langer Schussliste */}
+            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 space-y-2 border-t bg-card/95 px-6 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] backdrop-blur supports-[backdrop-filter]:bg-card/80">
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={() => {
+                  // Ergebnis zurücksetzen beim Zurückgehen
                   setSerien([]);
                   setBerechneteErgebnisse(null);
                   setFormData(prev => ({ ...prev, ergebnis: '', ergebnisGanzeRinge: '' }));
-                }}>
-                  <RotateCcw className="mr-1 h-4 w-4" /> Zurücksetzen
+                  setStep('methode');
+                }} className="flex-shrink-0 h-12" aria-label="Zurück">
+                  <ChevronLeft className="h-5 w-5" />
                 </Button>
-              )}
+                <Button
+                  className="flex-1 h-12 text-base"
+                  onClick={handleSubmit}
+                  disabled={isSubmitting || (!formData.ergebnisGanzeRinge && !berechneteErgebnisse)}
+                >
+                  <Save className="mr-2 h-5 w-5" />
+                  {isSubmitting ? 'Speichere...' : 'Eintrag speichern'}
+                </Button>
+              </div>
               <Button
-                className="flex-1 h-12"
+                variant="outline"
+                size="sm"
+                className="w-full"
                 disabled={!formData.ergebnisGanzeRinge && !berechneteErgebnisse}
                 onClick={() => setStep('details')}
               >
-                Weiter <ChevronRight className="ml-1 h-5 w-5" />
+                <MapPin className="mr-1 h-4 w-4" /> Ort, Notizen, Waffe … (optional)
+                {formData.standort && formData.standort !== '__custom__' ? ` · ${formData.standort}` : ''}
               </Button>
             </div>
           </CardContent>
@@ -548,9 +585,9 @@ export function NeuerEintragContent() {
               </div>
             </details>
 
-            <div className="flex gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setStep('ergebnis')} className="flex-shrink-0">
-                <ChevronLeft className="h-4 w-4" />
+            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex gap-2 border-t bg-card/95 px-6 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] backdrop-blur supports-[backdrop-filter]:bg-card/80">
+              <Button variant="ghost" onClick={() => setStep('ergebnis')} className="flex-shrink-0 h-12" aria-label="Zurück">
+                <ChevronLeft className="h-5 w-5" />
               </Button>
               <Button
                 className="flex-1 h-12 text-base"

@@ -2,7 +2,7 @@
 
 import { bildFuerUpload } from '@/lib/utils/bild-fuer-upload';
 import { authFetch } from '@/lib/auth/authFetch';
-import { useState, useRef } from 'react';
+import { useState, useRef , useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -86,8 +86,9 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
 
   const updateShot = (targetIndex: number, shotIndex: number, value: string) => {
     setScannedTargets(prev => {
-      const updated = [...prev];
-      const parsed = parseFloat(value);
+      // neue Objekte statt Änderung an Ort und Stelle (sonst wird die Korrektur nicht übernommen)
+      const updated = prev.map(t => ({ ...t, shots: [...t.shots] }));
+      const parsed = parseFloat(value.replace(',', '.'));
       updated[targetIndex].shots[shotIndex] = isNaN(parsed) ? 0 : parsed;
       return updated;
     });
@@ -97,9 +98,20 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
     setScannedTargets(prev => prev.filter(t => t.id !== targetId));
   };
 
-  const handleConfirm = () => {
+  // Erkannte (und korrigierte) Schüsse sofort übernehmen: kein extra "Übernehmen" mehr nötig,
+  // die Werte bleiben sichtbar und korrigierbar. Leere Liste = Ergebnis zurücksetzen.
+  const onResultRef = useRef(onResult);
+  onResultRef.current = onResult;
+  const hatteErgebnis = useRef(false);
+  useEffect(() => {
+    if (scannedTargets.length === 0 && !hatteErgebnis.current) return;
+    hatteErgebnis.current = scannedTargets.length > 0;
+    uebernehmen();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannedTargets]);
+
+  const uebernehmen = () => {
     const allShots = scannedTargets.flatMap(t => t.shots);
-    if (allShots.length === 0) return;
 
     const totalWithDecimal = Math.round(allShots.reduce((a, b) => a + b, 0) * 10) / 10;
     const totalWholeRings = allShots.reduce((a, b) => a + Math.floor(b), 0);
@@ -107,15 +119,13 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
       ? Math.round(scannedTargets.reduce((a, t) => a + t.confidence, 0) / scannedTargets.length)
       : 0;
 
-    onResult({
+    onResultRef.current({
       shots: allShots,
       totalWithDecimal,
       totalWholeRings,
       shotCount: allShots.length,
       confidence: avgConfidence,
     });
-
-    setScannedTargets([]);
   };
 
   const totalShots = scannedTargets.reduce((sum, t) => sum + t.shots.length, 0);
@@ -288,12 +298,13 @@ export function ScheibenScanner({ discipline, shotCount, onResult }: ScheibenSca
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <Button size="sm" onClick={handleConfirm} className={`flex-1 ${totalShots < shotCount ? 'bg-gray-500 hover:bg-gray-600' : 'bg-green-600 hover:bg-green-700'}`}>
-                  <CheckCircle2 className="h-4 w-4 mr-1" /> {totalShots < shotCount ? 'Trotzdem übernehmen' : 'Übernehmen'}
-                </Button>
+              <div className="flex items-center gap-2">
+                <p className="flex-1 text-xs text-green-800 dark:text-green-200">
+                  <CheckCircle2 className="inline h-4 w-4 mr-1 align-text-bottom" />
+                  Übernommen. Werte bei Bedarf korrigieren, dann unten speichern.
+                </p>
                 <Button size="sm" variant="outline" onClick={() => setScannedTargets([])}>
-                  <RotateCcw className="h-4 w-4 mr-1" /> Zurücksetzen
+                  <RotateCcw className="h-4 w-4 mr-1" /> Alle verwerfen
                 </Button>
               </div>
             </div>

@@ -2,7 +2,7 @@
 
 import { bildFuerUpload, istHeic } from '@/lib/utils/bild-fuer-upload';
 import { authFetch } from '@/lib/auth/authFetch';
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { logError } from '@/lib/utils/secure-logger';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,8 +79,8 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
 
   const updateSchuss = (serieIdx: number, schussIdx: number, value: string) => {
     setRecognizedSerien(prev => {
-      const updated = [...prev];
-      const parsed = parseFloat(value);
+      const updated = prev.map(sr => ({ ...sr, schuesse: [...sr.schuesse] }));
+      const parsed = parseFloat(value.replace(',', '.'));
       const wert = isNaN(parsed) ? 0 : parsed;
       updated[serieIdx].schuesse[schussIdx] = {
         ...updated[serieIdx].schuesse[schussIdx],
@@ -96,16 +96,17 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
     });
   };
 
-  const handleConfirm = () => {
-    onImport(recognizedSerien);
-    toast({ title: "✅ Übernommen", description: `${recognizedSerien.length} Serie(n) übernommen.` });
-    setRecognizedSerien([]);
-    setPreview(null);
-  };
+  // Erkannte (und korrigierte) Serien sofort übernehmen, kein extra "Übernehmen" mehr.
+  const onImportRef = useRef(onImport);
+  onImportRef.current = onImport;
+  useEffect(() => {
+    if (recognizedSerien.length > 0) onImportRef.current(recognizedSerien.map(sr => ({ ...sr, schuesse: [...sr.schuesse] })));
+  }, [recognizedSerien]);
 
   const reset = () => {
     setRecognizedSerien([]);
     setPreview(null);
+    onImportRef.current([]);
   };
 
   const totalRings = recognizedSerien.reduce((sum, s) => sum + s.summe, 0);
@@ -212,10 +213,11 @@ export function DigitalAnlageImport({ onImport, disziplin }: DigitalAnlageImport
                   </span>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <Button size="sm" onClick={handleConfirm} className="bg-green-600 hover:bg-green-700 flex-1">
-                  <CheckCircle2 className="h-4 w-4 mr-1" /> Übernehmen
-                </Button>
+              <div className="flex items-center gap-2">
+                <p className="flex-1 text-xs text-green-800 dark:text-green-200">
+                  <CheckCircle2 className="inline h-4 w-4 mr-1 align-text-bottom" />
+                  Übernommen. Werte bei Bedarf korrigieren, dann unten speichern.
+                </p>
                 <Button size="sm" variant="outline" onClick={reset}>
                   <RotateCcw className="h-4 w-4 mr-1" /> Verwerfen
                 </Button>
