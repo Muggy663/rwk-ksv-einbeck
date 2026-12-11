@@ -15,13 +15,39 @@ import { SchießnachweisService } from "@/lib/services/schiessnachweis-service";
 import { KATEGORIEN, getDisziplinenByKategorie, getDisziplinConfig, WETTKAMPF_TYPEN, BELIEBTE_SCHIESSSTAENDE, ZehnerSerie } from "@/types/schiessnachweis";
 import { useToast } from "@/hooks/use-toast";
 import { speicherLesen, speicherSchreiben } from "@/lib/utils/safe-storage";
+import { ErgebnisaufnahmeForm } from "@/components/schiessnachweis/ErgebnisaufnahmeForm";
+import { ScheibenScanner } from "@/components/schiessnachweis/ScheibenScanner";
+import { DigitalAnlageImport } from "@/components/schiessnachweis/DigitalAnlageImport";
 
 // Zuletzt benutzte Angaben (auf diesem Gerät), damit sie beim nächsten Eintrag schon ausgefüllt sind
 const LETZTE_KEY = "rwk:schiessnachweis-letzte";
 type LetzteAngaben = Partial<Record<"typ" | "kategorie" | "disziplin" | "schussAnzahl" | "standort" | "waffe" | "munition", string>>;
-import { ErgebnisaufnahmeForm } from "@/components/schiessnachweis/ErgebnisaufnahmeForm";
-import { ScheibenScanner } from "@/components/schiessnachweis/ScheibenScanner";
-import { DigitalAnlageImport } from "@/components/schiessnachweis/DigitalAnlageImport";
+
+// Entwurf für diese Browser-Sitzung: iOS schließt den Tab manchmal, während die Kamera offen ist,
+// und lädt ihn danach neu. Dann sind Eingaben und die feste Eintrags-Kennung noch da (kein Doppel).
+const ENTWURF_KEY = "rwk:schiessnachweis-entwurf";
+const ENTWURF_MAX_MS = 30 * 60 * 1000; // nur kurz: gedacht für das Neuladen nach der Kamera, nicht für alte Reste
+function entwurfLesen(): any | null {
+  try {
+    const roh = sessionStorage.getItem(ENTWURF_KEY);
+    if (!roh) return null;
+    const e = JSON.parse(roh);
+    if (!e || typeof e.gespeichertAm !== 'number' || Date.now() - e.gespeichertAm > ENTWURF_MAX_MS) return null;
+    return e;
+  } catch { return null; }
+}
+function entwurfSchreiben(e: unknown): void {
+  try { sessionStorage.setItem(ENTWURF_KEY, JSON.stringify(e)); } catch { /* voll/gesperrt */ }
+}
+function entwurfLoeschen(): void {
+  try { sessionStorage.removeItem(ENTWURF_KEY); } catch { /* egal */ }
+}
+
+/** Heutiges Datum als JJJJ-MM-TT in Ortszeit (toISOString lieferte nach Mitternacht noch den Vortag). */
+function heuteLokal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 type WizardStep = 'disziplin' | 'methode' | 'ergebnis' | 'details';
 type InputMethod = 'schnell' | 'serien' | 'foto' | 'digital';
@@ -42,7 +68,7 @@ export function NeuerEintragContent() {
   useEffect(() => { router.prefetch('/schiessnachweis'); }, [router]);
 
   const [formData, setFormData] = useState({
-    datum: new Date().toISOString().split('T')[0],
+    datum: heuteLokal(),
     typ: 'training' as string,
     kategorie: '',
     disziplin: '',
@@ -64,7 +90,21 @@ export function NeuerEintragContent() {
   const [availableDisziplinen, setAvailableDisziplinen] = useState<string[]>([]);
   const [vorbelegt, setVorbelegt] = useState(false);
 
+  const entwurfGeladen = useRef(false);
   useEffect(() => {
+    const entwurf = entwurfLesen();
+    if (entwurf?.formData) {
+      if (typeof entwurf.eintragsId === 'string') eintragsId.current = entwurf.eintragsId;
+      setFormData(prev => ({ ...prev, ...entwurf.formData }));
+      if (Array.isArray(entwurf.serien)) setSerien(entwurf.serien);
+      if (entwurf.berechneteErgebnisse) setBerechneteErgebnisse(entwurf.berechneteErgebnisse);
+      if (entwurf.inputMethod) setInputMethod(entwurf.inputMethod);
+      if (entwurf.step) setStep(entwurf.step);
+      entwurfGeladen.current = true;
+      toast({ title: "Eingabe wiederhergestellt", description: "Deine angefangene Eingabe ist noch da." });
+      return;
+    }
+    entwurfGeladen.current = true;
     try {
       const letzte = JSON.parse(speicherLesen(LETZTE_KEY) || '{}') as LetzteAngaben;
       if (letzte.kategorie && KATEGORIEN.includes(letzte.kategorie as any)) {
@@ -72,7 +112,15 @@ export function NeuerEintragContent() {
         setVorbelegt(!!letzte.disziplin);
       }
     } catch { /* nichts gemerkt */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Entwurf laufend sichern (erst nach dem Wiederherstellen, sonst überschreibt der Leerzustand ihn)
+  useEffect(() => {
+    if (!entwurfGeladen.current) return;
+    if (step === 'disziplin' && !formData.disziplin) return;
+    entwurfSchreiben({ gespeichertAm: Date.now(), eintragsId: eintragsId.current, formData, serien, berechneteErgebnisse, inputMethod, step });
+  }, [formData, serien, berechneteErgebnisse, inputMethod, step]);
 
   // Disziplinen laden wenn Kategorie gewählt
   useEffect(() => {
@@ -134,6 +182,10 @@ export function NeuerEintragContent() {
       return;
     }
 
+    if (!formData.datum || isNaN(new Date(formData.datum).getTime())) {
+      toast({ title: "Datum fehlt", description: "Bitte ein Datum auswählen.", variant: "destructive" });
+      return;
+    }
     const zahl = (wert: string) => parseFloat(String(wert).replace(',', '.'));
     const ganzeRinge = berechneteErgebnisse?.ohneZehntel || zahl(formData.ergebnisGanzeRinge);
     if (ganzeRinge <= 0) {
@@ -165,6 +217,7 @@ export function NeuerEintragContent() {
         standort: formData.standort === '__custom__' ? '' : formData.standort, waffe: formData.waffe, munition: formData.munition,
       };
       speicherSchreiben(LETZTE_KEY, JSON.stringify(merken));
+      entwurfLoeschen();
       if (result.uebertragen) {
         toast({ title: "✅ Gespeichert", description: `${ganzeRinge} Ringe erfolgreich eingetragen.` });
       } else {
@@ -178,7 +231,8 @@ export function NeuerEintragContent() {
     } catch (error) {
       logError('Fehler beim Speichern:', error);
       const grund = error instanceof Error && error.message ? error.message : 'Unbekannter Fehler';
-      toast({ title: "Nicht gespeichert", description: `${grund} Bitte erneut auf „Eintrag speichern“ tippen.`, variant: "destructive", duration: 9000 });
+      const nochmal = /angemeldet/i.test(grund) ? '' : ' Bitte erneut auf „Eintrag speichern“ tippen.';
+      toast({ title: "Nicht gespeichert", description: `${grund}${nochmal}`, variant: "destructive", duration: 9000 });
     } finally {
       speichertGerade.current = false;
       setIsSubmitting(false);

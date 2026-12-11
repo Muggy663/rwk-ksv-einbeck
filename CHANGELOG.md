@@ -18,6 +18,8 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 - **💾 Speichern direkt beim Ergebnis**: Nach der Eingabe bzw. KI-Erkennung steht „Eintrag speichern“ sofort da, unten am Bildschirm festgeheftet (verschwindet auch bei langen Schusslisten nicht). Ort, Notizen, Waffe und Munition sind optional über einen eigenen Knopf erreichbar. Bisher: „Übernehmen“ → „Weiter“ → „Eintrag speichern“ in einem vierten Schritt
 - **🤖 KI-Erkennung ohne „Übernehmen“**: Erkannte Schüsse (Scheibenfoto und Ausdruck) werden sofort übernommen und bleiben zum Korrigieren sichtbar. Bisher verschwand die Liste nach „Übernehmen“, und ohne diesen Knopf blieb „Weiter“ gesperrt. Korrekturen einzelner Schüsse werden jetzt zuverlässig übernommen, auch mit Komma
 - **🧠 Letzte Angaben gemerkt**: Kategorie, Disziplin, Schusszahl, Art (Training/Wettkampf), Ort, Waffe und Munition sind beim nächsten Eintrag schon ausgefüllt
+- **📷 Eingabe übersteht Neuladen**: Schließt iOS den Tab während die Kamera offen ist und lädt ihn danach neu, ist die angefangene Eingabe (bis 30 Minuten) noch da – mit derselben Kennung, also ohne Doppel
+- Behoben: „Löschen“ im Datumsfeld auf dem iPhone ließ die Bearbeiten-Seite abstürzen; ein neuer Eintrag hatte nach Mitternacht noch das Datum vom Vortag; Löschfehler nennen den Grund; „Erneut versuchen“ nach einem Ladefehler lädt wirklich neu
 
 ---
 

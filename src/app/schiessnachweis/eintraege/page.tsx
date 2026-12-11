@@ -78,8 +78,9 @@ function EintraegeContent() {
       } catch (error) {
         toast({
           title: "Fehler",
-          description: "Eintrag konnte nicht gelöscht werden",
-          variant: "destructive"
+          description: `${error instanceof Error && error.message ? error.message : 'Eintrag konnte nicht gelöscht werden.'}`,
+          variant: "destructive",
+          duration: 9000
         });
       }
     }

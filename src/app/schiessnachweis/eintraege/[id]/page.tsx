@@ -142,8 +142,9 @@ export default function EintragBearbeitenPage() {
       } catch (error) {
         toast({
           title: "Fehler",
-          description: "Eintrag konnte nicht gelöscht werden.",
-          variant: "destructive"
+          description: `${error instanceof Error && error.message ? error.message : 'Eintrag konnte nicht gelöscht werden.'}`,
+          variant: "destructive",
+          duration: 9000
         });
       }
     }
@@ -205,11 +206,13 @@ export default function EintragBearbeitenPage() {
               <Input
                 id="datum"
                 type="date"
-                value={format(eintrag.datum, 'yyyy-MM-dd')}
-                onChange={(e) => setEintrag({
-                  ...eintrag,
-                  datum: new Date(e.target.value)
-                })}
+                value={isNaN(eintrag.datum.getTime()) ? '' : format(eintrag.datum, 'yyyy-MM-dd')}
+                onChange={(e) => {
+                  // iPhone: "Löschen" im Datumsfeld liefert '' -> ungültiges Datum hätte die Seite abstürzen lassen
+                  const neu = new Date(e.target.value);
+                  if (!e.target.value || isNaN(neu.getTime())) return;
+                  setEintrag({ ...eintrag, datum: neu });
+                }}
                 required
                 className="text-lg h-12"
               />

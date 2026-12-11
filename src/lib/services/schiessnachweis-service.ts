@@ -130,13 +130,16 @@ export class SchießnachweisService {
       return [];
     }
     this.beobachteVerbindung();
-    if (laufendesLaden?.uid === uid) return laufendesLaden.promise;
-    const promise = this.ladeEinträge(uid).finally(() => {
-      // kurz geteilt lassen, damit direkt folgende Aufrufe (zweite Karte) nicht erneut laden
-      setTimeout(() => { if (laufendesLaden?.promise === promise) laufendesLaden = null; }, 1500);
-    });
+    if (laufendesLaden?.uid === uid) return laufendesLaden.promise.then(l => [...l]);
+    const promise = this.ladeEinträge(uid);
     laufendesLaden = { uid, promise };
-    return promise;
+    promise.then(
+      // kurz geteilt lassen, damit direkt folgende Aufrufe (zweite Karte) nicht erneut laden
+      () => setTimeout(() => { if (laufendesLaden?.promise === promise) laufendesLaden = null; }, 1500),
+      // Fehler sofort freigeben, damit "Erneut versuchen" wirklich neu lädt
+      () => { if (laufendesLaden?.promise === promise) laufendesLaden = null; }
+    );
+    return promise.then(l => [...l]);
   }
 
   /** Noch nicht übertragene Einträge dieses Geräts (für Hinweise in der Oberfläche). */
@@ -193,11 +196,18 @@ export class SchießnachweisService {
    */
   private static async sendeAusstehenden(uid: string, id: string, art: 'neu' | 'aenderung', abgelegt: Record<string, unknown>): Promise<boolean> {
     const { db } = await import('@/lib/firebase/config');
-    const { doc, setDoc, updateDoc } = await import('firebase/firestore');
+    const { doc, setDoc, updateDoc, getDocFromServer } = await import('firebase/firestore');
     const ref = doc(db, 'schiessnachweis_data', uid, 'eintraege', id);
     const daten = this.clean(ausAblage(abgelegt));
     if (art === 'neu') {
-      await mitZeitlimit(setDoc(ref, { ...daten, id }), SCHREIB_ZEITLIMIT_MS);
+      // Kam der erste Versuch nach dem Zeitlimit doch an und wurde inzwischen (z. B. auf einem
+      // anderen Gerät) geändert, nicht komplett überschreiben, sondern nur die eigenen Felder setzen.
+      const vorhanden = await mitZeitlimit(getDocFromServer(ref), SCHREIB_ZEITLIMIT_MS);
+      if (vorhanden.exists()) {
+        await mitZeitlimit(updateDoc(ref, daten), SCHREIB_ZEITLIMIT_MS);
+      } else {
+        await mitZeitlimit(setDoc(ref, { ...daten, id }), SCHREIB_ZEITLIMIT_MS);
+      }
       return true;
     }
     try {
@@ -294,10 +304,12 @@ export class SchießnachweisService {
     }
     const gesichert = merkeAusstehend(uid, id, 'neu', this.clean(neuerEintrag));
     try {
+      const start = Date.now();
+      const rest = () => Math.max(5000, SCHREIB_ZEITLIMIT_MS - (Date.now() - start));
       const { subRef } = await mitZeitlimit(this.requireSubcollection(), SCHREIB_ZEITLIMIT_MS);
       const { doc, setDoc } = await import('firebase/firestore');
       // Ein Dokument pro Eintrag – umgeht das 1-MB-Limit und vermeidet Lost Updates.
-      await mitZeitlimit(setDoc(doc(subRef, id), this.clean(neuerEintrag)), SCHREIB_ZEITLIMIT_MS);
+      await mitZeitlimit(setDoc(doc(subRef, id), this.clean(neuerEintrag)), rest());
       entferneAusstehend(uid, id);
       laufendesLaden = null;
       logDebug('💾 Schießnachweis-Eintrag gespeichert');
@@ -329,7 +341,7 @@ export class SchießnachweisService {
       // Liegt der Eintrag noch ungesendet als "neu" vor, enthält er die Änderung schon und wird angelegt
       const ok = await this.sendeAusstehenden(uid, id, eintrag?.art ?? 'aenderung', eintrag?.daten ?? daten);
       entferneAusstehend(uid, id, undefined, eintrag?.gesichertAm);
-      if (!ok) throw new Error('Dieser Eintrag existiert nicht mehr (wurde er auf einem anderen Gerät gelöscht?).');
+      if (!ok) throw Object.assign(new Error('Dieser Eintrag existiert nicht mehr (wurde er auf einem anderen Gerät gelöscht?).'), { code: 'not-found' });
       return { eintrag: ergebnis, uebertragen: true };
     } catch (fehler) {
       if (!istWiederholbar(fehler) || !gesichert) {
