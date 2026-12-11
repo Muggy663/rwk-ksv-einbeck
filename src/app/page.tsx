@@ -1,4 +1,5 @@
 "use client";
+import { WeihnachtsGruss, Weihnachtsmuetze } from '@/components/winter/WeihnachtsGruss';
 import { useState, useEffect } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import Image from 'next/image';
@@ -182,6 +183,9 @@ export default function HomePage() {
       {/* Meldefenster-Hinweis ganz oben (RWK/KM), zuerst sichtbar auf Desktop & Mobil */}
       <MeldefensterBanner />
 
+      {/* Winterzauber: nur 1.12.–6.1., schaltet sich selbst ab */}
+      <WeihnachtsGruss />
+
       {/* Hero-Section */}
       <section className="relative text-center mb-10 overflow-hidden">
         {/* Dezenter Verlauf-Hintergrund */}
@@ -190,6 +194,7 @@ export default function HomePage() {
         <div className="relative z-10 py-4">
           <div className="relative mb-6">
             <div className="absolute inset-0 bg-primary/15 rounded-full blur-xl" style={{ width: 150, height: 150, margin: 'auto' }} />
+            <Weihnachtsmuetze />
             <Image
               src="/images/logo.png"
               alt="KSV Einbeck Logo"

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { LogOut, LogIn } from 'lucide-react';
 import { MobileBurgerMenu } from '@/components/mobile/MobileBurgerMenu';
 import { InactivityTimer } from '@/components/auth/InactivityTimer';
+import { Lichterkette } from '@/components/winter/Lichterkette';
 
 export function Header() {
   const { user, signOut } = useAuth();
@@ -17,6 +18,7 @@ export function Header() {
   
   return (
     <header id="app-header" className="glass-header sticky top-0 z-40 w-full">
+      <Lichterkette />
       <div className="container mx-auto flex h-16 items-center justify-between px-2 sm:px-4 lg:px-6 max-w-7xl overflow-hidden">
         <div className="flex-1"></div>
         

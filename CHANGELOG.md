@@ -4,6 +4,15 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.3_w (09.12.2026) 🎄 Winter-Edition
+- **❄ Schneefall** über der ganzen App (auf dem Handy weniger Flocken, pausiert im Hintergrund, startet erst nach dem Laden der Inhalte, fängt keine Klicks ab)
+- **💡 Blinkende Lichterkette** an der Kopfleiste und **🎅 Weihnachtsmütze** auf dem Logo der Startseite
+- **🎄 Grußkarte auf der Startseite**, die mit dem Datum wechselt: Adventszeit mit Countdown bis Heiligabend (1.–23.12.), Frohe Weihnachten (24.–26.12.), Guten Rutsch mit Countdown (27.–31.12.), Frohes neues Jahr (1.–6.1.)
+- Schaltet sich nach deutscher Zeit selbst ein und am 7. Januar wieder aus, kein Ausbau nötig. Schnee und Lichter lassen sich auf der Grußkarte ausschalten (wird gemerkt); bei „Bewegung reduzieren“ im Gerät gibt es keinen Schnee. Nicht im Ausdruck
+- Vorschau für Tests: `?winter=advent`, `weihnachten`, `silvester`, `neujahr` oder `aus` an die Adresse hängen (gilt bis der Tab geschlossen wird)
+
+---
+
 ## Version 3.4.2 (08.12.2026)
 - **💬 Meldungen werden angezeigt**: Die kleinen Hinweis- und Fehlermeldungen (z. B. „Ergebnis hinzugefügt“, „Ergebnis existiert bereits“, „Ungültige Ringzahl“, „Gespeichert“) wurden seit langer Zeit nirgends in der App angezeigt, die Anzeige arbeitete mit einer fest leeren Liste. Dadurch wirkte es z. B. bei „Zur Liste hinzufügen“ so, als passiere nichts, wenn die Eingabe abgelehnt wurde. Jetzt erscheinen die Meldungen (Handy oben, PC unten rechts, nicht unter Notch oder Home-Indikator) und schließen sich nach einigen Sekunden
 - **👤 Ergebniseingabe: falscher Schütze intern gewählt**: Nach der Wahl des Durchgangs wurde automatisch der erste Schütze gewählt, bevor die gespeicherten Ergebnisse geladen waren. Hatte dieser schon ein Ergebnis, verschwand er aus der Liste, blieb aber intern gewählt, während das Feld einen anderen Namen zeigte. „Zur Liste hinzufügen“ lehnte dann mit „<anderer Schütze> hat bereits ein Ergebnis“ ab. Die Auswahl passt sich jetzt immer der angezeigten Liste an (Fehler seit 3.3.11)

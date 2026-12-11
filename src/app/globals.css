@@ -1136,3 +1136,62 @@ html {
   [role="dialog"].max-h-\[90vh\] { max-height: 90dvh; }
   [role="dialog"].max-h-\[85vh\] { max-height: 85dvh; }
 }
+
+/* =====================================================================
+   Winterzauber (1.12.–6.1., siehe src/lib/utils/winterzeit.ts)
+   ===================================================================== */
+.winter-flocke-fall {
+  position: absolute;
+  top: -24px;
+  will-change: transform;
+  animation-name: winter-fallen;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.winter-flocke {
+  color: #fff;
+  text-shadow: 0 0 4px rgba(148, 197, 255, 0.9), 0 0 1px rgba(30, 64, 175, 0.6);
+  will-change: transform;
+  animation-name: winter-schwingen;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+@keyframes winter-fallen {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(100vh + 48px), 0); }
+}
+@keyframes winter-schwingen {
+  from { transform: translateX(-14px) rotate(-25deg); }
+  to { transform: translateX(14px) rotate(25deg); }
+}
+.winter-birne {
+  display: block;
+  width: 6px;
+  height: 9px;
+  margin-top: 3px;
+  border-radius: 50% 50% 45% 45%;
+  box-shadow: 0 0 6px 2px currentColor;
+}
+.winter-birne-blinkt { animation: winter-blinken 1.8s ease-in-out infinite; }
+@keyframes winter-blinken {
+  0%, 100% { opacity: 1; filter: brightness(1.2); }
+  50% { opacity: 0.25; filter: brightness(0.6); box-shadow: none; }
+}
+.winter-gruss {
+  background:
+    radial-gradient(circle at 15% 20%, rgba(255,255,255,0.18) 0 2px, transparent 3px) 0 0 / 38px 38px,
+    radial-gradient(circle at 70% 60%, rgba(255,255,255,0.12) 0 1.5px, transparent 2.5px) 0 0 / 27px 27px,
+    linear-gradient(135deg, #b91c1c 0%, #dc2626 35%, #15803d 100%);
+}
+.winter-funkeln { animation: winter-funkeln 3s ease-in-out infinite; opacity: 0.2; }
+.winter-funkeln-ruhig { opacity: 0.6; }
+@keyframes winter-funkeln {
+  0%, 100% { opacity: 0.15; transform: scale(0.7) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.15) rotate(20deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-schnee, .winter-birne-blinkt, .winter-funkeln { animation: none !important; display: none; }
+}
+@media print {
+  .winter-schnee, .winter-lichterkette, .winter-gruss { display: none !important; }
+}

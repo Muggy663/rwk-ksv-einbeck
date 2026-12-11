@@ -1,5 +1,6 @@
 // Temporarily disabled Google Fonts due to build timeout
 // import { Inter } from 'next/font/google';
+import { Winterzauber } from '@/components/winter/Winterzauber';
 import './globals.css';
 import '@/styles/hide-number-arrows.css';
 import '@/styles/button-hover-fix.css';
@@ -100,6 +101,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
               
               <AndroidLayoutFix />
               <FokusSichtbarMachen />
+              <Winterzauber />
               <ChunkReloadGuard />
               <Toaster />
               <ServiceWorkerRegistration />
