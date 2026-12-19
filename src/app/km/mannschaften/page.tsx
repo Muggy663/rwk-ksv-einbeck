@@ -12,6 +12,7 @@ import { BackButton } from '@/components/ui/back-button';
 import { KMProvider, useKMContext } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
+import { ermittleKandidaten, MANNSCHAFT_MAX_SCHUETZEN } from '@/lib/km/mannschaft-bearbeiten';
 import { authFetch } from '@/lib/auth/authFetch';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 
@@ -682,154 +683,60 @@ function KMMannschaftenContent() {
                           })}
                         </div>
 
-                        {editingTeam === mannschaft.id && (
-                          <div className="mt-4 p-3 bg-blue-50 rounded">
-                            <h4 className="font-medium mb-2">Schütze hinzufügen:</h4>
-                            <div className="space-y-2 max-h-32 overflow-y-auto">
-                              {schuetzen
-                                .filter(s => !mannschaft.schuetzenIds.includes(s.id))
-                                .filter(s => {
-                                  // Nur Schützen die für diese Disziplin gemeldet sind
-                                  // Wenn gemeldet, dann gehört der Schütze auch zum Verein
-                                  return meldungen.some(m => 
-                                    m.schuetzeId === s.id && 
-                                    m.disziplinId === mannschaft.disziplinId
-                                  );
-                                })
-                                .filter(s => {
-                                  // Nicht schon in anderer Mannschaft derselben Disziplin
-                                  return !mannschaften.some(otherTeam => 
-                                    otherTeam.id !== mannschaft.id && 
-                                    otherTeam.disziplinId === mannschaft.disziplinId &&
-                                    otherTeam.schuetzenIds.includes(s.id)
-                                  );
-                                })
-                                .filter(s => {
-                                  // Prüfe Kompatibilität mit Service
-                                  if (teamSchuetzen.length === 0) return true;
-                                  
-                                  // Synchrone Prüfung - vereinfacht für UI
-                                  return teamSchuetzen.every((teamSchuetze: any) => {
-                                    const schuetzeMeldung = meldungen.find(m => m.schuetzeId === s.id && m.disziplinId === mannschaft.disziplinId);
-                                    const teamMeldung = meldungen.find(m => m.schuetzeId === teamSchuetze.id && m.disziplinId === mannschaft.disziplinId);
-                                    
-                                    if (!schuetzeMeldung?.altersklasse || !teamMeldung?.altersklasse) return true;
-                                    
-                                    const ak1 = schuetzeMeldung.altersklasse;
-                                    const ak2 = teamMeldung.altersklasse;
-                                    
-                                    // Bestimme ob Auflage-Disziplin
-                                    const disziplinObj = disziplinen.find(d => d.id === mannschaft.disziplinId);
-                                    const istAuflage = disziplinObj?.auflage;
-                                    
-                                    if (istAuflage) {
-                                      // Auflage: Alle Senioren-Gruppen m/w gemischt
-                                      // Senioren 0 nur untereinander
-                                      const isSen0 = (ak: string) => ak.includes('Senioren 0') || ak.includes('Seniorinnen 0');
-                                      if (isSen0(ak1) || isSen0(ak2)) {
-                                        return isSen0(ak1) && isSen0(ak2);
-                                      }
-                                      
-                                      // Senioren I+II gemischt (m/w egal)
-                                      const isSenI_II = (ak: string) => /Senioren\s?(I|II)\b/.test(ak) || /Seniorinnen\s?(I|II)\b/.test(ak);
-                                      if (isSenI_II(ak1) || isSenI_II(ak2)) {
-                                        return isSenI_II(ak1) && isSenI_II(ak2);
-                                      }
-                                      
-                                      // Senioren III-VI gemischt (m/w egal)
-                                      const isSenIII_VI = (ak: string) => /Senioren\s?(III|IV|V|VI)\b/.test(ak) || /Seniorinnen\s?(III|IV|V|VI)\b/.test(ak);
-                                      if (isSenIII_VI(ak1) || isSenIII_VI(ak2)) {
-                                        return isSenIII_VI(ak1) && isSenIII_VI(ak2);
-                                      }
-                                      
-                                      // Kreisintern: Junioren I m/w zusammen
-                                      const isJunI = (ak: string) => ak.includes('Junioren I');
-                                      if (isJunI(ak1) || isJunI(ak2)) {
-                                        return isJunI(ak1) && isJunI(ak2);
-                                      }
-                                      
-                                      // Kreisintern: Junioren II m/w zusammen
-                                      const isJunII = (ak: string) => ak.includes('Junioren II');
-                                      if (isJunII(ak1) || isJunII(ak2)) {
-                                        return isJunII(ak1) && isJunII(ak2);
-                                      }
-                                      
-                                      // Kreisintern: Schützen I / Damen I zusammen
-                                      const isSchuetzenDamen = (ak: string) => ak.includes('Schützen I') || ak.includes('Damen I') || ak.includes('Herren I');
-                                      if (isSchuetzenDamen(ak1) || isSchuetzenDamen(ak2)) {
-                                        return isSchuetzenDamen(ak1) && isSchuetzenDamen(ak2);
-                                      }
-                                      
-                                      return ak1 === ak2;
-                                    } else {
-                                      // Freihand: Schüler m/w gemischt, Jugend m/w gemischt
-                                      const isSchueler = (ak: string) => ak.includes('Schüler');
-                                      if (isSchueler(ak1) || isSchueler(ak2)) {
-                                        return isSchueler(ak1) && isSchueler(ak2);
-                                      }
-                                      
-                                      const isJugend = (ak: string) => ak.includes('Jugend');
-                                      if (isJugend(ak1) || isJugend(ak2)) {
-                                        return isJugend(ak1) && isJugend(ak2);
-                                      }
-                                      
-                                      // Junioren I+II zusammen, aber Geschlecht getrennt
-                                      const isJuniorenM = (ak: string) => ak.includes('Junioren') && ak.includes(' m');
-                                      const isJuniorenW = (ak: string) => ak.includes('Junioren') && ak.includes(' w');
-                                      if (isJuniorenM(ak1) || isJuniorenM(ak2)) {
-                                        return isJuniorenM(ak1) && isJuniorenM(ak2);
-                                      }
-                                      if (isJuniorenW(ak1) || isJuniorenW(ak2)) {
-                                        return isJuniorenW(ak1) && isJuniorenW(ak2);
-                                      }
-                                      
-                                      // Herren/Damen: exakt gleiche Klasse
-                                      return ak1 === ak2;
-                                    }
-                                  });
-                                })
-                                .slice(0, 10)
-                                .map(schuetze => (
-                                  <button
-                                    key={schuetze.id}
-                                    className="block w-full text-left p-2 hover:bg-blue-100 rounded text-sm"
-                                    onClick={() => {
-                                      if (mannschaft.schuetzenIds.length < 3) {
-                                        const newIds = [...mannschaft.schuetzenIds, schuetze.id];
-                                        updateMannschaft(mannschaft.id, newIds);
-                                      }
-                                    }}
-                                  >
-                                    <div>
-                                      <span>
-                                        {schuetze.firstName && schuetze.lastName 
-                                          ? `${schuetze.firstName} ${schuetze.lastName}`
-                                          : schuetze.name || 'Unbekannt'
-                                        } ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : 'w'})
-                                      </span>
+                        {editingTeam === mannschaft.id && (() => {
+                          const disz = disziplinen.find(d => d.id === mannschaft.disziplinId);
+                          const voll = mannschaft.schuetzenIds.length >= MANNSCHAFT_MAX_SCHUETZEN;
+                          const istOrga = userRole === 'admin' || userRole === 'km_organisator';
+                          // Gleiche Mannschaftsregeln wie die automatische Generierung
+                          const { passend, andereKlasse } = ermittleKandidaten({
+                            mannschaft,
+                            mannschaften,
+                            schuetzen,
+                            meldungen,
+                            spoNummer: disz?.spoNummer,
+                            klasseVon: (s) => klasseFuer(s, disz),
+                            vereinVon: (s) => getShooterClubId(s),
+                          });
+                          // KM-Orga/Admin dürfen auch andere Klassen aufnehmen (mit Hinweis), Sportleiter nur passende
+                          const anbieten = istOrga ? [...passend, ...andereKlasse] : passend;
+                          const nameVon = (s: any) => (s.firstName && s.lastName ? `${s.firstName} ${s.lastName}` : s.name || 'Unbekannt');
+                          return (
+                            <div className="mt-4 p-3 bg-blue-50 rounded">
+                              <h4 className="font-medium mb-2">Schütze hinzufügen:</h4>
+                              {voll ? (
+                                <p className="text-sm text-gray-700">
+                                  Die Mannschaft ist mit {MANNSCHAFT_MAX_SCHUETZEN} Schützen voll. Entferne zuerst einen Schützen, um jemand anderen aufzunehmen.
+                                </p>
+                              ) : (
+                                <div className="space-y-2 max-h-64 overflow-y-auto">
+                                  {anbieten.map(schuetze => (
+                                    <button
+                                      key={schuetze.id}
+                                      className="block w-full text-left p-2 hover:bg-blue-100 rounded text-sm"
+                                      onClick={() => updateMannschaft(mannschaft.id, [...mannschaft.schuetzenIds, schuetze.id])}
+                                    >
+                                      <span>{nameVon(schuetze)} ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : 'w'})</span>
                                       <div className="text-xs text-gray-500">
-                                        AK: {klasseFuer(schuetze, disziplinen.find(d => d.id === mannschaft.disziplinId))} 
+                                        AK: {klasseFuer(schuetze, disz)}
+                                        {andereKlasse.some(a => a.id === schuetze.id) && <span className="ml-2 text-orange-600">⚠ andere Klasse als im Team</span>}
                                       </div>
+                                    </button>
+                                  ))}
+                                  {anbieten.length === 0 && (
+                                    <div className="text-xs text-gray-600 p-2">
+                                      Kein weiterer Schütze verfügbar. Es werden nur Schützen dieses Vereins angeboten, die für diese Disziplin gemeldet und noch in keiner anderen Mannschaft dieser Disziplin sind.
                                     </div>
-                                  </button>
-                                ))}
-                              {schuetzen.filter(s => 
-                                !mannschaft.schuetzenIds.includes(s.id) && 
-                                getShooterClubId(s) === mannschaft.vereinId &&
-                                meldungen.some(m => m.schuetzeId === s.id && m.disziplinId === mannschaft.disziplinId) &&
-                                !mannschaften.some(otherTeam => 
-                                  otherTeam.id !== mannschaft.id && 
-                                  otherTeam.disziplinId === mannschaft.disziplinId &&
-                                  otherTeam.schuetzenIds.includes(s.id)
-                                )
-                              ).length === 0 && (
-                                <div className="text-xs text-gray-500 p-2">
-                                  Keine kompatiblen Schützen verfügbar (bereits in anderer Mannschaft dieser Disziplin oder Altersklassen-Regeln).
+                                  )}
                                 </div>
                               )}
+                              {!voll && !istOrga && andereKlasse.length > 0 && (
+                                <p className="text-xs text-gray-600 mt-2">
+                                  {andereKlasse.length} weitere gemeldete {andereKlasse.length === 1 ? 'Schütze passt' : 'Schützen passen'} nach den Mannschaftsregeln nicht in diese Mannschaft (andere Altersklasse oder Gruppe): {andereKlasse.slice(0, 5).map(nameVon).join(', ')}{andereKlasse.length > 5 ? ' …' : ''}. Das kann die KM-Orga bei Bedarf ändern.
+                                </p>
+                              )}
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     );
                   })

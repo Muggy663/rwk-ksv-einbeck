@@ -4,6 +4,17 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.4.5_w (19.12.2026)
+
+**KM-Mannschaften: Bearbeiten nach einer automatischen Generierung**
+
+- **Sportleiter: Schützen tauschen funktioniert wieder**: Nach „KI generieren“ ließ sich eine Mannschaft oft nicht mehr ändern. Die Seite prüfte beim Hinzufügen mit eigenen, stark vereinfachten Altersklassen-Regeln, der Generator aber mit den echten Mannschaftsregeln. Dadurch wurde z. B. in einem Team „Herren III, IV, IV“ ein gerade entfernter Schütze nicht mehr zum Hinzufügen angeboten, und gemischte Gruppen wie „Senioren I–II“ ließen sich nicht ergänzen. Jetzt gelten beim Bearbeiten dieselben Regeln wie beim Generieren
+- **Klare Hinweise statt stummer Klicks**: Ist eine Mannschaft mit 3 Schützen voll, steht dort „Entferne zuerst einen Schützen“ (vorher passierte beim Klick nichts). Passen gemeldete Schützen nicht zur Mannschaft, steht darunter, wie viele und wer (andere Altersklasse oder Gruppe). Die Liste war außerdem auf 10 Schützen begrenzt und zeigte Schützen anderer Vereine
+- **KM-Orga und Admin: Mannschaften verwalten**: Die Seite „Mannschaften verwalten“ zeigte alle Mannschaften nur an. Jetzt gibt es dort „Bearbeiten“ (Schützen entfernen und hinzufügen, auch aus anderen Klassen mit Warnhinweis), „🔒 Fest“ / „🔓 Lösen“, Löschen und „Neue Mannschaft“ für jeden Verein. Auch Schützen, die nicht mehr gefunden werden, lassen sich aus einer Mannschaft entfernen
+- Fehler beim Speichern nennen jetzt den Grund und setzen die Anzeige zurück
+
+---
+
 ## Version 3.4.4_w (11.12.2026)
 **Schießnachweis: Speichern bei schwachem Netz (Schießstand im Keller)**
 - **📱 Nichts geht mehr verloren**: Ein Eintrag wird zuerst auf dem Gerät gesichert und dann übertragen. Antwortet der Server nicht innerhalb von 20 Sekunden, bleibt er gesichert („Auf dem Gerät gesichert“) und wird automatisch nachgereicht, sobald wieder Netz da ist oder die App wieder geöffnet wird. Bisher drehte „Speichere …“ bei schwachem Netz endlos. In der Übersicht steht dann „X Einträge noch nicht übertragen“ mit „Jetzt übertragen“, in der Liste ein Hinweis am Eintrag

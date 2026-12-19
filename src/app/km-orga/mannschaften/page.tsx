@@ -7,13 +7,20 @@ import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { authFetch } from '@/lib/auth/authFetch';
-import { ermittleEinzelklasse } from '@/lib/utils/altersklassen';
+import { ermittleEinzelklasse, getShooterClubId } from '@/lib/utils/altersklassen';
+import { ermittleKandidaten, MANNSCHAFT_MAX_SCHUETZEN } from '@/lib/km/mannschaft-bearbeiten';
+import { useToast } from '@/hooks/use-toast';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { useKMAuth } from '@/hooks/useKMAuth';
 
 export default function KMAdminMannschaften() {
   const { hasFullAccess, loading: authLoading } = useKMAuth();
+  const { toast } = useToast();
+  const [editingTeam, setEditingTeam] = useState<string | null>(null);
+  const [neuVerein, setNeuVerein] = useState('');
+  const [neuDisziplin, setNeuDisziplin] = useState('');
+  const [speichert, setSpeichert] = useState(false);
   const [mannschaften, setMannschaften] = useState<any[]>([]);
   const [schuetzen, setSchuetzen] = useState<any[]>([]);
   const [disziplinen, setDisziplinen] = useState<any[]>([]);
@@ -180,6 +187,60 @@ export default function KMAdminMannschaften() {
     return true;
   });
 
+  const anfrage = async (url: string, init: RequestInit): Promise<{ ok: boolean; fehler?: string }> => {
+    try {
+      const response = await authFetch(url, { ...init, headers: { 'Content-Type': 'application/json' } });
+      const result = await response.json().catch(() => ({}));
+      return response.ok ? { ok: true } : { ok: false, fehler: result?.error || 'Das hat nicht geklappt.' };
+    } catch {
+      return { ok: false, fehler: 'Keine Verbindung. Bitte später erneut versuchen.' };
+    }
+  };
+
+  const updateMannschaft = async (mannschaftId: string, neueIds: string[]) => {
+    const vorher = mannschaften;
+    setMannschaften(prev => prev.map(m => (m.id === mannschaftId ? { ...m, schuetzenIds: neueIds } : m)));
+    const r = await anfrage(`/api/km/mannschaften/${mannschaftId}`, { method: 'PUT', body: JSON.stringify({ schuetzenIds: neueIds }) });
+    if (r.ok) toast({ title: '✅ Gespeichert', description: 'Mannschaft aktualisiert' });
+    else {
+      setMannschaften(vorher);
+      toast({ title: 'Nicht gespeichert', description: r.fehler, variant: 'destructive' });
+    }
+  };
+
+  const toggleFest = async (m: any) => {
+    const neu = !m.fixiert;
+    const r = await anfrage(`/api/km/mannschaften/${m.id}`, { method: 'PUT', body: JSON.stringify({ fixiert: neu }) });
+    if (r.ok) {
+      setMannschaften(prev => prev.map(x => (x.id === m.id ? { ...x, fixiert: neu } : x)));
+      toast({ title: neu ? 'Mannschaft fixiert' : 'Fixierung aufgehoben', description: neu ? 'Beim Generieren bleibt diese Mannschaft unverändert.' : 'Diese Mannschaft wird beim nächsten Generieren wieder neu zusammengestellt.' });
+    } else toast({ title: 'Nicht gespeichert', description: r.fehler, variant: 'destructive' });
+  };
+
+  const loescheMannschaft = async (m: any, name: string) => {
+    if (!window.confirm(m.fixiert ? `${name} ist FEST. Wirklich löschen?` : `${name} wirklich löschen?`)) return;
+    const r = await anfrage(`/api/km/mannschaften/${m.id}`, { method: 'DELETE' });
+    if (r.ok) {
+      setMannschaften(prev => prev.filter(x => x.id !== m.id));
+      if (editingTeam === m.id) setEditingTeam(null);
+      toast({ title: 'Gelöscht', description: 'Mannschaft gelöscht' });
+    } else toast({ title: 'Nicht gelöscht', description: r.fehler, variant: 'destructive' });
+  };
+
+  const legeMannschaftAn = async () => {
+    if (!neuVerein || !neuDisziplin || !selectedSaison || speichert) return;
+    setSpeichert(true);
+    const r = await anfrage('/api/km/mannschaften', {
+      method: 'POST',
+      body: JSON.stringify({ vereinId: neuVerein, disziplinId: neuDisziplin, wettkampfklassen: ['Unbekannt'], schuetzenIds: [], name: 'Neue Mannschaft', saison: selectedSaison }),
+    });
+    setSpeichert(false);
+    if (r.ok) {
+      toast({ title: 'Mannschaft angelegt', description: 'Die leere Mannschaft ist da. Mit „Bearbeiten“ Schützen hinzufügen.' });
+      await loadData();
+    } else toast({ title: 'Nicht angelegt', description: r.fehler, variant: 'destructive' });
+  };
+
   if (ladeFehler && !loading) {
     return (
       <div className="container py-8 max-w-6xl mx-auto">
@@ -326,25 +387,84 @@ export default function KMAdminMannschaften() {
                                 })()}
                               </div>
                             </div>
+                            <div className="flex gap-2 flex-wrap justify-end">
+                              {mannschaft.fixiert && <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 self-center">🔒 Fest</span>}
+                              <Button size="sm" variant="outline" title="Fest: wird beim Generieren nicht verändert oder gelöscht" onClick={() => toggleFest(mannschaft)}>
+                                {mannschaft.fixiert ? '🔓 Lösen' : '🔒 Fest'}
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => setEditingTeam(editingTeam === mannschaft.id ? null : mannschaft.id)}>
+                                {editingTeam === mannschaft.id ? 'Fertig' : 'Bearbeiten'}
+                              </Button>
+                              <Button size="sm" variant="destructive" aria-label="Mannschaft löschen" onClick={() => loescheMannschaft(mannschaft, `${verein?.name || 'Mannschaft'} - ${disziplin?.name || ''}`)}>
+                                🗑️
+                              </Button>
+                            </div>
                           </div>
 
                           <div className="space-y-2">
-                            {teamSchuetzen.map((schuetze: any) => (
-                              <div key={schuetze?.id} className="flex items-center justify-between p-2 bg-gray-50 rounded">
+                            {mannschaft.schuetzenIds.map((sid: string) => {
+                              const schuetze: any = schuetzen.find(s => s.id === sid);
+                              return (
+                              <div key={sid} className="flex items-center justify-between p-2 bg-gray-50 rounded">
                                 <div>
-                                  <span>
-                                    {schuetze?.firstName && schuetze?.lastName 
-                                      ? `${schuetze.firstName} ${schuetze.lastName}`
-                                      : schuetze?.name || 'Unbekannt'
-                                    } ({schuetze?.birthYear}, {schuetze?.gender === 'male' ? 'm' : schuetze?.gender === 'female' ? 'w' : '?'})
-                                  </span>
-                                  <div className="text-xs text-blue-600">
-                                    AK: {getAltersklasseForSchuetze(schuetze, disziplin)}
-                                  </div>
+                                  {schuetze ? (
+                                    <>
+                                      <span>
+                                        {schuetze.firstName && schuetze.lastName ? `${schuetze.firstName} ${schuetze.lastName}` : schuetze.name || 'Unbekannt'} ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : schuetze.gender === 'female' ? 'w' : '?'})
+                                      </span>
+                                      <div className="text-xs text-blue-600">AK: {getAltersklasseForSchuetze(schuetze, disziplin)}</div>
+                                    </>
+                                  ) : (
+                                    <span className="text-red-600 text-sm">Schütze nicht gefunden (ID {sid})</span>
+                                  )}
                                 </div>
+                                {editingTeam === mannschaft.id && (
+                                  <Button size="sm" variant="destructive" onClick={() => updateMannschaft(mannschaft.id, mannschaft.schuetzenIds.filter((x: string) => x !== sid))}>
+                                    Entfernen
+                                  </Button>
+                                )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
+
+                          {editingTeam === mannschaft.id && (() => {
+                            const voll = mannschaft.schuetzenIds.length >= MANNSCHAFT_MAX_SCHUETZEN;
+                            const { passend, andereKlasse } = ermittleKandidaten({
+                              mannschaft,
+                              mannschaften,
+                              schuetzen,
+                              meldungen,
+                              spoNummer: disziplin?.spoNummer,
+                              klasseVon: (s: any) => getAltersklasseForSchuetze(s, disziplin),
+                              vereinVon: (s: any) => getShooterClubId(s),
+                            });
+                            // KM-Orga/Admin: auch andere Klassen möglich, mit Hinweis
+                            const anbieten = [...passend, ...andereKlasse];
+                            return (
+                              <div className="mt-4 p-3 bg-blue-50 rounded">
+                                <h4 className="font-medium mb-2">Schütze hinzufügen:</h4>
+                                {voll ? (
+                                  <p className="text-sm text-gray-700">Die Mannschaft ist mit {MANNSCHAFT_MAX_SCHUETZEN} Schützen voll. Entferne zuerst einen Schützen.</p>
+                                ) : (
+                                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                                    {anbieten.map((s: any) => (
+                                      <button key={s.id} className="block w-full text-left p-2 hover:bg-blue-100 rounded text-sm" onClick={() => updateMannschaft(mannschaft.id, [...mannschaft.schuetzenIds, s.id])}>
+                                        <span>{s.firstName && s.lastName ? `${s.firstName} ${s.lastName}` : s.name || 'Unbekannt'} ({s.birthYear}, {s.gender === 'male' ? 'm' : 'w'})</span>
+                                        <div className="text-xs text-gray-500">
+                                          AK: {getAltersklasseForSchuetze(s, disziplin)}
+                                          {andereKlasse.some((a: any) => a.id === s.id) && <span className="ml-2 text-orange-600">⚠ andere Klasse als im Team</span>}
+                                        </div>
+                                      </button>
+                                    ))}
+                                    {anbieten.length === 0 && (
+                                      <div className="text-xs text-gray-600 p-2">Kein weiterer Schütze verfügbar. Es werden nur Schützen dieses Vereins angeboten, die für diese Disziplin gemeldet und in keiner anderen Mannschaft dieser Disziplin sind.</div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })
@@ -354,7 +474,24 @@ export default function KMAdminMannschaften() {
             </Card>
           </div>
 
-          <div>
+          <div className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>➕ Neue Mannschaft</CardTitle>
+                <CardDescription>Leere Mannschaft für einen Verein anlegen, danach mit „Bearbeiten“ Schützen hinzufügen.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <select value={neuVerein} onChange={(e) => setNeuVerein(e.target.value)} className="w-full border rounded px-3 py-2" aria-label="Verein">
+                  <option value="">Verein wählen …</option>
+                  {[...clubs].sort((x, y) => String(x.name).localeCompare(String(y.name), 'de')).map(c => <option key={c.id} value={c.id}>{String(c.name || '').replace(/\s+/g, ' ')}</option>)}
+                </select>
+                <select value={neuDisziplin} onChange={(e) => setNeuDisziplin(e.target.value)} className="w-full border rounded px-3 py-2" aria-label="Disziplin">
+                  <option value="">Disziplin wählen …</option>
+                  {[...disziplinen].sort((x, y) => (parseFloat(x.spoNummer || '0') || 0) - (parseFloat(y.spoNummer || '0') || 0)).map(d => <option key={d.id} value={d.id}>{d.spoNummer ? `${d.spoNummer} - ` : ''}{d.name}</option>)}
+                </select>
+                <Button onClick={legeMannschaftAn} disabled={!neuVerein || !neuDisziplin || speichert} className="w-full">Mannschaft anlegen</Button>
+              </CardContent>
+            </Card>
             <Card>
               <CardHeader>
                 <CardTitle>📊 Statistiken</CardTitle>
