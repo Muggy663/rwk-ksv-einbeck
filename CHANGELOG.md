@@ -35,7 +35,7 @@ Großes Update für die Kreismeisterschaft (KM), die Mitgliederverwaltung und di
 **Mitglieder**
 - **Mitcom-Import mit Bestätigung**: Vorab siehst du pro Mitglied alle Abweichungen (alt → neu), entscheidest je Feld „übernehmen“ oder „überspringen“ und bestätigst gelöschte Mitglieder und unklare Zuordnungen einzeln. Zuordnung nach Name und Geburtsjahr, gleichnamige Mitglieder werden nicht mehr vermischt. Ohne Vereinsnummer ist der Import für Sportleiter gesperrt. Geburtsjahre ab 2020 (Kinder) werden nicht mehr abgelehnt
 - **KM-Altersklassen in der Liste** (Freihand und Auflage für die aktive Saison) statt der RWK-Berechnung
-- **Rechte**: Sportleiter bearbeiten nur Vereine, in denen sie ausdrücklich Sportleiter sind. Mannschaftsführer tragen nur RWK-Ergebnisse ein
+- **Rechte**: Sportleiter bearbeiten nur Vereine, in denen sie ausdrücklich Sportleiter sind. Mannschaftsführer tragen nur RWK-Ergebnisse ein. Sie sehen im Dashboard nur RWK und Schießnachweis (keine Kacheln für Mitglieder und Kreismeisterschaft), und der Rundgang im RWK-Bereich erwähnt für sie keine Mitgliederpflege mehr
 
 ---
 

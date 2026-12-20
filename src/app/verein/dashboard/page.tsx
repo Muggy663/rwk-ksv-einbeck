@@ -16,6 +16,7 @@ import { useVereinAuth } from '@/app/verein/layout';
 import { useAuthContext } from '@/components/auth/AuthContext';
 import { InteractiveGuide } from '@/components/onboarding/InteractiveGuide';
 import { BackButton } from '@/components/ui/back-button';
+import { getMemberPermissions } from '@/lib/permissions/memberPermissions';
 
 export default function VereinDashboardPage() {
   const { user } = useAuth();
@@ -25,11 +26,15 @@ export default function VereinDashboardPage() {
   const [clubsLadeFehler, setClubsLadeFehler] = useState(false);
   const [allClubsGlobal, setAllClubsGlobal] = useState<Array<{ id: string; name?: string; [key: string]: any }>>([]);
 
-  const onboardingSteps = [
+  // Mannschaftsführer pflegen keine Mitglieder: den Teil im Rundgang nur zeigen, wer das darf
+  const darfMitglieder = getMemberPermissions(userAppPermissions, user?.email).canViewMembers;
+  const alleSchritte = [
     {
       id: 'welcome',
       title: 'Willkommen im RWK-Dashboard! 🎯',
-      description: 'Hier verwaltest du alles für deinen Verein: Mannschaften erstellen, Mitglieder pflegen und Wettkampfergebnisse eintragen.',
+      description: darfMitglieder
+        ? 'Hier verwaltest du alles für deinen Verein: Mannschaften erstellen, Mitglieder pflegen und Wettkampfergebnisse eintragen.'
+        : 'Hier siehst du die Mannschaften deines Vereins und trägst die Wettkampfergebnisse ein.',
       icon: <Sparkles className="h-6 w-6 text-purple-600" />,
       example: 'Jeder Funktionsbereich hat eine eigene Kachel mit eigener Farbe – von Mannschaften bis Passwort-Änderung.',
       tips: [
@@ -99,6 +104,8 @@ export default function VereinDashboardPage() {
       ]
     }
   ];
+
+  const onboardingSteps = alleSchritte.filter(s => s.id !== 'shooters' || darfMitglieder);
 
   const startGuide = () => setShowGuide(true);
   const completeGuide = () => setShowGuide(false);
