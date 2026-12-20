@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertTriangle, ArrowLeft, Check, Eye, EyeOff } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg } from '@/lib/ui/rueckmeldung';
 
 const passwordChangeSchema = z.object({
   currentPassword: z.string({ required_error: "Aktuelles Passwort ist erforderlich." }).min(6, { message: "Aktuelles Passwort muss mindestens 6 Zeichen lang sein." }),
@@ -66,10 +67,7 @@ export function PasswordChangeForm() {
         await changePassword(data.currentPassword, data.newPassword);
         setIsSuccess(true);
         reset();
-        toast({
-          title: "Passwort geändert",
-          description: "Ihr Passwort wurde erfolgreich geändert."
-        });
+        toast(erfolg('Passwort geändert', 'Dein neues Passwort gilt ab sofort.'));
         
         // Nach 2 Sekunden zur Startseite zurückkehren
         setTimeout(() => {

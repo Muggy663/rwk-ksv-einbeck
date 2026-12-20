@@ -13,18 +13,30 @@ import {
 import { AdminStats } from '@/components/admin/AdminStats';
 import { LoginMonitor } from '@/components/admin/LoginMonitor';
 import { BackButton } from '@/components/ui/back-button';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
 function BulkVerifyButton() {
   const [loading, setLoading] = React.useState(false);
   const [done, setDone] = React.useState<number | null>(null);
+  const { toast } = useToast();
   const handleClick = async () => {
     setLoading(true);
     try {
       const { authFetch } = await import('@/lib/auth/authFetch');
       const res = await authFetch('/api/admin/verify-existing-users?confirm=true', { method: 'POST' });
-      const data = await res.json();
-      setDone(data.updated ?? 0);
-    } catch (e) { setDone(-1); } finally { setLoading(false); }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setDone(-1);
+        toast(fehler('Verifizieren nicht geklappt', grundAus(data), 'Bitte versuche es noch einmal.'));
+        return;
+      }
+      setDone(data?.updated ?? 0);
+      toast(erfolg('Nutzer verifiziert', `${anzahlText(data?.updated ?? 0, 'Nutzer wurde', 'Nutzer wurden')} als verifiziert markiert.`));
+    } catch (e) {
+      setDone(-1);
+      toast(fehler('Verifizieren nicht geklappt', grundAus(e), 'Bitte prüfe deine Verbindung und versuche es noch einmal.'));
+    } finally { setLoading(false); }
   };
   if (done !== null) return <p className="text-xs text-green-600 font-medium">{done >= 0 ? done + ' User als verifiziert markiert' : 'Fehler'}</p>;
   return <Button variant="outline" className="w-full text-xs" onClick={handleClick} disabled={loading}>{loading ? 'Laeuft...' : 'Bestehende User verifizieren'}</Button>;

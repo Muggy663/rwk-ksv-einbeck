@@ -9,6 +9,8 @@ import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { secureLogger } from '@/lib/utils/secure-logger';
 import { getServerMemberPermissions } from '../route';
 import { isClubAllowed } from '@/lib/permissions/memberPermissions';
+import { istGueltigesGeburtsjahr, geburtsjahrHinweis, normalisiereName } from '@/lib/members/stammdaten';
+import { aktualisiereAltersklassenFuerSchuetze } from '@/lib/km/altersklasse-aktualisieren';
 
 const SHOOTERS = 'shooters';
 
@@ -76,7 +78,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const update: Record<string, any> = {};
 
     for (const field of EDITABLE_STRING_FIELDS) {
-      if (field in body) update[field] = str(body[field]);
+      if (field in body) {
+        update[field] = field === 'firstName' || field === 'lastName' ? normalisiereName(body[field]) : str(body[field]);
+      }
     }
 
     // Vereinswechsel: auch der Ziel-Verein muss erlaubt sein.
@@ -104,8 +108,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         update.birthYear = FieldValue.delete();
       } else {
         const by = Number(body.birthYear);
-        if (isNaN(by) || by < 1900 || by > 2100) {
-          return NextResponse.json({ success: false, error: 'Ungültiges Geburtsjahr' }, { status: 400 });
+        if (!istGueltigesGeburtsjahr(by)) {
+          return NextResponse.json({ success: false, error: `Ungültiges Geburtsjahr. ${geburtsjahrHinweis()}` }, { status: 400 });
         }
         update.birthYear = by;
       }
@@ -118,11 +122,44 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       update.name = `${newFirst || ''} ${newLast || ''}`.trim();
     }
 
+    // Ausdrückliche Wiederaktivierung eines gelöschten Mitglieds (z. B. beim Mitcom-Import).
+    // Es kommt nicht automatisch in frühere Mannschaften zurück.
+    if (body.reaktivieren === true && existing.isActive === false) {
+      update.isActive = true;
+      update.deletedAt = FieldValue.delete();
+      update.deletedBy = FieldValue.delete();
+      update.reactivatedAt = FieldValue.serverTimestamp();
+    }
+
     update.updatedAt = FieldValue.serverTimestamp();
 
     await ref.update(update);
+
+    // Hat sich Geburtsjahr oder Geschlecht wirklich geändert? Dann KM-Altersklassen nachziehen.
+    const birthYearGeaendert =
+      'birthYear' in update &&
+      (existing.birthYear ?? null) !== (typeof update.birthYear === 'number' ? update.birthYear : null);
+    const genderGeaendert = 'gender' in update && (existing.gender || 'unknown') !== update.gender;
+    let altersklassen: { geaendert: number; teamsBetroffen: { teamId: string; name: string }[] } | undefined;
+    if (birthYearGeaendert || genderGeaendert) {
+      try {
+        altersklassen = await aktualisiereAltersklassenFuerSchuetze(id);
+      } catch (e) {
+        // Die Funktion soll nie werfen. Falls doch: Speichern war erfolgreich, nur melden.
+        secureLogger.error(
+          'Altersklassen-Aktualisierung fehlgeschlagen',
+          e instanceof Error ? e : undefined,
+          'api/members/[id]'
+        );
+      }
+    }
+
     const fresh = await ref.get();
-    return NextResponse.json({ success: true, data: { id, ...(fresh.data() as any) } });
+    return NextResponse.json({
+      success: true,
+      data: { id, ...(fresh.data() as any) },
+      ...(altersklassen ? { altersklassen: { geaendert: altersklassen.geaendert, teamsBetroffen: altersklassen.teamsBetroffen } } : {}),
+    });
   } catch (error) {
     secureLogger.error(
       'PATCH /api/members/[id] fehlgeschlagen',

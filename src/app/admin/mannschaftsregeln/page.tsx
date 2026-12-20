@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { ArrowLeft, Plus, Trash2, Save } from 'lucide-react';
 import { authFetch } from '@/lib/auth/authFetch';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function MannschaftsregelnAdmin() {
   const { toast } = useToast();
   const [regeln, setRegeln] = useState<{
@@ -45,6 +46,7 @@ export default function MannschaftsregelnAdmin() {
       }
     } catch (error) {
       logError('Fehler beim Laden:', error);
+      toast(fehler('Regeln nicht geladen', grundAus(error), 'Es werden Standardwerte angezeigt. Speichere erst, wenn du die Seite neu geladen hast.'));
       setRegeln(createDefaultRegeln());
     } finally {
       setLoading(false);
@@ -73,12 +75,13 @@ export default function MannschaftsregelnAdmin() {
       });
 
       if (response.ok) {
-        toast({ title: 'Erfolg', description: 'Mannschaftsregeln gespeichert' });
+        toast(erfolg('Mannschaftsregeln gespeichert', 'Die Regeln gelten ab sofort.'));
       } else {
-        throw new Error('Speichern fehlgeschlagen');
+        const body = await response.json().catch(() => null);
+        throw new Error(grundAus(body, 'Speichern fehlgeschlagen'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Regeln konnten nicht gespeichert werden', variant: 'destructive' });
+      toast(fehler('Regeln nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 

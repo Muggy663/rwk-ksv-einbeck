@@ -22,6 +22,7 @@ import { buildShooterIndex, matchMember } from '@/lib/utils/mitglieder-import-ma
 import type { Club } from '@/types/rwk';
 import * as XLSX from 'xlsx';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 function excelDateToYear(value: number | string | null | undefined): number | null {
   if (!value) return null;
   if (typeof value === 'number' && value > 10000) {
@@ -147,6 +148,7 @@ export default function AdminMitgliederImportPage() {
       } catch (loadErr) {
         logError('Import: Serverdaten konnten nicht geladen werden:', loadErr);
         setDatenLadeFehler(ladeFehlerText(loadErr));
+        toast(fehler('Vereinsdaten nicht geladen', grundAus(loadErr), 'Der Import ist gesperrt. Bitte versuche es noch einmal.'));
         return;
       }
       // Vereinsnummer des gewählten Vereins (z.B. "08-017")
@@ -272,7 +274,7 @@ export default function AdminMitgliederImportPage() {
       setStep('preview');
     } catch (err) {
       logError('Excel-Parse-Fehler:', err);
-      toast({ title: 'Fehler beim Lesen', description: 'Die Datei konnte nicht gelesen werden.', variant: 'destructive' });
+      toast(fehler('Datei nicht gelesen', grundAus(err), 'Bitte nimm die originale Mitcom-Excel.'));
     } finally {
       setIsParsing(false);
     }
@@ -389,6 +391,11 @@ export default function AdminMitgliederImportPage() {
       result.errors.push(`Import abgebrochen: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setImportResult(result);
+      if (result.errors.length > 0) {
+        toast(fehler('Import nicht vollständig', `${anzahlText(result.updated + result.created, 'Mitglied', 'Mitglieder')} gespeichert (${result.created} neu, ${result.updated} aktualisiert), ${anzahlText(result.errors.length, 'Fehler', 'Fehler')}.`, 'Details stehen unten im Ergebnis.'));
+      } else {
+        toast(erfolg('Import fertig', `${anzahlText(result.created, 'Mitglied', 'Mitglieder')} neu angelegt, ${result.updated} aktualisiert, ${result.skipped} übersprungen.`));
+      }
       // Ergebnis immer anzeigen. Eine Wiederholung erfolgt über "Neuen Import starten" (gleicht neu gegen den Server ab, keine Duplikate)
       setStep('done');
       setIsImporting(false);

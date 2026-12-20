@@ -31,6 +31,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import {
@@ -43,8 +44,10 @@ import {
   Search,
   Loader2,
 } from 'lucide-react';
-import { calculateAgeClass } from '@/types/rwk';
 import type { MemberPermissions } from '@/lib/permissions/memberPermissions';
+import type { KmAltersklasse } from '@/lib/utils/altersklassen';
+import { aktivesSaisonJahr, berechneKmAltersklassen } from '@/lib/members/km-altersklasse';
+import { istGueltigesGeburtsjahr, geburtsjahrHinweis } from '@/lib/members/stammdaten';
 
 interface MemberListProps {
   permissions: MemberPermissions;
@@ -109,12 +112,6 @@ function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   );
 }
 
-// Sportjahr: ab 1. Juli gilt das Folgejahr.
-function currentSportjahr(): number {
-  const now = new Date();
-  return now.getMonth() >= 6 ? now.getFullYear() + 1 : now.getFullYear();
-}
-
 async function getToken(): Promise<string | null> {
   const { auth } = await import('@/lib/firebase/config');
   // Auf Firebase-Auth-Initialisierung warten, falls currentUser beim ersten
@@ -136,11 +133,14 @@ async function getToken(): Promise<string | null> {
 
 export function MemberList({ permissions, activeClubId, defaultClubId }: MemberListProps) {
   const { toast } = useToast();
-  const sportjahr = currentSportjahr();
 
   const [members, setMembers] = useState<Member[]>([]);
   const [clubs, setClubs] = useState<ClubOption[]>([]);
   const [loading, setLoading] = useState(true);
+  // KM-Altersklassen: Tabelle (km_altersklassen) und Jahr der aktiven KM-Saison.
+  const [kmKlassen, setKmKlassen] = useState<KmAltersklasse[] | null>(null);
+  const [kmSaisonJahr, setKmSaisonJahr] = useState<number | null>(null);
+  const [kmLadeStatus, setKmLadeStatus] = useState<'laden' | 'ok' | 'fehler'>('laden');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortField, setSortField] = useState<string>('lastName');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
@@ -191,11 +191,7 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       }
       setMembers(json.data as Member[]);
     } catch (error: any) {
-      toast({
-        title: 'Fehler',
-        description: error?.message || 'Mitglieder konnten nicht geladen werden',
-        variant: 'destructive',
-      });
+      toast(fehler('Mitglieder nicht geladen', grundAus(error?.message, 'Mitglieder konnten nicht geladen werden.'), 'Bitte lade die Seite neu.'));
       setMembers([]);
     } finally {
       setLoading(false);
@@ -205,6 +201,40 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
   useEffect(() => {
     loadMembers();
   }, [loadMembers]);
+
+  // KM-Altersklassen und aktive KM-Saison laden (öffentliche Leseaufrufe der KM-API).
+  useEffect(() => {
+    let abgebrochen = false;
+    (async () => {
+      try {
+        const [klassenRes, saisonRes] = await Promise.all([
+          fetch('/api/km/altersklassen'),
+          fetch('/api/km/saisons', { cache: 'no-store' }),
+        ]);
+        const klassenJson = await klassenRes.json();
+        const saisonJson = await saisonRes.json();
+        if (abgebrochen) return;
+        const klassen = klassenJson?.data;
+        if (!klassenRes.ok || !klassenJson?.success || !Array.isArray(klassen) || klassen.length === 0) {
+          throw new Error('Altersklassen nicht geladen');
+        }
+        if (!saisonRes.ok || !saisonJson?.success || !Array.isArray(saisonJson.data)) {
+          throw new Error('Saisons nicht geladen');
+        }
+        setKmKlassen(klassen as KmAltersklasse[]);
+        setKmSaisonJahr(aktivesSaisonJahr(saisonJson.data));
+        setKmLadeStatus('ok');
+      } catch {
+        if (abgebrochen) return;
+        setKmKlassen(null);
+        setKmSaisonJahr(null);
+        setKmLadeStatus('fehler');
+      }
+    })();
+    return () => {
+      abgebrochen = true;
+    };
+  }, []);
 
   // Vereins-Optionen fürs Formular je nach Rechten.
   const clubOptions = useMemo(() => {
@@ -250,17 +280,30 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
     return sorted;
   }, [members, searchTerm, sortField, sortDirection, clubName]);
 
+  // KM-Altersklasse für Freihand und Auflage (Saisonjahr der aktiven KM-Saison).
   const ageClasses = useCallback(
     (m: Member) => {
-      if (!m.birthYear || !m.gender || m.gender === 'unknown') return { auflage: '—', freihand: '—' };
-      const g = m.gender as 'male' | 'female';
-      return {
-        auflage: calculateAgeClass(m.birthYear, g, sportjahr, 'auflage'),
-        freihand: calculateAgeClass(m.birthYear, g, sportjahr, 'freihand'),
-      };
+      if (kmLadeStatus === 'laden') return { auflage: '…', freihand: '…' };
+      if (kmLadeStatus === 'fehler' || !kmKlassen) {
+        return { auflage: 'Altersklasse nicht verfügbar', freihand: 'Altersklasse nicht verfügbar' };
+      }
+      if (kmSaisonJahr === null) {
+        return { auflage: 'keine aktive KM-Saison', freihand: 'keine aktive KM-Saison' };
+      }
+      return berechneKmAltersklassen(m, kmKlassen, kmSaisonJahr);
     },
-    [sportjahr]
+    [kmLadeStatus, kmKlassen, kmSaisonJahr]
   );
+
+  // Erklärung unter der Liste
+  const altersklassenHinweis =
+    kmLadeStatus === 'fehler'
+      ? 'Die KM-Altersklassen konnten nicht geladen werden. Deshalb wird keine Altersklasse angezeigt. Bitte lade die Seite später neu.'
+      : kmLadeStatus === 'ok' && kmSaisonJahr === null
+        ? 'Es gibt keine aktive KM-Saison. Deshalb wird keine Altersklasse berechnet.'
+        : kmLadeStatus === 'ok'
+          ? `KM-Altersklassen für die Saison ${kmSaisonJahr}`
+          : '';
 
   // ---- Formular öffnen ----
   const openNew = () => {
@@ -298,6 +341,10 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       toast({ title: 'Pflichtfeld', description: 'Vor- und Nachname sind erforderlich.', variant: 'destructive' });
       return;
     }
+    if (form.birthYear !== '' && !istGueltigesGeburtsjahr(Number(form.birthYear))) {
+      toast({ title: 'Geburtsjahr prüfen', description: geburtsjahrHinweis(), variant: 'destructive' });
+      return;
+    }
     if (!form.clubId) {
       toast({ title: 'Pflichtfeld', description: 'Bitte einen Verein auswählen.', variant: 'destructive' });
       return;
@@ -332,14 +379,32 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Speichern fehlgeschlagen');
 
-      toast({
-        title: formMode === 'new' ? 'Mitglied angelegt' : 'Mitglied aktualisiert',
-        description: `${payload.firstName} ${payload.lastName}`,
-      });
+      const memberName = `${payload.firstName} ${payload.lastName}`;
+      const vereinsName = clubs.find((cl) => cl.id === form.clubId)?.name;
+      toast(
+        formMode === 'new'
+          ? erfolg('Mitglied angelegt', `${memberName}${vereinsName ? ` ist jetzt im Verein ${vereinsName} eingetragen.` : ' ist jetzt eingetragen.'}`)
+          : erfolg('Mitglied gespeichert', `Die Änderungen an ${memberName} sind gespeichert.`)
+      );
+      // Hinweise zur KM-Altersklasse (kommen nur, wenn Geburtsjahr oder Geschlecht geändert wurde)
+      const ak = json.altersklassen as { geaendert?: number; teamsBetroffen?: { teamId: string; name: string }[] } | undefined;
+      if (ak && (ak.geaendert || 0) > 0) {
+        toast({
+          title: 'KM-Altersklasse angepasst',
+          description: `Die KM-Altersklasse von ${memberName} wurde in ${ak.geaendert} Meldung(en) angepasst.`,
+        });
+      }
+      for (const t of ak?.teamsBetroffen ?? []) {
+        toast({
+          title: 'Bitte prüfen',
+          description: `Achtung: ${memberName} passt jetzt nicht mehr zur Mannschaft ${t.name}. Bitte in der Mannschaftsverwaltung prüfen.`,
+          variant: 'destructive',
+        });
+      }
       setIsFormOpen(false);
       await loadMembers();
     } catch (error: any) {
-      toast({ title: 'Fehler', description: error?.message || 'Speichern fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Mitglied nicht gespeichert', grundAus(error?.message, 'Speichern fehlgeschlagen.'), 'Bitte prüfe deine Eingaben und versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -357,11 +422,11 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Löschen fehlgeschlagen');
-      toast({ title: 'Mitglied entfernt', description: memberToDelete.name || 'Mitglied wurde deaktiviert.' });
+      toast(erfolg('Mitglied entfernt', `${memberToDelete.name || 'Das Mitglied'} wurde aus der Liste entfernt.`));
       setMemberToDelete(null);
       await loadMembers();
     } catch (error: any) {
-      toast({ title: 'Fehler', description: error?.message || 'Löschen fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Mitglied nicht entfernt', grundAus(error?.message, 'Löschen fehlgeschlagen.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsDeleting(false);
     }
@@ -436,8 +501,8 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                   <th className="cursor-pointer px-3 py-2 text-left" onClick={() => handleSort('clubName')}>
                     <span className="inline-flex items-center gap-1">Verein {sortIcon('clubName')}</span>
                   </th>
-                  <th className="px-3 py-2 text-left">AK Auflage</th>
-                  <th className="px-3 py-2 text-left">AK Freihand</th>
+                  <th className="px-3 py-2 text-left">KM-AK Freihand</th>
+                  <th className="px-3 py-2 text-left">KM-AK Auflage</th>
                   <th className="px-3 py-2 text-left">E-Mail</th>
                   <th className="px-3 py-2 text-left">Telefon</th>
                   <th className="px-3 py-2 text-left">Ort</th>
@@ -454,8 +519,8 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                       <td className="px-3 py-2">{m.birthYear || '—'}</td>
                       <td className="px-3 py-2">{m.gender === 'male' ? 'm' : m.gender === 'female' ? 'w' : '—'}</td>
                       <td className="px-3 py-2">{clubName(m.clubId)}</td>
-                      <td className="px-3 py-2">{ak.auflage}</td>
                       <td className="px-3 py-2">{ak.freihand}</td>
+                      <td className="px-3 py-2">{ak.auflage}</td>
                       <td className="px-3 py-2">{m.email || '—'}</td>
                       <td className="px-3 py-2">{m.telefon || m.mobil || m.phone || '—'}</td>
                       <td className="px-3 py-2">{m.ort ? `${m.plz || ''} ${m.ort}`.trim() : '—'}</td>
@@ -523,13 +588,9 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                           {m.mitgliedsnummer || '—'}
                         </div>
                       )}
-                      <div>
-                        <span className="text-muted-foreground">AK Auflage: </span>
-                        {ak.auflage}
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground">AK Freihand: </span>
-                        {ak.freihand}
+                      <div className="col-span-2">
+                        <span className="text-muted-foreground">KM-Altersklasse: </span>
+                        Freihand: {ak.freihand} · Auflage: {ak.auflage}
                       </div>
                     </div>
                   </CardContent>
@@ -540,7 +601,7 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
 
           <p className="text-xs text-muted-foreground">
             {filteredSorted.length} {filteredSorted.length === 1 ? 'Mitglied' : 'Mitglieder'}
-            {` · Altersklassen für Sportjahr ${sportjahr}`}
+            {altersklassenHinweis ? ` · ${altersklassenHinweis}` : ''}
           </p>
         </>
       )}
@@ -551,7 +612,9 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
           <DialogHeader>
             <DialogTitle>{formMode === 'new' ? 'Mitglied anlegen' : 'Mitglied bearbeiten'}</DialogTitle>
             <DialogDescription>
-              Die Änderung gilt zentral für RWK und Kreismeisterschaft.
+              Name, Geburtsjahr und die übrigen Stammdaten gelten für RWK und Kreismeisterschaft gemeinsam.
+              Ändern sich Geburtsjahr oder Geschlecht, wird die KM-Altersklasse in den bestehenden Meldungen
+              der aktiven KM-Saisons angepasst. Meldungen aus anderen Saisons behalten ihre gespeicherte Altersklasse.
             </DialogDescription>
           </DialogHeader>
 
@@ -684,9 +747,10 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
           <AlertDialogHeader>
             <AlertDialogTitle>Mitglied entfernen?</AlertDialogTitle>
             <AlertDialogDescription>
-              {memberToDelete?.name || 'Dieses Mitglied'} wird deaktiviert und aus allen aktiven
-              Mannschaften (RWK und KM) entfernt. Bereits erfasste Ergebnisse und Meldungen bleiben
-              erhalten. Der Vorgang wird protokolliert.
+              {memberToDelete?.name || 'Dieses Mitglied'} wird deaktiviert und aus allen RWK-Mannschaften
+              und KM-Mannschaften entfernt, in denen es eingetragen ist. Bereits erfasste Ergebnisse und
+              Meldungen bleiben erhalten. Wird das Mitglied später wieder aktiviert, kommt es nicht
+              automatisch zurück in die Mannschaften. Der Vorgang wird protokolliert.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

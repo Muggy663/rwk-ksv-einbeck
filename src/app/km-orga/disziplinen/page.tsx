@@ -7,12 +7,14 @@ import { ArrowLeft, Plus, Edit, Save, X, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
+import { antwortGrund } from '@/components/km/antwort-pruefen';
 
 interface Disziplin {
   id: string;
   name: string;
   spoNummer: string;
-  saison: string;
+  saison?: string;
   auflage: boolean;
   schusszahlen: Array<{
     schusszahl: number;
@@ -53,9 +55,11 @@ export default function DisziplinenVerwaltung() {
       if (response.ok) {
         const data = await response.json();
         setDisziplinen(data.data || []);
+      } else {
+        toast(fehler('Disziplinen nicht geladen', await antwortGrund(response), 'Bitte lade die Seite neu.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Disziplinen konnten nicht geladen werden', variant: 'destructive' });
+      toast(fehler('Disziplinen nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     } finally {
       setLoading(false);
     }
@@ -80,10 +84,12 @@ export default function DisziplinenVerwaltung() {
         loadDisziplinen();
         setEditingId(null);
         setEditData({});
-        toast({ title: '✅ Gespeichert', description: 'Kennziffer aktualisiert' });
+        toast(erfolg('Disziplin gespeichert', `Die Änderungen an "${editData.name || 'der Disziplin'}" sind gespeichert.`));
+      } else {
+        toast(fehler('Disziplin nicht gespeichert', await antwortGrund(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Disziplin nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -95,7 +101,6 @@ export default function DisziplinenVerwaltung() {
         body: JSON.stringify({
           name: 'Neue Disziplin',
           spoNummer: '1.10',
-          saison: '2026',
           auflage: false,
           schusszahlen: [
             {
@@ -110,10 +115,12 @@ export default function DisziplinenVerwaltung() {
       });
       if (response.ok) {
         loadDisziplinen();
-        toast({ title: '✅ Erstellt', description: 'Neue Disziplin erstellt - jetzt bearbeiten' });
+        toast(erfolg('Disziplin angelegt', 'Die neue Disziplin ist angelegt. Bitte ändere jetzt Namen und Werte.'));
+      } else {
+        toast(fehler('Disziplin nicht angelegt', await antwortGrund(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Erstellen fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Disziplin nicht angelegt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -126,10 +133,12 @@ export default function DisziplinenVerwaltung() {
       });
       if (response.ok) {
         loadDisziplinen();
-        toast({ title: '✅ Gelöscht', description: 'Disziplin gelöscht' });
+        toast(erfolg('Disziplin gelöscht', `"${name}" wurde entfernt.`));
+      } else {
+        toast(fehler('Disziplin nicht gelöscht', await antwortGrund(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Disziplin nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -201,9 +210,11 @@ export default function DisziplinenVerwaltung() {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="text-sm text-muted-foreground">
-                      Saison: {sanitizeText(disziplin.saison)}
-                    </div>
+                    {disziplin.saison && (
+                      <div className="text-sm text-muted-foreground">
+                        Saison: {sanitizeText(disziplin.saison)}
+                      </div>
+                    )}
                     <Button 
                       variant="outline" 
                       size="sm"

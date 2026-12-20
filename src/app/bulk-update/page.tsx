@@ -6,8 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { collection, query, where, getDocs, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
 export default function BulkUpdatePage() {
+  const { toast } = useToast();
   const [result, setResult] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -108,6 +111,11 @@ export default function BulkUpdatePage() {
         }
       }
       
+      if (errors > 0) {
+        toast(fehler('Nicht alles aktualisiert', `${anzahlText(updated, 'Mitglied', 'Mitglieder')} aktualisiert, ${anzahlText(errors, 'Fehler', 'Fehler')}, ${notFound} nicht gefunden.`, 'Details stehen im Fortschritt unten.'));
+      } else {
+        toast(erfolg('Adressen aktualisiert', `${anzahlText(updated, 'Mitglied', 'Mitglieder')} aktualisiert, ${notFound} nicht gefunden.`));
+      }
       setResult(prev => prev + '\n📊 Bulk-Update Statistik:\n');
       setResult(prev => prev + `✅ Erfolgreich aktualisiert: ${updated}\n`);
       setResult(prev => prev + `❓ Nicht gefunden: ${notFound}\n`);
@@ -117,6 +125,7 @@ export default function BulkUpdatePage() {
       
     } catch (error) {
       setResult(prev => prev + `❌ Hauptfehler: ${getErrorMessage(error)}\n`);
+      toast(fehler('Vorgang abgebrochen', grundAus(error), 'Es wurde nicht alles gespeichert. Bitte prüfe das Ergebnis unten.'));
     } finally {
       setLoading(false);
     }

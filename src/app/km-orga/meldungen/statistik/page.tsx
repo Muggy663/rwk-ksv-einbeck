@@ -18,10 +18,34 @@ export default function KMMeldungenStatistik() {
   const [clubs, setClubs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
-  const [selectedYear, setSelectedYear] = useState(2026);
+  // Jahre kommen aus den vorhandenen Saisons; Standard ist das neueste Jahr.
+  const [verfuegbareJahre, setVerfuegbareJahre] = useState<number[]>([]);
+  const [selectedYear, setSelectedYear] = useState<number | null>(null);
 
   useEffect(() => {
-    if (hasFullAccess && !authLoading) {
+    if (!hasFullAccess || authLoading) return;
+    const ladeJahre = async () => {
+      let jahre: number[] = [];
+      try {
+        const res = await fetch('/api/km/saisons');
+        if (res.ok) {
+          const data = await res.json();
+          jahre = Array.from(new Set<number>(
+            (data.data || []).map((s: any) => Number(s.jahr)).filter((j: number) => Number.isInteger(j) && j > 0)
+          )).sort((a, b) => b - a);
+        }
+      } catch (error) {
+        logWarn('Saisons konnten nicht geladen werden:', error instanceof Error ? error.message : String(error));
+      }
+      if (jahre.length === 0) jahre = [new Date().getFullYear()];
+      setVerfuegbareJahre(jahre);
+      setSelectedYear(jahre[0]);
+    };
+    ladeJahre();
+  }, [hasFullAccess, authLoading]);
+
+  useEffect(() => {
+    if (hasFullAccess && !authLoading && selectedYear !== null) {
       loadData();
     }
   }, [hasFullAccess, authLoading, selectedYear]);
@@ -169,13 +193,13 @@ export default function KMMeldungenStatistik() {
           <p className="text-muted-foreground">Übersicht über alle KM-Meldungen {selectedYear}</p>
         </div>
         <select
-          value={selectedYear}
+          value={selectedYear ?? ''}
           onChange={(e) => setSelectedYear(parseInt(e.target.value))}
           className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm font-medium"
         >
-          <option value={2026}>KM 2026</option>
-          <option value={2027}>KM 2027</option>
-          <option value={2028}>KM 2028</option>
+          {verfuegbareJahre.map(jahr => (
+            <option key={jahr} value={jahr}>KM {jahr}</option>
+          ))}
         </select>
       </div>
 

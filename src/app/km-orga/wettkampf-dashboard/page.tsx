@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Clock, Trophy, Users, Target, CheckCircle, AlertCircle, ArrowLeft } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
@@ -120,7 +121,7 @@ export default function WettkampfDashboardPage() {
         setWettkampfStatus(statusArray.sort((a, b) => a.disziplin.localeCompare(b.disziplin)));
       } catch (error) {
         logError('Fehler beim Laden:', error);
-        toast({ title: 'Fehler', description: 'Wettkampf-Status konnte nicht geladen werden.', variant: 'destructive' });
+        toast(fehlerMeldung('Wettkampf-Status nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       } finally {
         setLoading(false);
       }

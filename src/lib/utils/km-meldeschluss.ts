@@ -7,41 +7,59 @@ export interface SaisonLike {
   id?: string;
   name?: string;
   jahr?: number;
-  meldeschluss?: string; // "01.11.2025" (vollständig) oder "15.12." (Tag.Monat.)
+  meldeschluss?: string; // "01.11.2025" oder "2025-11-01" (nur vollständige Daten)
   disziplinTyp?: string;
   [key: string]: any;
 }
 
 /**
- * Parst einen Meldeschluss-String in ein Date.
- * Unterstützt "DD.MM.YYYY" und "DD.MM." (dann aktuelles Jahr).
- * Gibt null zurück, wenn kein/kein gültiger Meldeschluss vorliegt.
+ * Zerlegt einen vollständigen Meldeschluss ("TT.MM.JJJJ" oder "JJJJ-MM-TT") in Jahr, Monat, Tag.
+ * Gibt null zurück bei unvollständigen Angaben (ohne Jahr, zweistelliges Jahr) und bei
+ * Daten, die es nicht gibt (z. B. 31.02.). Es wird nie ein Jahr geraten.
+ */
+function zerlegeMeldeschluss(text?: string | null): { jahr: number; monat: number; tag: number } | null {
+  if (!text || typeof text !== 'string') return null;
+  let jahr: number;
+  let monat: number;
+  let tag: number;
+  const iso = text.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    jahr = parseInt(iso[1], 10);
+    monat = parseInt(iso[2], 10);
+    tag = parseInt(iso[3], 10);
+  } else {
+    const de = text.trim().match(/^(\d{1,2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{4})$/);
+    if (!de) return null;
+    tag = parseInt(de[1], 10);
+    monat = parseInt(de[2], 10);
+    jahr = parseInt(de[3], 10);
+  }
+  if (jahr < 2000 || jahr > 2100 || monat < 1 || monat > 12 || tag < 1) return null;
+  // Echtes Kalenderdatum? (Tage im Monat, inkl. Schaltjahr)
+  const tageImMonat = new Date(Date.UTC(jahr, monat, 0)).getUTCDate();
+  if (tag > tageImMonat) return null;
+  return { jahr, monat, tag };
+}
+
+/** Meldung für Nutzer, wenn der Meldeschluss kein vollständiges Datum ist. */
+export const MELDESCHLUSS_FEHLER = `Bitte den Meldeschluss als vollständiges Datum angeben, z. B. 25.12.${new Date().getFullYear()}`;
+
+/** Ist der Meldeschluss ein vollständiges, echtes Datum ("TT.MM.JJJJ" oder "JJJJ-MM-TT")? */
+export function meldeschlussIstVollstaendig(text?: string | null): boolean {
+  return zerlegeMeldeschluss(text) !== null;
+}
+
+/**
+ * Parst einen Meldeschluss-String in ein Date (Ende des Tags, 23:59:59.999 UTC, damit der
+ * Kalendertag zeitzonenunabhängig stabil bleibt). Unterstützt "TT.MM.JJJJ" und "JJJJ-MM-TT".
+ * Unvollständige oder ungültige Angaben (z. B. "15.12." oder "15.12.26") ergeben null.
+ * Für Fristvergleiche NICHT dieses Date mit der Uhrzeit vergleichen, sondern
+ * istMeldeschlussAbgelaufen bzw. meldeschlussKalendertag nutzen (Kalendertag Europe/Berlin).
  */
 export function parseMeldeschluss(meldeschluss?: string | null): Date | null {
-  if (!meldeschluss || typeof meldeschluss !== 'string') return null;
-
-  // ISO-Format "YYYY-MM-DD" (z. B. RWK-Meldeschluss aus der Saisonverwaltung)
-  const iso = meldeschluss.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) {
-    const [, jahrStr, monatStr, tagStr] = iso;
-    // Ende des Meldeschluss-Tags in UTC (23:59:59), damit der Kalendertag
-    // zeitzonenunabhängig stabil bleibt (Server läuft in UTC, Anzeige/Format
-    // muss ebenfalls UTC verwenden).
-    return new Date(Date.UTC(parseInt(jahrStr, 10), parseInt(monatStr, 10) - 1, parseInt(tagStr, 10), 23, 59, 59, 999));
-  }
-
-  const teile = meldeschluss.split('.').map((t) => t.trim()).filter((t) => t !== '');
-  if (teile.length < 2) return null;
-
-  const tag = parseInt(teile[0], 10);
-  const monat = parseInt(teile[1], 10);
-  if (isNaN(tag) || isNaN(monat)) return null;
-
-  const jahr = teile.length >= 3 && teile[2] ? parseInt(teile[2], 10) : new Date().getFullYear();
-  if (isNaN(jahr)) return null;
-
-  // Ende des Meldeschluss-Tags (23:59:59) in UTC — Kalendertag bleibt stabil.
-  return new Date(Date.UTC(jahr, monat - 1, tag, 23, 59, 59, 999));
+  const z = zerlegeMeldeschluss(meldeschluss);
+  if (!z) return null;
+  return new Date(Date.UTC(z.jahr, z.monat - 1, z.tag, 23, 59, 59, 999));
 }
 
 /**
@@ -67,34 +85,12 @@ export function kalendertagBerlin(jetzt: Date = new Date()): string {
 
 /**
  * Letzter Tag der Meldefrist als Kalendertag (YYYY-MM-DD), oder null.
- * Unterstützt "YYYY-MM-DD", "DD.MM.YYYY" und "DD.MM." (dann Jahr von `jetzt`).
- * Ungültige Werte (Monat/Tag außerhalb des Bereichs, unplausibles Jahr) ergeben null.
+ * Unterstützt "JJJJ-MM-TT" und "TT.MM.JJJJ". Unvollständige oder ungültige Werte ergeben null.
  */
-export function meldeschlussKalendertag(meldeschluss?: string | null, jetzt: Date = new Date()): string | null {
-  if (!meldeschluss || typeof meldeschluss !== 'string') return null;
-
-  let jahr: number;
-  let monat: number;
-  let tag: number;
-
-  const iso = meldeschluss.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) {
-    jahr = parseInt(iso[1], 10);
-    monat = parseInt(iso[2], 10);
-    tag = parseInt(iso[3], 10);
-  } else {
-    const teile = meldeschluss.split('.').map((t) => t.trim()).filter((t) => t !== '');
-    if (teile.length < 2) return null;
-    tag = parseInt(teile[0], 10);
-    monat = parseInt(teile[1], 10);
-    jahr = teile.length >= 3 && teile[2] ? parseInt(teile[2], 10) : parseInt(kalendertagBerlin(jetzt).slice(0, 4), 10);
-  }
-
-  if (isNaN(tag) || isNaN(monat) || isNaN(jahr)) return null;
-  if (monat < 1 || monat > 12 || tag < 1 || tag > 31) return null;
-  if (jahr < 2000 || jahr > 2100) return null;
-
-  return `${String(jahr).padStart(4, '0')}-${String(monat).padStart(2, '0')}-${String(tag).padStart(2, '0')}`;
+export function meldeschlussKalendertag(meldeschluss?: string | null, _jetzt: Date = new Date()): string | null {
+  const z = zerlegeMeldeschluss(meldeschluss);
+  if (!z) return null;
+  return `${String(z.jahr).padStart(4, '0')}-${String(z.monat).padStart(2, '0')}-${String(z.tag).padStart(2, '0')}`;
 }
 
 /**

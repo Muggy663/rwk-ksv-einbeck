@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
 import { logError } from '@/lib/utils/secure-logger';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 interface UserStatus {
   auth: {
     uid: string;
@@ -69,7 +70,7 @@ export function UserTroubleshooting() {
       setStatus(data);
     } catch (error: any) {
       logError('Troubleshooting laden fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: error.message, variant: 'destructive' });
+      toast(fehler('Status nicht geladen', grundAus(error), 'Bitte prüfe die E-Mail-Adresse und versuche es noch einmal.'));
     } finally {
       setLoading(false);
     }
@@ -99,10 +100,11 @@ export function UserTroubleshooting() {
         enable: 'Konto wurde entsperrt.',
         resendVerification: 'Bestätigungs-E-Mail wurde gesendet.',
       };
-      toast({ title: '✅ Erledigt', description: texte[a] });
+      toast(erfolg('Erledigt', `${texte[a]} (${status.auth.email ?? status.auth.uid})`));
       await laden(status.auth.email || undefined); // Status aktualisieren
     } catch (error: any) {
-      toast({ title: 'Fehler', description: error.message, variant: 'destructive' });
+      logError('Troubleshooting-Aktion fehlgeschlagen:', error);
+      toast(fehler('Aktion nicht ausgeführt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setWorking(null);
     }

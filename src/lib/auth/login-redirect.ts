@@ -15,6 +15,36 @@ export function sicherenRedirectPfad(wert: string | null | undefined): string | 
   return pfad;
 }
 
+const ABMELDUNG_KEY = 'rwk:bewusst-abgemeldet';
+
+/**
+ * Merkt, dass sich jemand ausdrücklich abgemeldet hat. Dann soll die nächste Anmeldung (auch durch eine
+ * andere Person am selben Gerät) NICHT zur zuletzt offenen Seite zurückspringen.
+ */
+export function bewussteAbmeldungMerken(speicher: Pick<Storage, 'setItem'> | null = holeSpeicher()): void {
+  try { speicher?.setItem(ABMELDUNG_KEY, '1'); } catch { /* Speicher gesperrt: egal */ }
+}
+
+/** Gilt die Rückkehr-Adresse wegen einer bewussten Abmeldung nicht? Löscht die Markierung beim Lesen NICHT. */
+export function warBewusstAbgemeldet(speicher: Pick<Storage, 'getItem'> | null = holeSpeicher()): boolean {
+  try { return speicher?.getItem(ABMELDUNG_KEY) === '1'; } catch { return false; }
+}
+
+/** Nach erfolgreicher Anmeldung aufrufen. */
+export function bewussteAbmeldungVergessen(speicher: Pick<Storage, 'removeItem'> | null = holeSpeicher()): void {
+  try { speicher?.removeItem(ABMELDUNG_KEY); } catch { /* egal */ }
+}
+
+function holeSpeicher(): Storage | null {
+  try { return typeof window !== 'undefined' ? window.sessionStorage : null; } catch { return null; }
+}
+
+/** Rückkehr-Adresse aus der Login-URL, außer nach einer bewussten Abmeldung. */
+export function rueckkehrAusUrl(suchtext: string, speicher?: Pick<Storage, 'getItem'> | null): string | null {
+  if (speicher === undefined ? warBewusstAbgemeldet() : warBewusstAbgemeldet(speicher)) return null;
+  return sicherenRedirectPfad(new URLSearchParams(suchtext).get('redirect'));
+}
+
 /** Baut den Login-Link mit Rückkehr-Seite. */
 export function loginUrlMitRueckkehr(zielPfad: string): string {
   const sicher = sicherenRedirectPfad(zielPfad);

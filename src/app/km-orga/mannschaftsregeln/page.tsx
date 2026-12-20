@@ -57,8 +57,9 @@ export default function KMMannschaftsregeln() {
           </Button>
         </Link>
         <div className="flex-1">
-          <h1 className="text-3xl font-bold text-primary">⚖️ Mannschaftsregeln KVM 2026</h1>
-          <p className="text-muted-foreground">Klicken Sie auf eine Disziplin um die Mannschaftsregeln zu sehen</p>
+          <h1 className="text-3xl font-bold text-primary">⚖️ Mannschaftsregeln KVM</h1>
+          <p className="text-muted-foreground">Klicke auf eine Disziplin, um die Mannschaftsregeln zu sehen</p>
+          <p className="text-sm text-muted-foreground mt-1">Diese Seite zeigt die Regeln. Sie sind im Programm hinterlegt und gelten für automatisches Bilden und Bearbeiten.</p>
         </div>
       </div>
 

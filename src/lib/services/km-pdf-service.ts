@@ -1,7 +1,8 @@
-﻿function getShooterClubId(s: any): string | null { return s?.clubId || s?.kmClubId || null; }
+function getShooterClubId(s: any): string | null { return s?.clubId || s?.kmClubId || null; }
 import jsPDF from 'jspdf';
 
 import 'jspdf-autotable';
+import { formatRingen } from '@/lib/km/vm-ergebnis';
 import type { KMMeldung, KMDisziplin, Shooter, Club, KMMannschaft } from '@/types';
 
 declare module 'jspdf' {
@@ -10,18 +11,25 @@ declare module 'jspdf' {
   }
 }
 
+/** Titelzeile ohne feste Jahreszahl: das Jahr kommt aus der Saison und fehlt, wenn es nicht bekannt ist. */
+function kopfzeile(jahr: number | string | undefined, titel: string): string {
+  const j = jahr === undefined || jahr === null ? '' : String(jahr).trim();
+  return `Kreismeisterschaft${j ? ' ' + j : ''} - ${titel}`;
+}
+
 export async function generateMeldelistePDF(
   meldungen: any[],
   disziplinen: any[],
   schuetzen: any[],
-  vereine: any[]
+  vereine: any[],
+  jahr?: number | string
 ): Promise<Blob> {
   
   const doc = new jsPDF();
   
   // Header
   doc.setFontSize(16);
-  doc.text('Kreismeisterschaft - Meldeliste', 20, 20);
+  doc.text(kopfzeile(jahr, 'Meldeliste'), 20, 20);
   
   doc.setFontSize(10);
   doc.text(`Erstellt am: ${new Date().toLocaleDateString('de-DE')}`, 20, 30);
@@ -44,7 +52,7 @@ export async function generateMeldelistePDF(
       verein?.name || 'Unbekannt',
       disziplin ? `${disziplin.spoNummer} - ${disziplin.name}` : 'Unbekannt',
       meldung.lmTeilnahme ? 'Ja' : 'Nein',
-      meldung.vmErgebnis?.ringe ? meldung.vmErgebnis.ringe.toString() : '-',
+      meldung.vmErgebnis?.ringe ? formatRingen(Number(meldung.vmErgebnis.ringe)) : '-',
       meldung.anmerkung || ''
     ];
   });
@@ -73,14 +81,15 @@ export async function generateStartlistePDF(
   mannschaften: KMMannschaft[],
   disziplinen: KMDisziplin[],
   schuetzen: Shooter[],
-  vereine: Club[]
+  vereine: Club[],
+  jahr?: number | string
 ): Promise<Blob> {
   
   const doc = new jsPDF();
   
   // Header
   doc.setFontSize(16);
-  doc.text('Kreismeisterschaft 2026 - Startliste', 20, 20);
+  doc.text(kopfzeile(jahr, 'Startliste'), 20, 20);
   
   doc.setFontSize(10);
   doc.text(`Erstellt am: ${new Date().toLocaleDateString('de-DE')}`, 20, 30);
@@ -145,7 +154,8 @@ export async function generateLMMeldungenPDF(
   meldungen: KMMeldung[],
   disziplinen: KMDisziplin[],
   schuetzen: Shooter[],
-  vereine: Club[]
+  vereine: Club[],
+  jahr?: number | string
 ): Promise<Blob> {
   
   const lmMeldungen = meldungen.filter(m => m.lmTeilnahme);
@@ -154,7 +164,7 @@ export async function generateLMMeldungenPDF(
   
   // Header
   doc.setFontSize(16);
-  doc.text('Kreismeisterschaft 2026 - LM-Meldungen', 20, 20);
+  doc.text(kopfzeile(jahr, 'LM-Meldungen'), 20, 20);
   
   doc.setFontSize(10);
   doc.text(`Erstellt am: ${new Date().toLocaleDateString('de-DE')}`, 20, 30);

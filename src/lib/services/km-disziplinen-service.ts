@@ -13,7 +13,7 @@ export const ALTERSKLASSEN = [
 
 export type Altersklasse = typeof ALTERSKLASSEN[number];
 
-const DISZIPLINEN_2026 = [
+const DISZIPLINEN_STANDARD = [
   // Luftgewehr Freihand
   { 
     spoNummer: '1.10', 
@@ -145,7 +145,7 @@ const DISZIPLINEN_2026 = [
 
 ];
 
-export async function generateDisziplinen2026(): Promise<void> {
+export async function generateDisziplinen(): Promise<void> {
   const collectionRef = adminDb.collection('km_disziplinen');
   
   const existingSnapshot = await collectionRef.get();
@@ -159,14 +159,13 @@ export async function generateDisziplinen2026(): Promise<void> {
       }
     });
     
-    for (const disziplin of DISZIPLINEN_2026) {
+    for (const disziplin of DISZIPLINEN_STANDARD) {
       const existing = existingDisziplinen.get(disziplin.spoNummer);
       const kennziffer = generateKennziffer(disziplin);
       
       const disziplinData = {
         ...disziplin,
         kennziffer,
-        saison: '2026',
         updatedAt: new Date()
       };
       

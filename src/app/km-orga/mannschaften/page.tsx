@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { authFetch } from '@/lib/auth/authFetch';
 import { ermittleEinzelklasse, getShooterClubId } from '@/lib/utils/altersklassen';
 import { ermittleKandidaten, MANNSCHAFT_MAX_SCHUETZEN } from '@/lib/km/mannschaft-bearbeiten';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, info, anzahlText } from '@/lib/ui/rueckmeldung';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { useKMAuth } from '@/hooks/useKMAuth';
@@ -28,7 +29,8 @@ export default function KMAdminMannschaften() {
   const [meldungen, setMeldungen] = useState<any[]>([]);
   const [altersklassen, setAltersklassen] = useState<any[]>([]);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
-  const [, setMannschaftsregeln] = useState<any>({});
+  const [saisonFehler, setSaisonFehler] = useState<string | null>(null);
+  const festHinweisGezeigt = useRef(false);
   const [loading, setLoading] = useState(true);
   const [filter] = useState({ verein: '', disziplin: '' });
   const [saisons, setSaisons] = useState<any[]>([]);
@@ -49,29 +51,17 @@ export default function KMAdminMannschaften() {
   }, [selectedSaison]);
 
   const loadSaisons = async () => {
+    setSaisonFehler(null);
     try {
       const response = await fetch('/api/km/saisons');
-      if (response.ok) {
-        const data = await response.json();
-        const saisonsList = data.data || [];
-        setSaisons(saisonsList);
-      }
+      if (!response.ok) throw new Error('Status ' + response.status);
+      const data = await response.json();
+      setSaisons(data.data || []);
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
+      setSaisons([]);
+      setSaisonFehler('Die Saisons konnten nicht geladen werden.');
     }
-  };
-
-  const loadMannschaftsregeln = () => {
-    const regeln = {
-      "lg_auflage_senioren": {
-        mannschaften: [
-          { name: "Senioren 0 gemischt", erlaubteKlassen: ["Senioren 0", "Seniorinnen 0"] },
-          { name: "Senioren I-II gemischt", erlaubteKlassen: ["Senioren I männl.", "Senioren I weibl.", "Senioren II männl.", "Senioren II weibl."] },
-          { name: "Senioren III-V gemischt", erlaubteKlassen: ["Senioren III männl.", "Senioren III weibl.", "Senioren IV männl.", "Senioren IV weibl.", "Senioren V männl.", "Senioren V weibl."] }
-        ]
-      }
-    };
-    setMannschaftsregeln(regeln);
   };
 
   // Altersklasse: bei der Meldung gespeichert (Single Source of Truth), sonst datengetrieben
@@ -172,7 +162,6 @@ export default function KMAdminMannschaften() {
         setMeldungen(data.data || []);
       }
 
-      loadMannschaftsregeln();
     } catch (error) {
       logError('Fehler beim Laden der Mannschaften-Daten:', error);
       setLadeFehler('Schützen, Mannschaften oder Meldungen konnten nicht geladen werden.');
@@ -187,11 +176,13 @@ export default function KMAdminMannschaften() {
     return true;
   });
 
-  const anfrage = async (url: string, init: RequestInit): Promise<{ ok: boolean; fehler?: string }> => {
+  const anfrage = async (url: string, init: RequestInit): Promise<{ ok: boolean; fehler?: string; fixiert?: boolean; warnungen?: string[] }> => {
     try {
       const response = await authFetch(url, { ...init, headers: { 'Content-Type': 'application/json' } });
       const result = await response.json().catch(() => ({}));
-      return response.ok ? { ok: true } : { ok: false, fehler: result?.error || 'Das hat nicht geklappt.' };
+      return response.ok
+        ? { ok: true, fixiert: result?.fixiert, warnungen: Array.isArray(result?.warnungen) ? result.warnungen : [] }
+        : { ok: false, fehler: result?.error || 'Das hat nicht geklappt.' };
     } catch {
       return { ok: false, fehler: 'Keine Verbindung. Bitte später erneut versuchen.' };
     }
@@ -201,10 +192,20 @@ export default function KMAdminMannschaften() {
     const vorher = mannschaften;
     setMannschaften(prev => prev.map(m => (m.id === mannschaftId ? { ...m, schuetzenIds: neueIds } : m)));
     const r = await anfrage(`/api/km/mannschaften/${mannschaftId}`, { method: 'PUT', body: JSON.stringify({ schuetzenIds: neueIds }) });
-    if (r.ok) toast({ title: '✅ Gespeichert', description: 'Mannschaft aktualisiert' });
-    else {
+    if (r.ok) {
+      const warn = r.warnungen && r.warnungen.length > 0 ? ` Hinweis: ${r.warnungen.join(' ')}` : '';
+      toast(erfolg('Mannschaft gespeichert', `Die Mannschaft hat jetzt ${anzahlText(neueIds.length, 'Schütze', 'Schützen')}.${warn}`));
+      if (r.fixiert === true) {
+        const warSchonFest = vorher.find(m => m.id === mannschaftId)?.fixiert === true;
+        setMannschaften(prev => prev.map(m => (m.id === mannschaftId ? { ...m, fixiert: true } : m)));
+        if (!warSchonFest && !festHinweisGezeigt.current) {
+          festHinweisGezeigt.current = true;
+          toast(info('Mannschaft ist jetzt fest', "Diese Mannschaft ist jetzt fest und wird beim automatischen Bilden nicht überschrieben. Mit 'Lösen' gibst du sie wieder frei."));
+        }
+      }
+    } else {
       setMannschaften(vorher);
-      toast({ title: 'Nicht gespeichert', description: r.fehler, variant: 'destructive' });
+      toast(fehler('Mannschaft nicht gespeichert', r.fehler, 'Deine Änderung wurde zurückgenommen.'));
     }
   };
 
@@ -213,9 +214,13 @@ export default function KMAdminMannschaften() {
     const r = await anfrage(`/api/km/mannschaften/${m.id}`, { method: 'PUT', body: JSON.stringify({ fixiert: neu }) });
     if (r.ok) {
       setMannschaften(prev => prev.map(x => (x.id === m.id ? { ...x, fixiert: neu } : x)));
-      toast({ title: neu ? 'Mannschaft fixiert' : 'Fixierung aufgehoben', description: neu ? 'Beim Generieren bleibt diese Mannschaft unverändert.' : 'Diese Mannschaft wird beim nächsten Generieren wieder neu zusammengestellt.' });
-    } else toast({ title: 'Nicht gespeichert', description: r.fehler, variant: 'destructive' });
+      toast(erfolg(neu ? 'Mannschaft ist jetzt fest' : 'Mannschaft ist wieder frei', neu ? 'Beim automatischen Bilden bleibt diese Mannschaft unverändert.' : 'Diese Mannschaft wird beim nächsten automatischen Bilden wieder neu zusammengestellt.'));
+    } else toast(fehler(neu ? 'Mannschaft nicht fest gesetzt' : 'Mannschaft nicht gelöst', r.fehler, 'Bitte versuche es noch einmal.'));
   };
+
+  // Schütze steht im Team, ist aber für diese Disziplin nicht (mehr) gemeldet
+  const nichtGemeldet = (schuetzeId: string, disziplinId: string) =>
+    !meldungen.some(m => m.schuetzeId === schuetzeId && m.disziplinId === disziplinId);
 
   const loescheMannschaft = async (m: any, name: string) => {
     if (!window.confirm(m.fixiert ? `${name} ist FEST. Wirklich löschen?` : `${name} wirklich löschen?`)) return;
@@ -223,8 +228,8 @@ export default function KMAdminMannschaften() {
     if (r.ok) {
       setMannschaften(prev => prev.filter(x => x.id !== m.id));
       if (editingTeam === m.id) setEditingTeam(null);
-      toast({ title: 'Gelöscht', description: 'Mannschaft gelöscht' });
-    } else toast({ title: 'Nicht gelöscht', description: r.fehler, variant: 'destructive' });
+      toast(erfolg('Mannschaft gelöscht', `${name} wurde gelöscht.`));
+    } else toast(fehler('Mannschaft nicht gelöscht', r.fehler, 'Bitte versuche es noch einmal.'));
   };
 
   const legeMannschaftAn = async () => {
@@ -236,9 +241,9 @@ export default function KMAdminMannschaften() {
     });
     setSpeichert(false);
     if (r.ok) {
-      toast({ title: 'Mannschaft angelegt', description: 'Die leere Mannschaft ist da. Mit „Bearbeiten“ Schützen hinzufügen.' });
+      toast(erfolg('Mannschaft angelegt', 'Die leere Mannschaft ist da. Mit „Bearbeiten“ kannst du Schützen hinzufügen.'));
       await loadData();
-    } else toast({ title: 'Nicht angelegt', description: r.fehler, variant: 'destructive' });
+    } else toast(fehler('Mannschaft nicht angelegt', r.fehler, 'Bitte versuche es noch einmal.'));
   };
 
   if (ladeFehler && !loading) {
@@ -315,11 +320,14 @@ export default function KMAdminMannschaften() {
         </CardContent>
       </Card>
 
-      {!selectedSaison && (
+      {saisonFehler && (
+        <div className="mb-6"><FehlerKarte titel="Saisons nicht geladen" meldung={saisonFehler} onRetry={loadSaisons} /></div>
+      )}
+      {!selectedSaison && !saisonFehler && (
         <Card className="mb-6 border-orange-200 bg-orange-50">
           <CardContent className="pt-6">
             <div className="text-center py-4">
-              <p className="text-orange-800 font-medium mb-2">⚠️ Bitte wählen Sie zuerst eine Saison aus</p>
+              <p className="text-orange-800 font-medium mb-2">⚠️ Bitte wähle zuerst eine Saison aus</p>
               <p className="text-sm text-orange-600">Die Mannschaften werden erst nach der Saisonauswahl angezeigt.</p>
             </div>
           </CardContent>
@@ -333,7 +341,7 @@ export default function KMAdminMannschaften() {
               <CardHeader>
                 <CardTitle>Mannschaften</CardTitle>
                 <CardDescription>
-                  Teams mit echten Altersklassen und Mannschaftsregeln
+                  Alle Mannschaften der gewählten Saison
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -389,7 +397,7 @@ export default function KMAdminMannschaften() {
                             </div>
                             <div className="flex gap-2 flex-wrap justify-end">
                               {mannschaft.fixiert && <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 self-center">🔒 Fest</span>}
-                              <Button size="sm" variant="outline" title="Fest: wird beim Generieren nicht verändert oder gelöscht" onClick={() => toggleFest(mannschaft)}>
+                              <Button size="sm" variant="outline" title="Fest: wird beim automatischen Bilden nicht verändert oder gelöscht" onClick={() => toggleFest(mannschaft)}>
                                 {mannschaft.fixiert ? '🔓 Lösen' : '🔒 Fest'}
                               </Button>
                               <Button size="sm" variant="outline" onClick={() => setEditingTeam(editingTeam === mannschaft.id ? null : mannschaft.id)}>
@@ -413,12 +421,15 @@ export default function KMAdminMannschaften() {
                                         {schuetze.firstName && schuetze.lastName ? `${schuetze.firstName} ${schuetze.lastName}` : schuetze.name || 'Unbekannt'} ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : schuetze.gender === 'female' ? 'w' : '?'})
                                       </span>
                                       <div className="text-xs text-blue-600">AK: {getAltersklasseForSchuetze(schuetze, disziplin)}</div>
+                                      {nichtGemeldet(sid, mannschaft.disziplinId) && (
+                                        <div className="text-xs text-orange-700 font-medium">⚠ nicht mehr gemeldet</div>
+                                      )}
                                     </>
                                   ) : (
-                                    <span className="text-red-600 text-sm">Schütze nicht gefunden (ID {sid})</span>
+                                    <span className="text-red-600 text-sm font-medium">Schütze nicht gefunden (ID {sid})</span>
                                   )}
                                 </div>
-                                {editingTeam === mannschaft.id && (
+                                {(editingTeam === mannschaft.id || !schuetze || nichtGemeldet(sid, mannschaft.disziplinId)) && (
                                   <Button size="sm" variant="destructive" onClick={() => updateMannschaft(mannschaft.id, mannschaft.schuetzenIds.filter((x: string) => x !== sid))}>
                                     Entfernen
                                   </Button>

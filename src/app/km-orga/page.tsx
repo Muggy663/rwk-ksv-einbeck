@@ -143,21 +143,12 @@ export default function KMAdminDashboard() {
               <div className="flex items-start gap-4">
                 <div className="bg-orange-600 text-white rounded-full w-8 h-8 flex items-center justify-center text-lg font-bold flex-shrink-0">3</div>
                 <div className="flex-1">
-                  <h3 className="font-bold text-orange-900 dark:text-orange-100 mb-2">🏆 Nach dem Wettkampf: Ergebnisse eingeben</h3>
+                  <h3 className="font-bold text-orange-900 dark:text-orange-100 mb-2">🏆 Nach dem Wettkampf</h3>
                   <p className="text-sm text-orange-700 dark:text-orange-200 mb-3">
-                    <strong>Später:</strong> Nach dem Wettkampftag können Sie hier die Ergebnisse eingeben und automatisch Ergebnislisten erstellen lassen.
+                    KM-Ergebnisse werden in der App nicht mehr erfasst. Das VM-Ergebnis trägst du beim Melden ein.
                   </p>
-                  <div className="bg-orange-50 dark:bg-orange-900/30 p-3 rounded border border-orange-100 dark:border-orange-800 mb-3">
-                    <h4 className="font-medium text-orange-800 dark:text-orange-100 mb-1">Das kommt nach dem Wettkampf:</h4>
-                    <ul className="text-xs text-orange-700 dark:text-orange-200 space-y-1">
-                      <li>• Ergebnisse der Schützen eingeben</li>
-                      <li>• Automatische Ranglisten-Erstellung</li>
-                      <li>• PDF-Listen für Aushang generieren</li>
-                      <li>• Urkunden-Druck vorbereiten</li>
-                    </ul>
-                  </div>
                   <Link href="/km-orga/km-ergebnisse">
-                    <Button size="sm" className="w-full md:w-auto bg-orange-600 hover:bg-orange-700">🏅 Ergebnisse eingeben</Button>
+                    <Button size="sm" className="w-full md:w-auto bg-orange-600 hover:bg-orange-700">🏅 Meldungen mit VM-Ergebnis ansehen</Button>
                   </Link>
                 </div>
               </div>
@@ -247,19 +238,14 @@ export default function KMAdminDashboard() {
               🏆 Ergebnisse & Auswertung
             </CardTitle>
             <CardDescription>
-              Nach dem Wettkampf: Ergebnisse erfassen, Starterlisten einsehen und Listen erstellen
+              Starterlisten einsehen und Listen mit VM-Ergebnis erstellen. KM-Ergebnisse werden in der App nicht mehr erfasst.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex flex-col gap-2">
               <Link href="/km-orga/km-ergebnisse">
                 <Button className="w-full h-12 text-left justify-start bg-orange-600 hover:bg-orange-700">
-                  🏆 KM-Ergebnisse erfassen & Ergebnislisten erstellen
-                </Button>
-              </Link>
-              <Link href="/km-orga/david21">
-                <Button variant="outline" className="w-full h-12 text-left justify-start">
-                  🎯 Meyton Import (Shootmaster)
+                  🏆 Meldungen mit VM-Ergebnis ansehen
                 </Button>
               </Link>
             </div>
@@ -328,30 +314,6 @@ export default function KMAdminDashboard() {
             </div>
           </CardContent>
         </Card>
-
-        {/* System-Verwaltung - nur für echte Admins */}
-        {!isOrganisator && (
-          <Card className="hover:shadow-md transition-shadow border-orange-200">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-orange-700">
-                ⚙️ System-Verwaltung
-              </CardTitle>
-              <CardDescription>
-                Erweiterte Admin-Funktionen (nur für System-Admins)
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col gap-2">
-                <Link href="/km-orga/benutzer">
-                  <Button variant="outline" className="w-full h-12 text-left justify-start">👤 Benutzer verwalten</Button>
-                </Link>
-                <Link href="/km-orga/system">
-                  <Button variant="outline" className="w-full h-12 text-left justify-start">⚙️ System-Einstellungen</Button>
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        )}
       </div>
     </div>
   );

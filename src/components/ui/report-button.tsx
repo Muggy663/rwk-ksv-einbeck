@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { AlertTriangle, Flag } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { useAuth } from '@/hooks/use-auth';
@@ -59,20 +60,13 @@ export function ReportButton({
         updatedAt: new Date()
       });
 
-      toast({
-        title: "Meldung eingereicht",
-        description: "Vielen Dank für Ihre Meldung. Wir werden sie prüfen."
-      });
+      toast(erfolg('Meldung gesendet', `Danke! Deine Meldung zu „${targetName || 'diesem Eintrag'}“ wird geprüft.`));
 
       setOpen(false);
       setReason('');
       setDescription('');
     } catch (error) {
-      toast({
-        title: "Fehler",
-        description: "Meldung konnte nicht eingereicht werden.",
-        variant: "destructive"
-      });
+      toast(fehler('Meldung nicht gesendet', grundAus(error, 'Die Meldung konnte nicht gespeichert werden.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setSubmitting(false);
     }

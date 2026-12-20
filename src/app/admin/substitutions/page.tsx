@@ -17,6 +17,7 @@ import { TeamRestructureDialog } from '@/components/admin/TeamRestructureDialog'
 import { UserPlus, Search, Trash2, Calendar, AlertCircle, ChevronDown, ChevronRight, Wrench, Pencil, Check, X } from 'lucide-react';
 import type { Team, TeamSubstitution, UserPermission, Season, Shooter } from '@/types/rwk';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function SubstitutionsPage() {
   const { toast } = useToast();
   const [substitutions, setSubstitutions] = useState<TeamSubstitution[]>([]);
@@ -173,18 +174,11 @@ export default function SubstitutionsPage() {
 
     try {
       await deleteDoc(doc(db, 'team_substitutions', substitution.id));
-      toast({
-        title: 'Gelöscht',
-        description: 'Ersatzschützen-Eintrag wurde entfernt.'
-      });
+      toast(erfolg('Eintrag gelöscht', `Der Ersatzschützen-Eintrag von ${substitution.teamName} (${substitution.originalShooterName} → ${substitution.replacementShooterName}) wurde entfernt.`));
       loadData();
     } catch (error) {
       logError('Fehler beim Löschen:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Eintrag konnte nicht gelöscht werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Eintrag nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -209,13 +203,13 @@ export default function SubstitutionsPage() {
     if (!editingTeamName.trim()) return;
     try {
       await updateDoc(doc(db, 'rwk_teams', teamId), { name: editingTeamName.trim() });
-      toast({ title: 'Umbenannt', description: `Mannschaft wurde umbenannt.` });
+      toast(erfolg('Mannschaft umbenannt', `Die Mannschaft heißt jetzt "${editingTeamName.trim()}".`));
       setEditingTeamId(null);
       setEditingTeamName('');
       loadData();
     } catch (err) {
       logError('Fehler beim Umbenennen:', err);
-      toast({ title: 'Fehler', description: 'Umbenennung fehlgeschlagen.', variant: 'destructive' });
+      toast(fehler('Mannschaft nicht umbenannt', grundAus(err), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -223,11 +217,11 @@ export default function SubstitutionsPage() {
     if (!confirm(`Mannschaft "${team.name}" wirklich löschen? Dies kann nicht rückgängig gemacht werden.`)) return;
     try {
       await deleteDoc(doc(db, 'rwk_teams', team.id));
-      toast({ title: 'Gelöscht', description: `"${team.name}" wurde gelöscht.` });
+      toast(erfolg('Mannschaft gelöscht', `"${team.name}" wurde gelöscht.`));
       loadData();
     } catch (err) {
       logError('Fehler beim Löschen:', err);
-      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen.', variant: 'destructive' });
+      toast(fehler('Mannschaft nicht gelöscht', grundAus(err), 'Bitte versuche es noch einmal.'));
     }
   };
 

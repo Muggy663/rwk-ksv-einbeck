@@ -38,6 +38,7 @@ import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { Breadcrumbs } from '@/components/ui/breadcrumbs';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { EmptyState } from '@/components/ui/empty-state';
 
 export default function DocumentsAdminPage() {
@@ -59,11 +60,7 @@ export default function DocumentsAdminPage() {
       setDocuments(docs);
     } catch (error) {
       logError('Fehler beim Laden der Dokumente:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Die Dokumente konnten nicht geladen werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Dokumente nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     } finally {
       setLoading(false);
     }
@@ -73,18 +70,12 @@ export default function DocumentsAdminPage() {
     try {
       setActionLoading(id);
       await toggleDocumentActive(id, !currentActive);
-      toast({
-        title: 'Gespeichert',
-        description: `Dokument wurde ${!currentActive ? 'aktiviert' : 'deaktiviert'}.`
-      });
+      const doc = documents.find(d => d.id === id);
+      toast(erfolg(!currentActive ? 'Dokument aktiviert' : 'Dokument deaktiviert', `${doc?.title ?? 'Das Dokument'} ist jetzt ${!currentActive ? 'sichtbar' : 'versteckt'}.`));
       loadDocuments();
     } catch (error) {
       logError('Fehler beim Ändern des Status:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Der Status konnte nicht geändert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Status nicht geändert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setActionLoading(null);
     }
@@ -100,23 +91,17 @@ export default function DocumentsAdminPage() {
 
     try {
       setActionLoading(documentToDelete);
+      const geloescht = documents.find(d => d.id === documentToDelete);
       const success = await deleteDocument(documentToDelete);
       if (success) {
-        toast({
-          title: 'Gelöscht',
-          description: 'Dokument wurde erfolgreich gelöscht.'
-        });
+        toast(erfolg('Dokument gelöscht', `${geloescht?.title ?? 'Das Dokument'} wurde gelöscht.`));
         loadDocuments();
       } else {
         throw new Error('Löschen fehlgeschlagen');
       }
     } catch (error) {
       logError('Fehler beim Löschen des Dokuments:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Das Dokument konnte nicht gelöscht werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Dokument nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setActionLoading(null);
       setDeleteDialogOpen(false);

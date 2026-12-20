@@ -4,6 +4,7 @@ import { Resend } from 'resend';
 import { adminDb } from '@/lib/firebase/admin';
 import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
 import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { meldungenCollectionFuerSaison } from '@/lib/km/saison';
 import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { baueKmMeldungMail, KM_MELDUNG_EMPFAENGER, type KmMeldungMailEintrag } from '@/lib/km/km-meldung-mail';
@@ -11,14 +12,6 @@ import { escapeHtml } from '@/lib/utils/text-clean';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
 
 const MAX_EINTRAEGE = 200;
-
-function meldungenCollection(jahr: number, disziplinTyp: string): string {
-  const k = String(disziplinTyp || '').toLowerCase();
-  if (k === 'kk' || k === 'kleinkaliber') return `km_meldungen_${jahr}_kk`;
-  if (k === 'kkp' || k === 'kleinkaliberpistole') return `km_meldungen_${jahr}_kkp`;
-  if (k === 'ld' || k === 'luftdruck') return `km_meldungen_${jahr}_ld`;
-  return `km_meldungen_${jahr}_${k}`;
-}
 
 function schuetzenName(s: Record<string, any> | undefined): string {
   if (!s) return 'Unbekannt';
@@ -56,8 +49,12 @@ export async function POST(request: NextRequest) {
   try {
     const saisonDoc = await adminDb.collection('km_saisons').doc(saisonId).get();
     if (!saisonDoc.exists) return NextResponse.json({ success: false, error: 'Saison nicht gefunden' }, { status: 400 });
-    const saison = saisonDoc.data() as { jahr: number; disziplinTyp: string };
-    const coll = adminDb.collection(meldungenCollection(saison.jahr, saison.disziplinTyp));
+    const saison = saisonDoc.data() as { jahr: number; disziplinTyp: string; collectionName?: string };
+    const collectionName = meldungenCollectionFuerSaison(saison);
+    if (!collectionName) {
+      return NextResponse.json({ success: false, error: 'Für diese Saison fehlen Jahr oder Disziplin-Typ.' }, { status: 400 });
+    }
+    const coll = adminDb.collection(collectionName);
 
     // Nur Meldungen, die wirklich gespeichert sind und von diesem Nutzer stammen (KM-Orga: alle)
     const meldungen = (await adminDb.getAll(...paare.map(p => coll.doc(bildeMeldungDokumentId(p.schuetzeId, p.disziplinId, saisonId)))))

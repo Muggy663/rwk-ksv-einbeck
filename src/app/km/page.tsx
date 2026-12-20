@@ -13,9 +13,12 @@ import { useAuthContext } from '@/components/auth/AuthContext';
 import { BackButton } from '@/components/ui/back-button';
 import { KMProvider } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
+import { useToast } from '@/hooks/use-toast';
+import { fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 function KMDashboardContent() {
   const { hasKMAccess, userRole, loading } = useKMAuth();
+  const { toast } = useToast();
   const { user, userAppPermissions } = useAuthContext();
   const [isInstructionOpen, setIsInstructionOpen] = useState(false);
   const [aktiveSaisons, setAktiveSaisons] = useState<Array<{ id: string; jahr?: number; name?: string; status?: string; meldeschluss?: string; aktivAb?: string; [key: string]: any }>>([]);
@@ -37,6 +40,7 @@ function KMDashboardContent() {
       }
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
+      toast(fehler('Saisons nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     } finally {
       setIsLoadingSaisons(false);
     }

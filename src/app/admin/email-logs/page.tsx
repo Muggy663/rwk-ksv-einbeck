@@ -8,6 +8,7 @@ import { Mail, RefreshCw, ExternalLink, AlertCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function EmailLogsPage() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
@@ -27,19 +28,17 @@ export default function EmailLogsPage() {
         body: new FormData()
       });
       
-      await response.json();
+      const antwort = await response.json().catch(() => null);
       
-      toast({
-        title: 'API-Test',
-        description: 'Siehe Browser-Konsole für Details',
-      });
+      // Der Test sendet absichtlich eine leere Anfrage: Antwort 400 heißt, die Schnittstelle ist erreichbar.
+      if (response.ok || response.status === 400) {
+        toast(erfolg('API-Test fertig', `Die E-Mail-Schnittstelle antwortet (Status ${response.status}).`));
+      } else {
+        toast(fehler('API-Test fehlgeschlagen', grundAus(antwort, `Status ${response.status}.`), 'Die E-Mail-Schnittstelle ist nicht in Ordnung.'));
+      }
     } catch (error) {
       logError('API-Test Fehler:', error);
-      toast({
-        title: 'API-Test Fehler',
-        description: 'Siehe Browser-Konsole für Details',
-        variant: 'destructive'
-      });
+      toast(fehler('API-Test fehlgeschlagen', grundAus(error), 'Die E-Mail-Schnittstelle ist nicht erreichbar.'));
     } finally {
       setLoading(false);
     }

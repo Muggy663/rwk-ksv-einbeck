@@ -11,6 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function EmailSettingsPage() {
   const { toast } = useToast();
   const [signature, setSignature] = useState(`---
@@ -37,6 +38,7 @@ Rundenwettkampfleiter KSVE Einbeck`);
       }
     } catch (error) {
       logError('Fehler beim Laden der E-Mail-Einstellungen:', error);
+      toast(fehler('Einstellungen nicht geladen', grundAus(error), 'Es wird die Standard-Signatur angezeigt. Bitte lade die Seite neu, bevor du speicherst.'));
     } finally {
       setIsLoading(false);
     }
@@ -51,17 +53,10 @@ Rundenwettkampfleiter KSVE Einbeck`);
         updatedBy: 'admin@rwk-einbeck.de'
       });
 
-      toast({
-        title: 'Einstellungen gespeichert',
-        description: 'E-Mail-Signatur wurde aktualisiert.',
-      });
+      toast(erfolg('Signatur gespeichert', 'Die neue E-Mail-Signatur wird ab jetzt an alle E-Mails angehängt.'));
     } catch (error) {
       logError('Fehler beim Speichern:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Einstellungen konnten nicht gespeichert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Signatur nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsSaving(false);
     }

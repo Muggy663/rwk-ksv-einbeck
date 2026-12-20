@@ -13,6 +13,9 @@ import { useKMAuth } from '@/hooks/useKMAuth';
 import { CalendarDays, Plus, Edit } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
+import { antwortGrund } from '@/components/km/antwort-pruefen';
+import { meldeschlussIstVollstaendig, MELDESCHLUSS_FEHLER } from '@/lib/utils/km-meldeschluss';
 
 type DisziplinTyp = 'KK' | 'LD' | 'KKP';
 
@@ -36,7 +39,7 @@ export default function KMJahreVerwaltung() {
   const [formData, setFormData] = useState({
     jahr: new Date().getFullYear() + 1,
     disziplinTyp: 'KK' as DisziplinTyp,
-    meldeschluss: '15.12.',
+    meldeschluss: `15.12.${new Date().getFullYear()}`,
     beschreibung: ''
   });
   const [editData, setEditData] = useState({
@@ -62,16 +65,21 @@ export default function KMJahreVerwaltung() {
         logError('API Error:', response.status, response.statusText);
         const errorData = await response.text();
         logError('Error Details:', errorData);
+        toast(fehler('Saisons nicht geladen', await antwortGrund(response), 'Bitte lade die Seite neu.'));
       }
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
-      toast({ title: 'Fehler', description: 'Saisons konnten nicht geladen werden', variant: 'destructive' });
+      toast(fehler('Saisons nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     } finally {
       setIsLoading(false);
     }
   };
 
   const createSaison = async () => {
+    if (!meldeschlussIstVollstaendig(formData.meldeschluss)) {
+      toast(fehler('Saison nicht angelegt', MELDESCHLUSS_FEHLER));
+      return;
+    }
     try {
       const response = await authFetch('/api/km/jahre', {
         method: 'POST',
@@ -79,30 +87,30 @@ export default function KMJahreVerwaltung() {
         body: JSON.stringify({
           jahr: formData.jahr,
           disziplinTyp: formData.disziplinTyp,
-          meldeschluss: formData.meldeschluss.includes('.') && formData.meldeschluss.length > 6 ? formData.meldeschluss : `${formData.meldeschluss}${formData.jahr - 1}`,
+          meldeschluss: formData.meldeschluss.trim(),
           status: 'vorbereitung',
           beschreibung: formData.beschreibung
         })
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
       
       if (response.ok) {
-        toast({ title: 'Erfolg', description: result.message });
+        toast(erfolg('Saison angelegt', `Die Saison ${formData.jahr} (${formData.disziplinTyp}) ist angelegt. Meldeschluss: ${formData.meldeschluss.trim()}.`));
         await loadSaisons();
         setShowForm(false);
         setFormData({
           jahr: formData.jahr,
           disziplinTyp: 'KK',
-          meldeschluss: '15.12.',
+          meldeschluss: `15.12.${new Date().getFullYear()}`,
           beschreibung: ''
         });
       } else {
-        toast({ title: 'Fehler', description: result.error, variant: 'destructive' });
+        toast(fehler('Saison nicht angelegt', grundAus(result, await antwortGrund(response)), 'Bitte prüfe deine Eingaben.'));
       }
     } catch (error) {
       logError('Fehler beim Erstellen:', error);
-      toast({ title: 'Fehler', description: 'Saison konnte nicht erstellt werden', variant: 'destructive' });
+      toast(fehler('Saison nicht angelegt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -115,18 +123,24 @@ export default function KMJahreVerwaltung() {
       });
 
       if (response.ok) {
-        toast({ title: 'Erfolg', description: 'Status aktualisiert' });
+        const s = saisons.find(x => x.id === id);
+        const statusText = status === 'aktiv' ? 'aktiv' : status === 'archiviert' ? 'archiviert' : 'in Vorbereitung';
+        toast(erfolg('Status geändert', `${s?.name || 'Die Saison'} ist jetzt ${statusText}.`));
         await loadSaisons();
       } else {
-        toast({ title: 'Fehler', description: 'Status-Update fehlgeschlagen', variant: 'destructive' });
+        toast(fehler('Status nicht geändert', await antwortGrund(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
       logError('Fehler beim Update:', error);
-      toast({ title: 'Fehler', description: 'Update fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Status nicht geändert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
   const updateSaison = async (id: string) => {
+    if (!meldeschlussIstVollstaendig(editData.meldeschluss)) {
+      toast(fehler('Saison nicht gespeichert', MELDESCHLUSS_FEHLER));
+      return;
+    }
     try {
       const response = await authFetch(`/api/km/jahre/${id}`, {
         method: 'PATCH',
@@ -138,16 +152,17 @@ export default function KMJahreVerwaltung() {
       });
 
       if (response.ok) {
-        toast({ title: 'Erfolg', description: 'Saison aktualisiert' });
+        const s = saisons.find(x => x.id === id);
+        toast(erfolg('Saison gespeichert', `${s?.name || 'Die Saison'}: Meldeschluss ist jetzt ${editData.meldeschluss}.`));
         setEditingSaison(null);
         setEditData({ meldeschluss: '', beschreibung: '' });
         await loadSaisons();
       } else {
-        toast({ title: 'Fehler', description: 'Update fehlgeschlagen', variant: 'destructive' });
+        toast(fehler('Saison nicht gespeichert', await antwortGrund(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
       logError('Fehler beim Update:', error);
-      toast({ title: 'Fehler', description: 'Update fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Saison nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -244,7 +259,7 @@ export default function KMJahreVerwaltung() {
                     id="meldeschluss"
                     value={formData.meldeschluss}
                     onChange={(e) => setFormData({...formData, meldeschluss: e.target.value})}
-                    placeholder="15.12."
+                    placeholder="TT.MM.JJJJ"
                   />
                 </div>
                 <div>
@@ -287,7 +302,7 @@ export default function KMJahreVerwaltung() {
                           value={editData.meldeschluss}
                           onChange={(e) => setEditData({...editData, meldeschluss: e.target.value})}
                           className="h-8 text-sm"
-                          placeholder="15.12.2025"
+                          placeholder="TT.MM.JJJJ"
                         />
                       </div>
                       <div>

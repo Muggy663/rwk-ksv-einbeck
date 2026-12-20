@@ -33,7 +33,7 @@ export class KMErgebnisseService {
   static async saveErgebnisse(
     ergebnisse: any[], 
     wettkampfId: string, 
-    saison: string = '2025'
+    saison?: string
   ): Promise<string[]> {
     const savedIds: string[] = [];
     
@@ -54,7 +54,7 @@ export class KMErgebnisseService {
           schussDetails: result.schussDetails || '',
           bemerkung: result.bemerkung || '',
           importDatum: new Date(),
-          saison,
+          saison: saison ?? '',
           status: 'importiert'
         };
         

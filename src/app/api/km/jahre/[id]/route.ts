@@ -3,6 +3,7 @@ import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireKMOrga } from '@/lib/auth/api-auth';
+import { meldeschlussIstVollstaendig, MELDESCHLUSS_FEHLER } from '@/lib/utils/km-meldeschluss';
 
 const KM_SAISONS_COLLECTION = 'km_saisons';
 
@@ -25,7 +26,12 @@ export async function PATCH(
     };
     
     if (status !== undefined) updateData.status = status;
-    if (meldeschluss !== undefined) updateData.meldeschluss = meldeschluss;
+    if (meldeschluss !== undefined) {
+      if (typeof meldeschluss !== 'string' || !meldeschlussIstVollstaendig(meldeschluss)) {
+        return NextResponse.json({ success: false, error: MELDESCHLUSS_FEHLER }, { status: 400 });
+      }
+      updateData.meldeschluss = meldeschluss.trim();
+    }
     if (beschreibung !== undefined) updateData.beschreibung = beschreibung;
 
     await adminDb.collection(KM_SAISONS_COLLECTION).doc(id).update(updateData);

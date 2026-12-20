@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { MessageSquare, Send, Loader2, Star } from 'lucide-react';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
@@ -27,7 +28,7 @@ export function FeedbackWidget() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (isSubmitting) return; // kein zweites Absenden, auch nicht in den 2 Sekunden vor dem Neuladen
     if (!feedback.trim()) {
       toast({
         title: "Feedback fehlt",
@@ -47,6 +48,7 @@ export function FeedbackWidget() {
     }
 
     setIsSubmitting(true);
+    let gesendet = false;
     try {
       await addDoc(collection(db, 'feedback'), {
         rating,
@@ -59,25 +61,18 @@ export function FeedbackWidget() {
         recaptchaToken,
       });
 
-      toast({
-        title: "Feedback gesendet",
-        description: "Vielen Dank für dein Feedback!",
-      });
+      gesendet = true;
+      toast(erfolg('Feedback gesendet', 'Vielen Dank für dein Feedback!'));
 
-      // Seite neu laden
-      window.location.reload();
+      // Seite neu laden (kurz warten, damit die Bestätigung noch zu sehen ist)
+      setTimeout(() => window.location.reload(), 2000);
     } catch (error) {
       logError('Fehler beim Senden des Feedbacks:', error);
-      toast({
-        title: "Fehler",
-        description: "Feedback konnte nicht gesendet werden.",
-        variant: "destructive",
-      });
+      toast(fehler('Feedback nicht gesendet', grundAus(error, 'Das Feedback konnte nicht gespeichert werden.'), 'Bitte versuche es noch einmal.'));
     } finally {
-      setIsSubmitting(false);
+      if (!gesendet) setIsSubmitting(false); // nach Erfolg bleibt der Knopf gesperrt, bis die Seite neu lädt
     }
   };
-
   return (
     <Card className="shadow-lg max-w-2xl mx-auto">
       <CardHeader>

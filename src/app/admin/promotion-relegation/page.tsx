@@ -26,6 +26,7 @@ import { writeBatch } from 'firebase/firestore';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 interface Season {
   id: string;
   competitionYear: number;
@@ -412,7 +413,7 @@ export default function SeasonTransitionPage() {
       toast({ title: 'Gespeichert', description: 'Liga-Zuordnung aktualisiert.' });
     } catch (error) {
       logError('Fehler beim Ändern der Liga-Zuordnung:', error);
-      toast({ title: 'Fehler', description: 'Zuordnung konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Zuordnung nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -506,7 +507,7 @@ export default function SeasonTransitionPage() {
       toast({ title: 'Ligagrößen ausgeglichen', description: `${count} Mannschaft(en)/Einzel neu zugeordnet. Bei Bedarf per Drag & Drop anpassen.` });
     } catch (error) {
       logError('Ligagrößen-Ausgleich fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: 'Ausgleich konnte nicht durchgeführt werden.', variant: 'destructive' });
+      toast(fehler('Ausgleich nicht durchgeführt', grundAus(error), 'Bitte prüfe die Einteilung und versuche es noch einmal.'));
     } finally {
       setIsAusgleich(false);
     }
@@ -567,6 +568,7 @@ export default function SeasonTransitionPage() {
     a.download = `Liga-Einteilung_${(seasons.find(s => s.id === selectedTargetSeason)?.name || 'Saison').replace(/\s+/g, '_')}.txt`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(erfolg('Textdatei erstellt', `Die Liga-Einteilung wurde als ${a.download} heruntergeladen.`));
   };
 
   // Vereinsname zu einer clubId (aus der geladenen Einteilung).
@@ -652,7 +654,7 @@ export default function SeasonTransitionPage() {
       toast({ title: 'Ausrichter gespeichert', description: `${count} Liga(en) festgehalten. Nächstes Jahr rotiert der Vorschlag automatisch weiter.` });
     } catch (error) {
       logError('Ausrichter speichern fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: 'Ausrichter konnten nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Ausrichter nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsSavingAusrichter(false);
     }
@@ -736,11 +738,7 @@ export default function SeasonTransitionPage() {
       
     } catch (error: any) {
       logError('Error generating all league suggestions:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Vorschläge für alle Ligen konnten nicht generiert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Vorschläge nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsProcessing(false);
     }

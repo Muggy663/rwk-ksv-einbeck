@@ -7,6 +7,8 @@ import { Download, X, ExternalLink } from 'lucide-react';
 import { isMobileDevice } from '@/lib/utils/is-mobile';
 import { openWithAppChooser } from '@/lib/utils/open-external';
 import { resolveDocumentUrl } from '@/lib/utils/document-url';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 interface DocumentPreviewProps {
   document: Document;
@@ -18,6 +20,7 @@ export function DocumentPreview({ document, isOpen, onClose }: DocumentPreviewPr
   // Wir entfernen den Loading-Status komplett, da er Probleme verursacht
   const [isMobile, setIsMobile] = useState(false);
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const { toast } = useToast();
   
   useEffect(() => {
     // Prüfe, ob wir auf einem mobilen Gerät sind
@@ -97,8 +100,10 @@ export function DocumentPreview({ document, isOpen, onClose }: DocumentPreviewPr
         link.click();
         window.document.body.removeChild(link);
       }
+      toast(erfolg(isNativeApp || isMobile ? 'Dokument wird geöffnet' : 'Download gestartet', `„${document.title}“ ${isNativeApp || isMobile ? 'wird geöffnet.' : 'wird heruntergeladen.'}`));
     } catch (error) {
       logError('Fehler beim Herunterladen:', error);
+      toast(fehler('Download hat nicht geklappt', grundAus(error, 'Das Dokument konnte nicht geladen werden.'), 'Wir öffnen es stattdessen in einem neuen Tab.'));
       // Fallback bei Fehler
       window.open(documentPath, '_blank');
     }
@@ -141,8 +146,10 @@ export function DocumentPreview({ document, isOpen, onClose }: DocumentPreviewPr
         // Standard-Browser
         window.open(fullPath, '_blank');
       }
+      toast(erfolg('Dokument wird geöffnet', `„${document.title}“ öffnet sich im Browser.`));
     } catch (error) {
       logError('Fehler beim Öffnen im Browser:', error);
+      toast(fehler('Dokument nicht geöffnet', grundAus(error, 'Das Dokument konnte nicht geöffnet werden.'), 'Bitte versuche es noch einmal.'));
     }
   };
   

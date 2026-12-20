@@ -18,6 +18,7 @@ import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import type { Season, Team, Club } from '@/types/rwk';
 import Link from 'next/link';
 
+import { erfolg, anzahlText } from '@/lib/ui/rueckmeldung';
 interface StartgeldBerechnung {
   clubId: string;
   clubName: string;
@@ -276,10 +277,7 @@ export default function StartgelderPage() {
     link.click();
     document.body.removeChild(link);
 
-    toast({
-      title: 'Export erfolgreich',
-      description: 'CSV-Datei wurde heruntergeladen.'
-    });
+    toast(erfolg('CSV erstellt', `Die Startgelder von ${anzahlText(berechnungen.length, 'Verein', 'Vereinen')} wurden als CSV heruntergeladen.`));
   };
 
   return (

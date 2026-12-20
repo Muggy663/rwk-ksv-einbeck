@@ -28,6 +28,8 @@ import { DocumentFormData } from '@/lib/services/document-service';
 import { Upload, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { LoadingButton } from '@/components/ui/loading-button';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 interface DocumentFormProps {
   initialData?: Partial<DocumentFormData>;
@@ -40,6 +42,7 @@ export function DocumentForm({ initialData, onSubmit, isSubmitting }: DocumentFo
   const [uploading, setUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const { toast } = useToast();
 
   const form = useForm<DocumentFormData>({
     defaultValues: {
@@ -82,7 +85,8 @@ export function DocumentForm({ initialData, onSubmit, isSubmitting }: DocumentFo
       });
       
       if (!response.ok) {
-        throw new Error('Fehler beim Hochladen der Datei');
+        const body = await response.json().catch(() => null);
+        throw new Error(grundAus(body, 'Fehler beim Hochladen der Datei'));
       }
       
       const data = await response.json();
@@ -93,9 +97,11 @@ export function DocumentForm({ initialData, onSubmit, isSubmitting }: DocumentFo
       form.setValue('fileType', data.fileType);
       
       setUploadSuccess(true);
+      toast(erfolg('Datei hochgeladen', `${file.name} wurde hochgeladen. Denk daran, das Dokument noch zu speichern.`));
     } catch (error) {
       logError('Fehler beim Hochladen:', error);
       setUploadError('Fehler beim Hochladen der Datei. Bitte versuchen Sie es erneut.');
+      toast(fehler('Datei nicht hochgeladen', grundAus(error), 'Bitte prüfe die Datei und versuche es noch einmal.'));
     } finally {
       setUploading(false);
     }

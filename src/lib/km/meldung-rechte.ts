@@ -1,4 +1,4 @@
-import { istMeldeschlussAbgelaufen, type SaisonLike } from '@/lib/utils/km-meldeschluss';
+import { istMeldeschlussAbgelaufen, type SaisonLike, meldeschlussIstVollstaendig } from '@/lib/utils/km-meldeschluss';
 import { deriveUserClubIds } from '@/lib/clubs/userClubs';
 import { istDisziplinFuerTyp, parseSpoNummer, type KMSaisonTyp } from '@/lib/utils/km-disziplin-filter';
 
@@ -39,14 +39,13 @@ export function istKMSportleiter(p: any | null | undefined): boolean {
 }
 
 /**
- * Vereine, für die der Nutzer in der KM handeln darf. Grundlage ist dieselbe Ableitung wie in
- * der Oberfläche. Ein Verein, in dem der Nutzer ausdrücklich eine ANDERE Rolle hat
- * (z. B. Mannschaftsführer), zählt nicht. Vereine ohne Rolleneintrag (reine Mehrfachzuordnung
- * über representedClubs) bleiben wie in der Oberfläche erhalten.
+ * Vereine, für die der Nutzer in der KM handeln darf: nur solche, in denen er ausdrücklich die Rolle
+ * SPORTLEITER hat. Ein Verein als Mannschaftsführer oder nur über representedClubs zählt nicht.
+ * Die Oberfläche (useKMAuth) nutzt dieselbe Funktion.
  */
 export function kmVereineFuerNutzer(p: any | null | undefined): string[] {
   const rollen: Record<string, string> = p && p.clubRoles && typeof p.clubRoles === 'object' ? p.clubRoles : {};
-  return deriveUserClubIds(p).filter((id) => !(id in rollen) || rollen[id] === 'SPORTLEITER');
+  return deriveUserClubIds(p).filter((id) => rollen[id] === 'SPORTLEITER');
 }
 
 /**
@@ -74,7 +73,7 @@ export interface MeldungsPruefung {
   nutzer: KMNutzerKontext;
   /** Schütze der Meldung; null = nicht gefunden. */
   schuetze: any | null;
-  /** Saison der Meldung; null = nicht ermittelbar (dann entfällt die Fristprüfung). */
+  /** Saison der Meldung; null = nicht ermittelbar (dann lehnt die Prüfung für Nicht-Orga ab). */
   saison: (SaisonLike & { status?: string }) | null;
   /** Nur beim Anlegen: Disziplin, die zur Saison passen muss. */
   disziplin?: { spoNummer?: string } | null;
@@ -94,9 +93,15 @@ export function pruefeMeldungsZugriff(p: MeldungsPruefung): ZugriffsErgebnis {
     return { ok: false, status: 403, error: 'Dieser Schütze gehört nicht zu deinem Verein.' };
   }
 
-  if (p.saison) {
+  if (!p.saison) {
+    return { ok: false, status: 403, error: 'Die Saison konnte nicht geprüft werden. Bitte später erneut versuchen.' };
+  }
+  {
     if (String(p.saison.status || '').toLowerCase() !== 'aktiv') {
       return { ok: false, status: 403, error: 'Diese Saison ist nicht aktiv. Melden ist hier nicht möglich.' };
+    }
+    if (!meldeschlussIstVollstaendig(p.saison.meldeschluss)) {
+      return { ok: false, status: 403, error: 'Für diese Saison ist kein gültiger Meldeschluss hinterlegt. Bitte die KM-Orga informieren.' };
     }
     if (istMeldeschlussAbgelaufen(p.saison, p.jetzt)) {
       return {
@@ -124,7 +129,8 @@ export function pruefeMeldungsZugriff(p: MeldungsPruefung): ZugriffsErgebnis {
 export function moeglicheMeldungenCollections(jetzt: Date = new Date()): string[] {
   const bis = jetzt.getFullYear() + 2;
   const liste: string[] = [];
-  for (let jahr = 2025; jahr <= bis; jahr++) {
+  // Rückfall ohne feste Jahreszahl: die letzten sechs Jahre bis zwei Jahre voraus
+  for (let jahr = jetzt.getFullYear() - 6; jahr <= bis; jahr++) {
     for (const typ of ['kk', 'kkp', 'ld']) liste.push(`km_meldungen_${jahr}_${typ}`);
   }
   return liste;

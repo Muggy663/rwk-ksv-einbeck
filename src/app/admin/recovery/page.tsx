@@ -15,6 +15,7 @@ import { auditDatabase, analyzeCriticalDataLoss, type DatabaseAuditResult } from
 import type { Club } from '@/types/rwk';
 import Link from 'next/link';
 
+import { fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function RecoveryPage() {
   const { toast } = useToast();
   useAuth();
@@ -35,10 +36,7 @@ export default function RecoveryPage() {
         })) as Club[];
         setClubs(fetchedClubs);
       } catch (error) {
-        toast({
-          title: 'Fehler beim Laden der Vereine',
-          variant: 'destructive'
-        });
+        toast(fehler('Vereine nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       }
     };
     fetchClubs();
@@ -61,10 +59,7 @@ export default function RecoveryPage() {
         variant: analysisResult.severity === 'critical' ? 'destructive' : 'default'
       });
     } catch (error) {
-      toast({
-        title: 'Fehler beim Audit',
-        variant: 'destructive'
-      });
+      toast(fehler('Audit nicht durchgeführt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsAuditing(false);
     }

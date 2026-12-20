@@ -18,6 +18,7 @@ import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import Link from 'next/link';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 export default function CertificatesPage() {
   const { toast } = useToast();
   const [loading, setLoading] = useState<boolean>(false);
@@ -128,7 +129,6 @@ export default function CertificatesPage() {
     }
     setLoading(true);
     try {
-      toast({ title: 'Info', description: 'Die Urkunden werden generiert. Dies kann einen Moment dauern.' });
       const currentDateFormatted = ceremonyDate ?
         format(new Date(ceremonyDate), 'dd. MMMM yyyy', { locale: de }) :
         format(new Date(), 'dd. MMMM yyyy', { locale: de });
@@ -251,10 +251,10 @@ export default function CertificatesPage() {
         });
       }
 
-      toast({ title: 'Erfolg', description: `${allCertificates.length} Urkunden wurden erfolgreich generiert.` });
+      toast(erfolg('Urkunden erstellt', `${anzahlText(allCertificates.length, 'Urkunde', 'Urkunden')} als PDF ${combinePdf ? 'in einer Datei ' : ''}heruntergeladen.`));
     } catch (error) {
       logError('Fehler beim Generieren der Urkunden:', error);
-      toast({ title: 'Fehler', description: 'Die Urkunden konnten nicht generiert werden.', variant: 'destructive' });
+      toast(fehler('Urkunden nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setLoading(false);
     }
@@ -268,7 +268,6 @@ export default function CertificatesPage() {
     }
     setLoading(true);
     try {
-      toast({ title: 'Info', description: 'Die Urkunden für Gesamtsieger werden generiert. Dies kann einen Moment dauern.' });
       const currentDateFormatted = ceremonyDate ?
         format(new Date(ceremonyDate), 'dd. MMMM yyyy', { locale: de }) :
         format(new Date(), 'dd. MMMM yyyy', { locale: de });
@@ -340,10 +339,10 @@ export default function CertificatesPage() {
         });
       }
 
-      toast({ title: 'Erfolg', description: `${certificates.length} Urkunden wurden erfolgreich generiert.` });
+      toast(erfolg('Urkunden erstellt', `${anzahlText(certificates.length, 'Urkunde', 'Urkunden')} für die Gesamtsieger als PDF heruntergeladen.`));
     } catch (error) {
       logError('Fehler beim Generieren der Urkunden für Gesamtsieger:', error);
-      toast({ title: 'Fehler', description: 'Die Urkunden konnten nicht generiert werden.', variant: 'destructive' });
+      toast(fehler('Urkunden nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setLoading(false);
     }

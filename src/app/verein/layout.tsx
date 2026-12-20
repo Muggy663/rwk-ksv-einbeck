@@ -74,8 +74,8 @@ export default function VereinLayout({ children }: VereinLayoutProps) {
   // Logout-Handler
   const handleLogout = async () => {
     try {
+      // signOut meldet "Du wurdest abgemeldet." und leitet selbst zur Anmeldeseite weiter
       await signOut();
-      router.push('/');
     } catch (error) {
       logError("Logout error:", error);
     }

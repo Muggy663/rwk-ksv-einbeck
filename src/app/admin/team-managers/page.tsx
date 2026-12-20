@@ -13,6 +13,7 @@ import { collection, query, where } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 interface Season {
   id: string;
   year: string;
@@ -285,17 +286,10 @@ export default function TeamManagersPage() {
       link.click();
       document.body.removeChild(link);
       
-      toast({
-        title: 'Export erfolgreich',
-        description: 'Die Mannschaftsführer wurden erfolgreich exportiert.'
-      });
+      toast(erfolg('CSV erstellt', `${anzahlText(filteredManagers.length, 'Mannschaftsführer', 'Mannschaftsführer')} wurden als CSV heruntergeladen.`));
     } catch (error) {
       logError('Fehler beim Exportieren der Daten:', error);
-      toast({
-        title: 'Export fehlgeschlagen',
-        description: 'Beim Exportieren der Daten ist ein Fehler aufgetreten.',
-        variant: 'destructive'
-      });
+      toast(fehler('CSV nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
   

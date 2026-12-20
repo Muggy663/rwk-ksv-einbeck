@@ -16,6 +16,7 @@ import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 const SUPPORT_TICKETS_COLLECTION = "support_tickets";
 
@@ -70,7 +71,7 @@ export default function SupportTicketsPage() {
         setTickets(fetchedTickets);
       } catch (error) {
         logError("Error fetching support tickets:", error);
-        toast({ title: 'Fehler', description: 'Tickets konnten nicht geladen werden.', variant: 'destructive' });
+        toast(fehler('Tickets nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       } finally {
         setLoading(false);
       }
@@ -95,8 +96,11 @@ export default function SupportTicketsPage() {
       if (selectedTicket && selectedTicket.id === ticketId) {
         setSelectedTicket({ ...selectedTicket, status: newStatus as SupportTicket['status'] });
       }
+      const statusNamen: Record<string, string> = { neu: 'Neu', in_bearbeitung: 'In Bearbeitung', gelesen: 'Gelesen', geschlossen: 'Geschlossen' };
+      toast(erfolg('Status geändert', `Das Ticket "${tickets.find(t => t.id === ticketId)?.subject ?? ''}" steht jetzt auf "${statusNamen[newStatus] ?? newStatus}".`));
     } catch (error) {
       logError("Error updating ticket status:", error);
+      toast(fehler('Status nicht geändert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setUpdatingStatus(false);
     }
@@ -112,8 +116,10 @@ export default function SupportTicketsPage() {
       const ticketRef = doc(db, SUPPORT_TICKETS_COLLECTION, ticketId);
       await deleteDoc(ticketRef);
       
+      const geloescht = tickets.find(t => t.id === ticketId);
       // Update local state
       setTickets(tickets.filter(ticket => ticket.id !== ticketId));
+      toast(erfolg('Ticket gelöscht', `Das Ticket "${geloescht?.subject ?? ''}" wurde gelöscht.`));
       
       if (selectedTicket && selectedTicket.id === ticketId) {
         setIsDialogOpen(false);
@@ -121,7 +127,7 @@ export default function SupportTicketsPage() {
       }
     } catch (error) {
       logError("Error deleting ticket:", error);
-      alert('Fehler beim Löschen des Tickets.');
+      toast(fehler('Ticket nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setDeletingTicket(null);
     }
@@ -187,8 +193,9 @@ RWK Einbeck`
       });
       if (!res.ok) throw new Error((await res.json()).error);
       setVerificationSent(email);
+      toast(erfolg('E-Mail gesendet', `Die Bestätigungs-E-Mail wurde an ${email} geschickt.`));
     } catch (error: any) {
-      alert('Fehler: ' + error.message);
+      toast(fehler('E-Mail nicht gesendet', grundAus(error), 'Bitte prüfe die Adresse und versuche es noch einmal.'));
     } finally {
       setSendingVerification(false);
     }

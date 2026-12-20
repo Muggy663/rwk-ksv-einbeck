@@ -13,7 +13,8 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useToast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import { logLoginEvent } from '@/lib/services/login-monitor-service';
-import { sicherenRedirectPfad } from '@/lib/auth/login-redirect';
+import { rueckkehrAusUrl, bewussteAbmeldungVergessen } from '@/lib/auth/login-redirect';
+import { fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 const SECURITY_HINTS = [
   "🔒 Verbindung ist SSL-verschlüsselt",
@@ -126,13 +127,16 @@ export default function UnifiedLoginPage() {
           });
           
           if (!response.ok) {
-            logError('API-Fehler:', await response.text());
+            const antwortText = await response.text();
+            logError('API-Fehler:', antwortText);
+            toast(fehler('Konto nur teilweise eingerichtet', 'Dein Konto wurde angelegt, aber die Einrichtung deiner Rechte ist fehlgeschlagen.', 'Melde dich bitte an. Wenn etwas fehlt, wende dich an den Support.'));
           } else {
             logDebug('user_permissions erfolgreich erstellt');
             await new Promise(resolve => setTimeout(resolve, 1000));
           }
         } catch (apiError) {
           logError('API-Aufruf fehlgeschlagen:', apiError);
+          toast(fehler('Konto nur teilweise eingerichtet', 'Dein Konto wurde angelegt, aber die Einrichtung deiner Rechte ist fehlgeschlagen.', 'Melde dich bitte an. Wenn etwas fehlt, wende dich an den Support.'));
         }
         
         // E-Mail-Bestätigung
@@ -145,6 +149,7 @@ export default function UnifiedLoginPage() {
           });
         } catch (emailError) {
           logError('E-Mail-Fehler:', emailError);
+          toast(fehler('Bestätigungs-E-Mail nicht gesendet', grundAus(emailError, 'Die E-Mail konnte nicht verschickt werden.'), 'Melde dich an und tippe auf „Bestätigungs-E-Mail erneut senden“.'));
         }
       }
 
@@ -198,7 +203,9 @@ export default function UnifiedLoginPage() {
 
   const redirectBasedOnPermissions = async (uid: string) => {
     // Rückkehrziel innerhalb des Schießnachweises gilt für alle (z. B. Login aus "Einträge" oder "PDF")
-    const rueckkehrZiel = sicherenRedirectPfad(new URLSearchParams(window.location.search).get('redirect'));
+    // Nach einer bewussten Abmeldung (auch durch eine andere Person am selben Gerät) nicht zur alten Seite zurückspringen
+    const rueckkehrZiel = rueckkehrAusUrl(window.location.search);
+    bewussteAbmeldungVergessen();
     const schiessnachweisZiel = rueckkehrZiel && rueckkehrZiel.startsWith('/schiessnachweis') ? rueckkehrZiel : '/schiessnachweis';
     try {
       const userDoc = await getDoc(doc(db, 'user_permissions', uid));
@@ -221,8 +228,7 @@ export default function UnifiedLoginPage() {
         router.push(schiessnachweisZiel);
       } else {
         // Hat RWK/KM-Zugriff: zurück zur Seite, von der der Login kam (z. B. "Jetzt melden"), sonst Arbeitsbereich
-        const rueckkehr = sicherenRedirectPfad(new URLSearchParams(window.location.search).get('redirect'));
-        router.push(rueckkehr || '/dashboard-auswahl');
+        router.push(rueckkehrZiel || '/dashboard-auswahl');
       }
     } catch (error) {
       logError('Fehler beim Laden der Berechtigungen:', error);

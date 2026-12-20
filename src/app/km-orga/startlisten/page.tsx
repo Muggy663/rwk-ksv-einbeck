@@ -11,6 +11,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Save, Clock, MapPin, Target } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
+import { pruefeAntwort } from '@/components/km/antwort-pruefen';
 import { db } from '@/lib/firebase/config';
 import { collection } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
@@ -97,6 +99,7 @@ export default function StartlistenPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Konfiguration:', error);
+        toast(fehlerMeldung('Einstellungen nicht geladen', grundAus(error), 'Die Felder sind leer. Bitte lade die Seite neu.'));
       }
     };
     
@@ -210,6 +213,7 @@ export default function StartlistenPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Meldungen:', error);
+        toast(fehlerMeldung('Meldungen nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       }
     };
     
@@ -229,11 +233,7 @@ export default function StartlistenPage() {
 
   const handleSave = async () => {
     if (!config.austragungsort || !config.startDatum || config.disziplinen.length === 0 || config.verfuegbareStaende.length === 0) {
-      toast({
-        title: "Fehlende Angaben",
-        description: "Bitte füllen Sie alle Pflichtfelder aus.",
-        variant: "destructive"
-      });
+      toast(fehlerMeldung('Nicht gespeichert', 'Es fehlen Angaben.', 'Bitte fülle Ort, Datum, Disziplinen und Stände aus.'));
       return;
     }
 
@@ -254,16 +254,11 @@ export default function StartlistenPage() {
         body: JSON.stringify(editId ? { id: editId, ...configToSave } : configToSave)
       });
       
-      if (!response.ok) {
-        throw new Error('API-Fehler beim Speichern');
-      }
+      await pruefeAntwort(response);
       
 
       
-      toast({
-        title: editId ? "Konfiguration aktualisiert" : "Konfiguration gespeichert",
-        description: `Einstellungen für ${config.verfuegbareStaende.length} Stände ${editId ? 'aktualisiert' : 'gespeichert'}.`
-      });
+      toast(erfolg(editId ? 'Startlisten-Einstellungen geändert' : 'Startlisten-Einstellungen gespeichert', `Die Einstellungen für ${config.verfuegbareStaende.length} Stände sind ${editId ? 'geändert' : 'gespeichert'}.`));
       
       // Weiterleitung zur Konfigurationsübersicht
       setTimeout(() => {
@@ -271,11 +266,7 @@ export default function StartlistenPage() {
       }, 1500);
     } catch (error) {
       logError('Fehler beim Speichern:', error);
-      toast({
-        title: "Fehler",
-        description: "Die Konfiguration konnte nicht gespeichert werden.",
-        variant: "destructive"
-      });
+      toast(fehlerMeldung('Einstellungen nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setSaving(false);
     }

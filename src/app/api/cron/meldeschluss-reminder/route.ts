@@ -11,7 +11,7 @@ import { Resend } from 'resend';
 import { createHash, timingSafeEqual } from 'crypto';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { parseMeldeschluss } from '@/lib/utils/km-meldeschluss';
+import { parseMeldeschluss, meldeschlussKalendertag, kalendertagBerlin } from '@/lib/utils/km-meldeschluss';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
 
 // Fenster: an welchen Tagen vor dem Meldeschluss erinnert wird.
@@ -96,10 +96,12 @@ async function ladeFaelligeSaisons(jetzt: Date): Promise<SaisonReminder[]> {
     href: string
   ) => {
     const deadline = parseMeldeschluss(meldeschluss);
-    if (!deadline) return;
-    // Volle Tage bis zum Meldeschluss (Ende des Meldeschlusstags berücksichtigt der Parser).
-    const msBis = deadline.getTime() - jetzt.getTime();
-    const tageBis = Math.ceil(msBis / (24 * 60 * 60 * 1000));
+    const letzterTag = meldeschlussKalendertag(meldeschluss);
+    if (!deadline || !letzterTag) return;
+    // Kalendertage (Europe/Berlin) bis zum Meldeschluss; der Meldeschluss-Tag zählt als 1 Tag
+    // (gleiche Tageslogik wie istMeldeschlussAbgelaufen, gültig bis 23:59).
+    const tageBis =
+      Math.round((Date.parse(letzterTag) - Date.parse(kalendertagBerlin(jetzt))) / (24 * 60 * 60 * 1000)) + 1;
     if (tageBis >= REMINDER_MIN_DAYS && tageBis <= REMINDER_MAX_DAYS) {
       result.push({ key, bereich, titel, deadline, href });
     }
@@ -163,7 +165,8 @@ function buildEmail(
 ): { subject: string; text: string; html: string } {
   // Resttage als reine Kalendertag-Differenz in UTC (kein Aufrunden durch Uhrzeit).
   const tagWert = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  const tageBis = Math.max(1, Math.round((tagWert(s.deadline) - tagWert(jetzt)) / (24 * 60 * 60 * 1000)));
+  const heuteBerlin = Date.parse(kalendertagBerlin(jetzt));
+  const tageBis = Math.max(1, Math.round((tagWert(s.deadline) - heuteBerlin) / (24 * 60 * 60 * 1000)));
   const bereichLang = s.bereich === 'RWK' ? 'Rundenwettkampf' : 'Kreismeisterschaft';
   const datum = formatDatum(s.deadline);
   const url = `https://rwk-einbeck.de${s.href}`;
@@ -262,8 +265,9 @@ async function oeffneFaelligeRwkFenster(
       // Nur öffnen, wenn ein Meldestart gesetzt und erreicht/überschritten ist.
       if (!start) continue;
       // Öffnen ab dem Meldestart-Tag: sobald "jetzt" den Beginn dieses Tages erreicht.
-      const startTagesbeginn = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, 0, 0, 0);
-      if (jetzt.getTime() < startTagesbeginn.getTime()) continue;
+      // Vergleich als Kalendertag (Europe/Berlin), wie beim Meldeschluss.
+      const startTag = meldeschlussKalendertag(s.meldestart);
+      if (!startTag || kalendertagBerlin(jetzt) < startTag) continue;
 
       // Status auf "Anmeldung möglich" setzen -> Meldefenster offen.
       // Ein evtl. vorhandenes "Meldungen abgeschlossen"-Flag wieder entfernen.
@@ -331,9 +335,9 @@ async function schliesseAbgelaufeneRwkFenster(jetzt: Date, resend: Resend): Prom
 
     for (const d of snap.docs) {
       const s = d.data() as any;
-      const deadline = parseMeldeschluss(s.meldeschluss);
-      // Nur schließen, wenn ein gültiger Meldeschluss existiert und er vorbei ist.
-      if (!deadline || jetzt.getTime() <= deadline.getTime()) continue;
+      const letzterTag = meldeschlussKalendertag(s.meldeschluss);
+      // Nur schließen, wenn ein gültiger Meldeschluss existiert und der letzte Tag (bis 23:59 Berlin) vorbei ist.
+      if (!letzterTag || kalendertagBerlin(jetzt) <= letzterTag) continue;
 
       // Status zurück auf "Vorbereitung" -> Meldefenster ist zu, Anmeldung gesperrt.
       // Zusätzlich ein kosmetisches Flag setzen, damit die Saisonliste "Meldungen
@@ -391,7 +395,7 @@ async function schliesseAbgelaufeneRwkFenster(jetzt: Date, resend: Resend): Prom
 
       // Zusammenfassungs-Mail an den RWK-Leiter
       if (process.env.RESEND_API_KEY) {
-        const datum = formatDatum(deadline);
+        const datum = formatDatum(parseMeldeschluss(s.meldeschluss) || jetzt);
         const text =
           `Das Meldefenster wurde automatisch geschlossen.\r\n\r\n` +
           `Saison: ${name}\r\n` +

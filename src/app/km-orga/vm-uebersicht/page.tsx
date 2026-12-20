@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Trophy, AlertTriangle, CheckCircle, Filter, Download } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
@@ -103,6 +104,7 @@ export default function VMUebersichtPage() {
       }
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
+      toast(fehlerMeldung('Saisons nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     }
   };
 
@@ -237,12 +239,13 @@ export default function VMUebersichtPage() {
       XLSX.utils.book_append_sheet(workbook, worksheet, 'VM-Übersicht');
       
       const fileName = `VM_Uebersicht_${new Date().toISOString().split('T')[0]}.xlsx`;
-      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName);
-      
-      toast({ title: 'Export erstellt', description: `${fileName} wurde heruntergeladen.` });
+      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName).then(
+        () => toast(erfolg('Excel erstellt', `${fileName} ist gespeichert.`)),
+        (err) => toast(fehlerMeldung('Excel nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))
+      );
     } catch (error) {
       logError('Export-Fehler:', error);
-      toast({ title: 'Fehler', description: 'Export konnte nicht erstellt werden.', variant: 'destructive' });
+      toast(fehlerMeldung('Excel nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -293,7 +296,7 @@ export default function VMUebersichtPage() {
         <div>
           <h1 className="text-3xl font-bold text-primary">🏆 VM-Ergebnisse Übersicht</h1>
           <p className="text-muted-foreground">
-            Vereinsmeisterschaft-Ergebnisse und Qualifikationen für die KM 2026
+            Vereinsmeisterschaft-Ergebnisse und Qualifikationen für die KM
           </p>
         </div>
       </div>
@@ -514,7 +517,7 @@ export default function VMUebersichtPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Trophy className="h-5 w-5" />
-            Qualifikations-Limits (Vorjahr 2025)
+            Qualifikations-Limits (Vorjahr)
           </CardTitle>
         </CardHeader>
         <CardContent>

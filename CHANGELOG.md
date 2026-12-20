@@ -4,14 +4,38 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
-## Version 3.4.5_w (19.12.2026)
+## Version 3.5.0_w (20.12.2026)
 
-**KM-Mannschaften: Bearbeiten nach einer automatischen Generierung**
+Großes Update für die Kreismeisterschaft (KM), die Mitgliederverwaltung und die Rückmeldungen in der ganzen App.
 
-- **Sportleiter: Schützen tauschen funktioniert wieder**: Nach „KI generieren“ ließ sich eine Mannschaft oft nicht mehr ändern. Die Seite prüfte beim Hinzufügen mit eigenen, stark vereinfachten Altersklassen-Regeln, der Generator aber mit den echten Mannschaftsregeln. Dadurch wurde z. B. in einem Team „Herren III, IV, IV“ ein gerade entfernter Schütze nicht mehr zum Hinzufügen angeboten, und gemischte Gruppen wie „Senioren I–II“ ließen sich nicht ergänzen. Jetzt gelten beim Bearbeiten dieselben Regeln wie beim Generieren
-- **Klare Hinweise statt stummer Klicks**: Ist eine Mannschaft mit 3 Schützen voll, steht dort „Entferne zuerst einen Schützen“ (vorher passierte beim Klick nichts). Passen gemeldete Schützen nicht zur Mannschaft, steht darunter, wie viele und wer (andere Altersklasse oder Gruppe). Die Liste war außerdem auf 10 Schützen begrenzt und zeigte Schützen anderer Vereine
-- **KM-Orga und Admin: Mannschaften verwalten**: Die Seite „Mannschaften verwalten“ zeigte alle Mannschaften nur an. Jetzt gibt es dort „Bearbeiten“ (Schützen entfernen und hinzufügen, auch aus anderen Klassen mit Warnhinweis), „🔒 Fest“ / „🔓 Lösen“, Löschen und „Neue Mannschaft“ für jeden Verein. Auch Schützen, die nicht mehr gefunden werden, lassen sich aus einer Mannschaft entfernen
-- Fehler beim Speichern nennen jetzt den Grund und setzen die Anzeige zurück
+**Überall Bestätigungen: Du siehst, was passiert ist**
+- Nach fast jeder Aktion blendet die App jetzt eine Meldung ein: gespeichert, gelöscht, gesendet, heruntergeladen, abgemeldet, Passwort geändert, Termin angelegt, Mitglied gespeichert, Mannschaft gebildet, Import fertig (mit Anzahl) und vieles mehr. Meldungen nennen konkret, was gemeint ist (Name, Anzahl, Ziel)
+- Klappt etwas nicht, steht der Grund in einfachen Worten da und was du tun kannst (vorher stand oft nichts oder nur „Fehler“). Mehrere stille Fehler sind aufgedeckt: z. B. meldete die Altersklassen-Seite „Gespeichert“, obwohl der Server abgelehnt hatte
+- Abmelden zeigt „Du wurdest abgemeldet“, Dokument-Download und Dateierstellung (PDF, Excel, CSV) werden bestätigt, das Feedback-Formular lädt erst nach 2 Sekunden neu, damit die Bestätigung sichtbar bleibt (und lässt sich in der Zeit nicht doppelt absenden)
+- Nach dem Abmelden springt die nächste Anmeldung am selben Gerät nicht mehr auf die zuletzt offene Seite der vorherigen Person
+
+**KM-Mannschaften**
+- **Automatisch bilden mit Vorschau**: Du siehst zuerst, welche Mannschaften entstehen, welche ersetzt werden, welche fest bleiben und wer ohne Mannschaft bleibt (mit Grund). Erst „Übernehmen“ speichert, und zwar genau die gezeigte Vorschau. Es wird nur der gewählte Verein neu gebildet, nur in aktiven Saisons. Entsteht keine neue Mannschaft, wird nichts gelöscht. Ersetzte oder gelöschte Mannschaften werden vorher in einem Papierkorb gesichert
+- **Wer ins Team kommt**: Schützen mit VM-Ergebnis zuerst (höchstes zuerst), alle anderen danach in einer festen, nachvollziehbaren Reihenfolge. Der Sportleiter kann danach von Hand ändern
+- **Bearbeiten wie beim Bilden**: Hinzufügen und Tauschen folgt denselben Mannschaftsregeln wie das automatische Bilden. Vorher wurde ein gerade entfernter Schütze oft nicht mehr angeboten. Bei vollen Mannschaften steht ein Hinweis da. Von Hand geänderte Mannschaften werden automatisch „fest“ und werden nicht überschrieben. Mit „Lösen“ gibst du sie wieder frei
+- **Der Server prüft mit**: höchstens 3 Schützen, richtiger Verein, Meldung vorhanden, nicht in einer anderen Mannschaft derselben Disziplin, passende Gruppe (KM-Orga und Admin dürfen davon abweichen, mit Hinweis)
+- **Nach dem Meldeschluss** ändert nur noch die KM-Orga Mannschaften. Dazu gibt es einen gelben Hinweis, und die Knöpfe sind gesperrt. Sportleiter sehen nur aktive Saisons
+- **Noch ohne Mannschaft**: neue Liste mit Grund (Gruppe zu klein, keine Mannschaftswertung, keine Regel). Schützen ohne Meldung oder ohne Datensatz stehen rot in der Mannschaft und lassen sich entfernen
+- **Meldung löschen**: Steht der Schütze noch in einer Mannschaft, fragt die App nach und entfernt ihn auf Wunsch gleich dort mit. Vorher blieb er als „Geist“ in der Mannschaft
+- Klarere Texte: „KI“ gibt es nicht mehr, die Anleitung beschreibt das echte Verhalten, bei Ladefehlern erscheint „Erneut versuchen“ statt „Noch keine Mannschaften“
+- **KM-Orga/Admin: „Mannschaften verwalten“** kann jetzt bearbeiten, fest setzen, löschen und neue Mannschaften für jeden Verein anlegen (vorher nur Anzeige)
+
+**KM-Meldungen und Ergebnisse**
+- **VM-Ergebnis mit Zehnteln**: Komma oder Punkt (z. B. 387,5), höchstens eine Nachkommastelle, mit Prüfung gegen die mögliche Ringzahl. Gilt auch beim Bearbeiten in der Übersicht und in der KM-Orga (dort wurde 387,5 bisher zu 387)
+- **KM-Ergebnisse und David21 abgeschaltet**: Das Eintragen und Importieren von KM-Ergebnissen sowie David21 sind deaktiviert (der alte Import schrieb nichts und meldete trotzdem Erfolg). Die Seiten zeigen einen Hinweis, das VM-Ergebnis trägst du weiter beim Melden ein
+- **Altersklasse bleibt aktuell**: Ändern sich Geburtsjahr oder Geschlecht eines Mitglieds, werden die Altersklassen der Meldungen in aktiven Saisons neu berechnet. Die App warnt, wenn ein Schütze dadurch nicht mehr zu seiner Mannschaft passt
+- **Meldeschluss zuverlässiger**: Er muss als vollständiges Datum eingetragen sein. Konnte die Saison nicht geprüft werden, wird für Sportleiter abgelehnt statt die Frist zu überspringen. Banner, Erinnerungen und Server rechnen denselben Kalendertag (bis 23:59 Uhr deutscher Zeit)
+- **Keine festen Jahreszahlen mehr**: Jahr und Meldungs-Collection kommen aus der Saison. Eine neue Saison (auch 2031 oder später) funktioniert ohne Änderung am Programm, ein automatischer Test wacht darüber
+
+**Mitglieder**
+- **Mitcom-Import mit Bestätigung**: Vorab siehst du pro Mitglied alle Abweichungen (alt → neu), entscheidest je Feld „übernehmen“ oder „überspringen“ und bestätigst gelöschte Mitglieder und unklare Zuordnungen einzeln. Zuordnung nach Name und Geburtsjahr, gleichnamige Mitglieder werden nicht mehr vermischt. Ohne Vereinsnummer ist der Import für Sportleiter gesperrt. Geburtsjahre ab 2020 (Kinder) werden nicht mehr abgelehnt
+- **KM-Altersklassen in der Liste** (Freihand und Auflage für die aktive Saison) statt der RWK-Berechnung
+- **Rechte**: Sportleiter bearbeiten nur Vereine, in denen sie ausdrücklich Sportleiter sind. Mannschaftsführer tragen nur RWK-Ergebnisse ein
 
 ---
 

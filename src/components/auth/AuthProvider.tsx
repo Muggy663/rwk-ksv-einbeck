@@ -8,7 +8,9 @@ import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/config';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { mitWiederholung, istWiederholbar } from '@/lib/utils/retry';
-import { loginUrlMitRueckkehr } from '@/lib/auth/login-redirect';
+import { loginUrlMitRueckkehr, bewussteAbmeldungMerken } from '@/lib/auth/login-redirect';
+import { useRouter } from 'next/navigation';
+import { erfolg, fehler, grundAus, info } from '@/lib/ui/rueckmeldung';
 
 const ADMIN_EMAIL = "admin@rwk-einbeck.de";
 const INACTIVITY_TIMEOUT = 10 * 60 * 1000; // 10 Minuten in Millisekunden
@@ -27,6 +29,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [appPermissionsError, setAppPermissionsError] = useState<string | null>(null);
 
   const { toast } = useToast();
+  const router = useRouter();
   const [timeLeft, setTimeLeft] = useState(10 * 60); // 10 Minuten in Sekunden
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
   // Zeitstempel (ms) der letzten Benutzeraktivität. Grundlage für die
@@ -53,11 +56,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
     if (remainingMs <= 0) {
       automatischeAbmeldungRef.current();
-      toast({
-        title: "Automatische Abmeldung",
-        description: "Du wurdest wegen Inaktivität abgemeldet. Noch nicht gespeicherte Ergebnisse bleiben auf diesem Gerät erhalten.",
-        variant: "default"
-      });
+      toast(info('Automatische Abmeldung', 'Du wurdest wegen Inaktivität abgemeldet. Noch nicht gespeicherte Ergebnisse bleiben auf diesem Gerät erhalten.'));
       return;
     }
     // Nur bei Änderung setzen (der Wert steckt in einem eigenen Kontext, s. u.)
@@ -234,8 +233,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       
       await waitForAuth();
       
-      toast({ title: "Erfolgreich angemeldet", description: "Willkommen zurück!" });
-      
+      // Keine Erfolgsmeldung hier: die Seite lädt gleich komplett neu (harter Wechsel), eine Meldung würde verschwinden.
       // Weiterleitung erst nach vollständigem Auth-Load
       window.location.href = '/dashboard-auswahl';
     } catch (err: any) {
@@ -251,7 +249,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         errorMessage = 'Ungültige Anmeldedaten. Bitte überprüfen Sie E-Mail und Passwort.';
       }
       
-      toast({ title: "Anmeldefehler", description: errorMessage, variant: "destructive" });
+      toast(fehler('Anmeldung fehlgeschlagen', grundAus(errorMessage), 'Bitte prüfe E-Mail und Passwort.'));
       setLoading(false); // Wichtig: Loading auch im Fehlerfall beenden
     }
     // setLoading(false) wird durch onAuthStateChanged's setLoading(false) gehandhabt, oder hier explizit setzen
@@ -266,15 +264,16 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         countdownTimerRef.current = null;
       }
       
+      // Bewusste Abmeldung: Die nächste Anmeldung springt nicht zur zuletzt offenen Seite zurück
+      bewussteAbmeldungMerken();
       await signOutUser();
       // setUser(null) und fetchUserAppPermissions(null) werden durch onAuthStateChanged getriggert
-      toast({ title: "Erfolgreich abgemeldet" });
-      
-      // Weiterleitung zur Login-Seite
-      window.location.href = '/login';
+      // Weiterleitung zur Login-Seite ohne Neuladen, damit die Meldung sichtbar bleibt
+      toast(erfolg('Abgemeldet', 'Du wurdest abgemeldet.'));
+      router.push('/login');
     } catch (err: any) {
       setError(err);
-      toast({ title: "Abmeldefehler", description: err.message, variant: "destructive" });
+      toast(fehler('Abmelden hat nicht geklappt', grundAus(err), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -287,7 +286,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       }
       const rueckkehr = window.location.pathname + window.location.search;
       await signOutUser();
-      window.location.href = loginUrlMitRueckkehr(rueckkehr);
+      router.push(loginUrlMitRueckkehr(rueckkehr));
     } catch (err: any) {
       setError(err);
     }
@@ -324,18 +323,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       // Dann Passwort ändern
       await updateUserPassword(newPassword);
       
-      toast({ 
-        title: "Passwort geändert", 
-        description: "Ihr Passwort wurde erfolgreich aktualisiert." 
-      });
+      // Die Erfolgsmeldung zeigt das Formular (PasswordChangeForm), damit sie nicht doppelt erscheint.
     } catch (err: any) {
       setError(err);
       const errorMessage = err.message || "Ein unbekannter Fehler ist aufgetreten.";
-      toast({ 
-        title: "Fehler beim Ändern des Passworts", 
-        description: errorMessage, 
-        variant: "destructive" 
-      });
+      toast(fehler('Passwort nicht geändert', grundAus(errorMessage), 'Bitte prüfe das aktuelle Passwort und versuche es noch einmal.'));
       throw err; // Fehler weitergeben für die Behandlung im Formular
     }
   };

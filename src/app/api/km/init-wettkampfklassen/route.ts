@@ -5,7 +5,7 @@ import { db } from '@/lib/firebase/config';
 import { collection, addDoc, getDocs } from 'firebase/firestore';
 import { requireKMOrga } from '@/lib/auth/api-auth';
 
-const WETTKAMPFKLASSEN_2026 = [
+const WETTKAMPFKLASSEN_STANDARD = [
   { name: 'Schüler I m', minAlter: 12, maxAlter: 14, geschlecht: 'male' },
   { name: 'Schüler I w', minAlter: 12, maxAlter: 14, geschlecht: 'female' },
   { name: 'Jugend m', minAlter: 15, maxAlter: 18, geschlecht: 'male' },
@@ -63,13 +63,12 @@ export async function POST(request: NextRequest) {
       existingSnapshot.docs.map(doc => doc.data().name)
     );
     
-    for (const klasse of WETTKAMPFKLASSEN_2026) {
+    for (const klasse of WETTKAMPFKLASSEN_STANDARD) {
       // Nur hinzufügen wenn Name noch nicht existiert
       if (!existingNames.has(klasse.name)) {
 
         await addDoc(collectionRef, {
           ...klasse,
-          saison: '2026',
           createdAt: new Date()
         });
       }
@@ -77,7 +76,7 @@ export async function POST(request: NextRequest) {
     
     return NextResponse.json({
       success: true,
-      message: 'Wettkampfklassen für 2026 erfolgreich initialisiert'
+      message: 'Wettkampfklassen erfolgreich initialisiert'
     });
   } catch (error) {
     logError('Fehler beim Initialisieren der Wettkampfklassen:', error);

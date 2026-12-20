@@ -13,6 +13,8 @@ import { isMobileDevice } from '@/lib/utils/is-mobile';
 import { downloadFile } from '@/lib/utils/download-file';
 import { useNativeApp } from '@/components/ui/native-app-detector';
 import { resolveDocumentUrl } from '@/lib/utils/document-url';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 // Funktion zur Generierung des korrekten Pfads
 function getDocumentPath(path: string): string {
@@ -32,6 +34,7 @@ export function DocumentCard({ document }: { document: Document }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [, setIsMobile] = useState(false);
   const { isNativeApp } = useNativeApp();
+  const { toast } = useToast();
   const documentPath = getDocumentPath(document.path);
   
   useEffect(() => {
@@ -127,12 +130,15 @@ export function DocumentCard({ document }: { document: Document }) {
                             // Für iOS und andere
                             window.open(fullPath, '_system');
                           }
+                          toast(erfolg('Dokument wird geöffnet', `„${document.title}“ wird in einer anderen App geöffnet.`));
                         } else {
                           // Standard-Download-Methode
                           downloadFile(documentPath, document.title + '.pdf');
+                          toast(erfolg('Download gestartet', `„${document.title}“ wird heruntergeladen.`));
                         }
                       } catch (error) {
                         logError('Fehler beim Herunterladen:', error);
+                        toast(fehler('Download hat nicht geklappt', grundAus(error, 'Das Dokument konnte nicht geladen werden.'), 'Wir öffnen es stattdessen in einem neuen Tab.'));
                         // Fallback bei Fehler
                         window.open(documentPath, '_blank');
                       }

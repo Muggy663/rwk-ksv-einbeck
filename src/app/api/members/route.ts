@@ -8,6 +8,7 @@ import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { secureLogger } from '@/lib/utils/secure-logger';
+import { istGueltigesGeburtsjahr, geburtsjahrHinweis, normalisiereName } from '@/lib/members/stammdaten';
 import {
   derivePermissions,
   isClubAllowed,
@@ -159,8 +160,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Ungültiger Request-Body' }, { status: 400 });
   }
 
-  const firstName = str(body.firstName);
-  const lastName = str(body.lastName);
+  const firstName = normalisiereName(body.firstName);
+  const lastName = normalisiereName(body.lastName);
   const clubId = str(body.clubId);
   const genderRaw = str(body.gender);
   const gender = genderRaw === 'male' || genderRaw === 'female' ? genderRaw : 'unknown';
@@ -179,8 +180,8 @@ export async function POST(request: NextRequest) {
   if (!clubId) {
     return NextResponse.json({ success: false, error: 'Verein ist erforderlich' }, { status: 400 });
   }
-  if (birthYear !== undefined && (isNaN(birthYear) || birthYear < 1900 || birthYear > 2100)) {
-    return NextResponse.json({ success: false, error: 'Ungültiges Geburtsjahr' }, { status: 400 });
+  if (birthYear !== undefined && !istGueltigesGeburtsjahr(birthYear)) {
+    return NextResponse.json({ success: false, error: `Ungültiges Geburtsjahr. ${geburtsjahrHinweis()}` }, { status: 400 });
   }
 
   // Vereins-Berechtigung prüfen (Sportleiter nur eigene Vereine).
@@ -201,7 +202,7 @@ export async function POST(request: NextRequest) {
     gender,
     clubId,
     isActive: true,
-    source: 'manual',
+    source: str(body.source) === 'mitcom_import' ? 'mitcom_import' : 'manual',
     createdBy: user.uid,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),

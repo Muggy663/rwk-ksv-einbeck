@@ -41,6 +41,7 @@ import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 
+import { fehler, grundAus } from '@/lib/ui/rueckmeldung';
 const CLUBS_COLLECTION = "clubs";
 
 type ClubWithNumber = Club & { clubNumber?: string };
@@ -104,7 +105,7 @@ export default function AdminClubsPage() {
       toast({ title: 'Gespeichert', description: `Anfahrt-Link für ${club.name} aktualisiert.` });
     } catch (error) {
       logError('Anfahrt-Link speichern fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Anfahrt-Link nicht gespeichert', grundAus(error), `Bei ${club.name} hat sich nichts geändert. Bitte versuche es noch einmal.`));
     } finally {
       setSavingMaps(null);
     }
@@ -124,7 +125,7 @@ export default function AdminClubsPage() {
       toast({ title: 'Gespeichert', description: `Homepage für ${club.name} aktualisiert.` });
     } catch (error) {
       logError('Homepage speichern fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Homepage nicht gespeichert', grundAus(error), `Bei ${club.name} hat sich nichts geändert. Bitte versuche es noch einmal.`));
     } finally {
       setSavingHomepage(null);
     }
@@ -140,7 +141,7 @@ export default function AdminClubsPage() {
       toast({ title: 'Gespeichert', description: checked ? `${club.name}: keine eigenen Stände.` : `${club.name}: hat eigene Stände.` });
     } catch (error) {
       logError('Flag „keine eigenen Stände" speichern fehlgeschlagen:', error);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Einstellung nicht gespeichert', grundAus(error), `Bei ${club.name} hat sich nichts geändert. Bitte versuche es noch einmal.`));
     } finally {
       setSavingFlag(null);
     }

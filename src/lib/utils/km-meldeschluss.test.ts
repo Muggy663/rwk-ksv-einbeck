@@ -5,6 +5,7 @@ import {
   sortiereSaisons,
   kalendertagBerlin,
   meldeschlussKalendertag,
+  meldeschlussIstVollstaendig,
   saisonAnzeigeText,
   type SaisonLike,
 } from './km-meldeschluss';
@@ -38,15 +39,17 @@ describe('parseMeldeschluss', () => {
     expect(d!.getUTCHours()).toBe(23);
   });
 
-  it('nutzt bei DD.MM. ohne Jahr das aktuelle Jahr', () => {
-    const jahr = new Date().getFullYear();
-    const d = parseMeldeschluss('15.12.');
-    expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(jahr);
-    expect(d!.getUTCMonth()).toBe(11); // Dezember
-    expect(d!.getUTCDate()).toBe(15);
+  it('gibt bei unvollständigen Daten (ohne Jahr, zweistelliges Jahr) null zurück', () => {
+    expect(parseMeldeschluss('15.12.')).toBeNull();
+    expect(parseMeldeschluss('15.12')).toBeNull();
+    expect(parseMeldeschluss('15.12.26')).toBeNull();
   });
-
+  it('gibt bei nicht existierenden Daten null zurück', () => {
+    expect(parseMeldeschluss('31.02.2027')).toBeNull();
+    expect(parseMeldeschluss('2027-13-01')).toBeNull();
+    expect(parseMeldeschluss('29.02.2028')).not.toBeNull(); // Schaltjahr
+    expect(parseMeldeschluss('29.02.2027')).toBeNull();
+  });
   it('toleriert Leerzeichen in den Teilen', () => {
     const d = parseMeldeschluss(' 05 . 03 . 2026 ');
     expect(d).not.toBeNull();
@@ -197,8 +200,24 @@ describe('kalendertagBerlin / meldeschlussKalendertag', () => {
     expect(meldeschlussKalendertag('25.12.2026')).toBe('2026-12-25');
     expect(meldeschlussKalendertag('2026-02-03')).toBe('2026-02-03');
     expect(meldeschlussKalendertag('5.3.2027')).toBe('2027-03-05');
-    expect(meldeschlussKalendertag('15.12.', new Date(Date.UTC(2026, 5, 1)))).toBe('2026-12-15');
+    expect(meldeschlussKalendertag('15.12.', new Date(Date.UTC(2026, 5, 1)))).toBeNull();
+    expect(meldeschlussKalendertag('15.12.26')).toBeNull();
     expect(meldeschlussKalendertag('')).toBeNull();
     expect(meldeschlussKalendertag('99.99.2026')).toBeNull();
+  });
+});
+describe('meldeschlussIstVollstaendig', () => {
+  it('akzeptiert nur vollständige, echte Daten', () => {
+    expect(meldeschlussIstVollstaendig('25.12.2026')).toBe(true);
+    expect(meldeschlussIstVollstaendig('5.3.2027')).toBe(true);
+    expect(meldeschlussIstVollstaendig('2026-12-25')).toBe(true);
+    expect(meldeschlussIstVollstaendig('25.12.')).toBe(false);
+    expect(meldeschlussIstVollstaendig('25.12.26')).toBe(false);
+    expect(meldeschlussIstVollstaendig('31.04.2026')).toBe(false);
+    expect(meldeschlussIstVollstaendig('')).toBe(false);
+    expect(meldeschlussIstVollstaendig(undefined)).toBe(false);
+  });
+  it('unvollständiger Meldeschluss gilt nicht als abgelaufen und nicht als aktuelles Jahr', () => {
+    expect(istMeldeschlussAbgelaufen({ meldeschluss: '01.01.' }, new Date(Date.UTC(2030, 5, 1)))).toBe(false);
   });
 });

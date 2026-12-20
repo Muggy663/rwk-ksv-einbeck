@@ -25,6 +25,7 @@ import { de } from 'date-fns/locale';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 export default function TermineVerwaltungPage() {
   const { toast } = useToast();
@@ -101,24 +102,13 @@ export default function TermineVerwaltungPage() {
       const success = await deleteEvent(selectedEvent.id);
       if (success) {
         setEvents(events.filter(event => event.id !== selectedEvent.id));
-        toast({
-          title: 'Termin gelöscht',
-          description: 'Der Termin wurde erfolgreich gelöscht.',
-        });
+        toast(erfolg('Termin gelöscht', `„${selectedEvent.title}“ wurde gelöscht.`));
       } else {
-        toast({
-          title: 'Fehler',
-          description: 'Der Termin konnte nicht gelöscht werden.',
-          variant: 'destructive'
-        });
+        toast(fehler('Termin nicht gelöscht', 'Der Server hat das Löschen nicht bestätigt.', 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
       logError('Fehler beim Löschen des Termins:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Der Termin konnte nicht gelöscht werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Termin nicht gelöscht', grundAus(error, 'Der Termin konnte nicht gelöscht werden.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setDeleteDialogOpen(false);
       setSelectedEvent(null);

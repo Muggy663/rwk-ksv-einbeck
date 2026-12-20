@@ -16,6 +16,7 @@ import { collection, query, where, orderBy, doc, getDoc } from 'firebase/firesto
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { fetchTopShooters, fetchTopTeams, fetchBestOverallShooters } from '@/lib/utils/certificate-data-generator';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 interface ZeitungsberichtData {
   saison: string;
   wettkampftag: string;
@@ -146,13 +147,14 @@ export default function ZeitungsberichtPage() {
       const seasonSnap = await getDoc(seasonRef);
       
       if (!seasonSnap.exists()) {
-        toast({ title: "Fehler", description: "Saison nicht gefunden", variant: "destructive" });
+        toast(fehler('Daten nicht geladen', 'Die Saison wurde nicht gefunden.', 'Bitte wähle eine andere Saison.'));
         return;
       }
 
       const season = seasonSnap.data();
       const besteSchuetzen: any[] = [];
       const besteMannschaften: any[] = [];
+      const fehlerLigen: string[] = [];
       let besterKKAuflage: any = null;
       let besteDame: any = null;
       
@@ -220,6 +222,7 @@ export default function ZeitungsberichtPage() {
             }));
           } catch (error) {
             logError(`Fehler bei Liga ${league.name}:`, error);
+            fehlerLigen.push(league.name);
             // Weiter mit nächster Liga
             continue;
           }
@@ -276,9 +279,15 @@ export default function ZeitungsberichtPage() {
         besteDame
       });
 
+      if (fehlerLigen.length > 0) {
+        toast(fehler('Daten unvollständig', `Für diese Ligen konnten keine Ergebnisse geladen werden: ${fehlerLigen.join(', ')}.`, 'Bitte lade die Daten noch einmal, bevor du den Bericht benutzt.'));
+      } else {
+        toast(erfolg('Daten geladen', `${anzahlText(besteSchuetzen.length, 'Schütze', 'Schützen')} und ${anzahlText(besteMannschaften.length, 'Mannschaft', 'Mannschaften')} für den Bericht gefunden.`));
+      }
+
     } catch (error) {
       logError('Fehler beim Laden der Daten:', error);
-      toast({ title: "Fehler", description: "Daten konnten nicht geladen werden", variant: "destructive" });
+      toast(fehler('Daten nicht geladen', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsLoading(false);
     }
@@ -319,11 +328,16 @@ ${reportData.besteDame.name} (${reportData.besteDame.verein}) - ${reportData.bes
     `.trim();
 
     setGeneratedText(berichtText);
+    toast(erfolg('Zeitungsbericht erstellt', `Der Text für ${reportData.saison} steht bereit.`));
   };
 
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(generatedText);
-    toast({ title: "Kopiert!", description: "Text wurde in die Zwischenablage kopiert" });
+  const copyToClipboard = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedText);
+      toast(erfolg('Kopiert', 'Der Text liegt in der Zwischenablage.'));
+    } catch (error) {
+      toast(fehler('Nicht kopiert', grundAus(error), 'Markiere den Text und kopiere ihn von Hand.'));
+    }
   };
 
   // Entferne automatisches Laden - nur manuell über Button

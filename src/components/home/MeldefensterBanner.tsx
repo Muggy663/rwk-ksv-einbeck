@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { logError } from '@/lib/utils/secure-logger';
-import { parseMeldeschluss } from '@/lib/utils/km-meldeschluss';
+import { parseMeldeschluss, meldeschlussKalendertag, kalendertagBerlin } from '@/lib/utils/km-meldeschluss';
 import { behandleLadefehler } from '@/lib/utils/verbindung';
 
 interface Meldefenster {
@@ -54,11 +54,13 @@ export function MeldefensterBanner() {
         art: 'meldung' | 'abgabe' = 'meldung'
       ) => {
         const deadline = parseMeldeschluss(meldeschluss);
-        if (!deadline) return;
-        const diff = jetzt.getTime() - deadline.getTime();
-        if (diff <= 0) {
+        const letzterTag = meldeschlussKalendertag(meldeschluss);
+        if (!deadline || !letzterTag) return;
+        // Kalendertag in Europe/Berlin, gültig bis 23:59 (wie istMeldeschlussAbgelaufen auf dem Server)
+        const heute = kalendertagBerlin(jetzt);
+        if (heute <= letzterTag) {
           gefunden.push({ key, bereich, titel, deadline, offen: true, href, art });
-        } else if (diff < EINE_WOCHE_MS) {
+        } else if (Date.parse(heute) - Date.parse(letzterTag) <= EINE_WOCHE_MS) {
           gefunden.push({ key, bereich, titel, deadline, offen: false, href, art });
         }
       };

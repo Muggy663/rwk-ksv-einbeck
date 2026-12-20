@@ -11,6 +11,7 @@ import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase/config';
 import { useToast } from '@/hooks/use-toast';
 import { logError } from '@/lib/utils/secure-logger';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,6 +57,7 @@ export function VereinsdatenCard({ clubId, canEdit }: { clubId: string | null; c
         }
       } catch (e) {
         logError('Vereinsdaten laden fehlgeschlagen:', e);
+        toast(fehler('Vereinsdaten nicht geladen', grundAus(e), 'Bitte lade die Seite neu.'));
       } finally {
         setLoading(false);
       }
@@ -73,9 +75,11 @@ export function VereinsdatenCard({ clubId, canEdit }: { clubId: string | null; c
     setSavingStand(true);
     try {
       await updateDoc(doc(db, 'clubs', clubId), { ausrichterDisziplinen: arr });
+      const namen = STAND_OPTIONEN.filter((o) => arr.includes(o.key)).map((o) => o.label).join(', ');
+      toast(erfolg('Ausrichter-Stände gespeichert', namen ? `Dein Verein richtet aus: ${namen}.` : 'Dein Verein hat keine Ausrichter-Stände angegeben.'));
     } catch (e) {
       logError('Standkapazität speichern fehlgeschlagen:', e);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Ausrichter-Stände nicht gespeichert', grundAus(e), 'Deine Auswahl wurde zurückgesetzt. Bitte versuche es noch einmal.'));
       setDisziplinen(disziplinen);
     } finally {
       setSavingStand(false);
@@ -86,17 +90,17 @@ export function VereinsdatenCard({ clubId, canEdit }: { clubId: string | null; c
     if (!canEdit || savingMaps) return;
     const wert = mapsDraft.trim();
     if (wert && !istLink(wert)) {
-      toast({ title: 'Ungültiger Link', description: 'Bitte vollständigen Link eingeben (http:// oder https://).', variant: 'destructive' });
+      toast(fehler('Link nicht gespeichert', 'Der Link ist nicht vollständig.', 'Er muss mit http:// oder https:// anfangen.'));
       return;
     }
     setSavingMaps(true);
     try {
       await updateDoc(doc(db, 'clubs', clubId), { mapsUrl: wert });
       setMapsUrl(wert);
-      toast({ title: 'Gespeichert', description: 'Anfahrt-Link aktualisiert.' });
+      toast(erfolg('Anfahrt gespeichert', wert ? 'Der Anfahrt-Link ist aktualisiert.' : 'Der Anfahrt-Link ist entfernt.'));
     } catch (e) {
       logError('Anfahrt speichern fehlgeschlagen:', e);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Anfahrt nicht gespeichert', grundAus(e), 'Bitte versuche es noch einmal.'));
     } finally {
       setSavingMaps(false);
     }
@@ -106,17 +110,17 @@ export function VereinsdatenCard({ clubId, canEdit }: { clubId: string | null; c
     if (!canEdit || savingHomepage) return;
     const wert = homepageDraft.trim();
     if (wert && !istLink(wert)) {
-      toast({ title: 'Ungültiger Link', description: 'Bitte vollständigen Link eingeben (http:// oder https://).', variant: 'destructive' });
+      toast(fehler('Link nicht gespeichert', 'Der Link ist nicht vollständig.', 'Er muss mit http:// oder https:// anfangen.'));
       return;
     }
     setSavingHomepage(true);
     try {
       await updateDoc(doc(db, 'clubs', clubId), { homepageUrl: wert });
       setHomepageUrl(wert);
-      toast({ title: 'Gespeichert', description: 'Homepage aktualisiert.' });
+      toast(erfolg('Homepage gespeichert', wert ? 'Der Link zur Homepage ist aktualisiert.' : 'Der Link zur Homepage ist entfernt.'));
     } catch (e) {
       logError('Homepage speichern fehlgeschlagen:', e);
-      toast({ title: 'Fehler', description: 'Konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehler('Homepage nicht gespeichert', grundAus(e), 'Bitte versuche es noch einmal.'));
     } finally {
       setSavingHomepage(false);
     }

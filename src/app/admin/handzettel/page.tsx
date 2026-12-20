@@ -18,6 +18,7 @@ import { collection, query, where, orderBy } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import type { Season, League, Team } from '@/types/rwk';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export default function HandzettelPage() {
   const { toast } = useToast();
   
@@ -457,17 +458,10 @@ export default function HandzettelPage() {
                       pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
                       void speicherePdf(pdf, `Meldebogen_${selectedDurchgang}DG_${wettkampfData.datum || 'unbekannt'}.pdf`);
                       
-                      toast({
-                        title: 'PDF erstellt',
-                        description: 'Der Meldebogen wurde als PDF heruntergeladen.'
-                      });
+                      toast(erfolg('PDF erstellt', `Der Meldebogen für den ${selectedDurchgang}. Durchgang wurde heruntergeladen.`));
                     } catch (error) {
                       logError('PDF-Fehler:', error);
-                      toast({
-                        title: 'Fehler',
-                        description: 'PDF konnte nicht erstellt werden.',
-                        variant: 'destructive'
-                      });
+                      toast(fehler('PDF nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
                     }
                   }
                 }} disabled={!selectedSeasonId || !selectedLeagueId || !!datenFehler || isLoadingTeams}>

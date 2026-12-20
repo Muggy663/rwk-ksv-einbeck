@@ -38,6 +38,17 @@ function values(obj?: Record<string, string>): string[] {
 }
 
 /**
+ * Vereine, in denen der Nutzer Mitglieder bearbeiten darf: nur solche, in denen er ausdrücklich die
+ * Rolle SPORTLEITER hat (ein Verein als Mannschaftsführer oder nur über representedClubs zählt nicht).
+ * Gleiche Regel wie kmVereineFuerNutzer in
+ * src/lib/km/meldung-rechte.ts (hier kopiert, um keinen Importkreis zu erzeugen).
+ */
+function sportleiterVereine(p: PermissionSource | null | undefined): string[] {
+  const rollen: Record<string, string> = p && p.clubRoles && typeof p.clubRoles === 'object' ? p.clubRoles : {};
+  return deriveUserClubIds(p).filter((id) => rollen[id] === 'SPORTLEITER');
+}
+
+/**
  * Leitet die konkreten Mitglieder-Rechte aus den Berechtigungsdaten ab.
  * Reine Funktion – für Client und Server identisch nutzbar.
  */
@@ -71,7 +82,8 @@ export function derivePermissions(
     (clubRoleList.includes('MANNSCHAFTSFUEHRER') || p?.role === 'mannschaftsfuehrer');
 
   // Zugeordnete Vereine (nur für Sportleiter relevant) — zentrale Ableitung.
-  const allowedClubIds: string[] = deriveUserClubIds(p);
+  // Nur Vereine, in denen der Nutzer ausdrücklich die Rolle SPORTLEITER hat.
+  const allowedClubIds: string[] = sportleiterVereine(p);
 
   if (isAdmin || isKmOrga) {
     return {

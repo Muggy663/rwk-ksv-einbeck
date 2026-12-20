@@ -6,12 +6,10 @@ import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
+import { meldungenCollectionFuerSaison, type KmSaison } from '@/lib/km/saison';
 
 const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 
-// Alle KM-Meldungs-Collections (Jahre 2026/2027, Disziplin-Kürzel kk/kkp/ld)
-const JAHRE = [2026, 2027];
-const KUERZEL = ['kk', 'kkp', 'ld'];
 
 export async function POST(request: NextRequest) {
   try {
@@ -53,9 +51,15 @@ export async function POST(request: NextRequest) {
     let uebersprungen = 0;
     const details: Array<{ collection: string; aktualisiert: number; geprueft: number }> = [];
 
-    for (const jahr of JAHRE) {
-      for (const kuerzel of KUERZEL) {
-        const collectionName = `km_meldungen_${jahr}_${kuerzel}`;
+    // Alle Saisons aus km_saisons (keine feste Jahresliste); jede Collection nur einmal
+    const verarbeitet = new Set<string>();
+    for (const saisonDoc of saisonsSnap.docs) {
+      {
+        const saisonDaten = saisonDoc.data() as KmSaison;
+        const collectionName = meldungenCollectionFuerSaison(saisonDaten);
+        if (!collectionName || verarbeitet.has(collectionName)) continue;
+        verarbeitet.add(collectionName);
+        const jahr = Number(saisonDaten.jahr) || 0;
         let snap;
         try {
           snap = await adminDb.collection(collectionName).get();

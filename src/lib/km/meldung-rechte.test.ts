@@ -112,9 +112,15 @@ describe('pruefeMeldungsZugriff', () => {
     expect(pruefeMeldungsZugriff({ nutzer: sportleiter, schuetze: schuetzeA, saison: saisonLD, disziplin: { spoNummer: undefined }, jetzt: IM_FENSTER }).ok).toBe(true);
   });
 
-  it('ohne ermittelbare Saison entfällt nur die Fristprüfung, die Vereinsprüfung bleibt', () => {
-    expect(pruefeMeldungsZugriff({ nutzer: sportleiter, schuetze: schuetzeA, saison: null, jetzt: NACH_FRIST }).ok).toBe(true);
+  it('ohne ermittelbare Saison wird für Nicht-Orga abgelehnt, Orga darf weiter', () => {
+    const r1 = pruefeMeldungsZugriff({ nutzer: sportleiter, schuetze: schuetzeA, saison: null, jetzt: NACH_FRIST });
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      expect(r1.status).toBe(403);
+      expect(r1.error).toContain('Die Saison konnte nicht geprüft werden');
+    }
     expect(pruefeMeldungsZugriff({ nutzer: sportleiter, schuetze: schuetzeB, saison: null, jetzt: NACH_FRIST }).ok).toBe(false);
+    expect(pruefeMeldungsZugriff({ nutzer: { isOrga: true, clubIds: [] }, schuetze: null, saison: null }).ok).toBe(true);
   });
 
   it('fehlender Schütze wird für Nicht-Orga abgelehnt', () => {
@@ -156,10 +162,8 @@ describe('Rollen in der KM: Sportleiter ja, Mannschaftsführer nein', () => {
     expect(kmVereineFuerNutzer({ clubRoles: { a: 'SPORTLEITER', b: 'MANNSCHAFTSFUEHRER' } })).toEqual(['a']);
   });
 
-  it('kmVereineFuerNutzer: reine Mehrfachzuordnung ohne Rolleneintrag bleibt (wie in der Oberfläche)', () => {
-    expect(
-      kmVereineFuerNutzer({ representedClubs: ['a', 'b'], clubRoles: { a: 'SPORTLEITER' } }).sort()
-    ).toEqual(['a', 'b']);
+  it('kmVereineFuerNutzer: Verein nur über representedClubs, ohne Rolle SPORTLEITER, zählt nicht', () => {
+    expect(kmVereineFuerNutzer({ representedClubs: ['a', 'b'], clubRoles: { a: 'SPORTLEITER' } })).toEqual(['a']);
   });
 
   it('kmVereineFuerNutzer: reiner Mannschaftsführer hat keinen Verein', () => {

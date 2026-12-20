@@ -4,6 +4,9 @@ import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
+import { ladeSaison } from '@/lib/km/saison-server';
+import { KmSaisonFehler, pruefeMannschaftenAenderbar } from '@/lib/km/saison';
+import { pruefeSchuetzenListe } from '@/lib/km/mannschaft-pruefung-server';
 
 const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
 
@@ -40,8 +43,23 @@ export async function POST(request: NextRequest) {
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
-    const body = await request.json();
-    const { vereinId, disziplinId, wettkampfklassen, schuetzenIds, name, saison } = body;
+
+    const body = await request.json().catch(() => ({}));
+    const { vereinId, disziplinId, wettkampfklassen, schuetzenIds, name, saison, fixiert } = body || {};
+
+    if (!saison || typeof saison !== 'string') {
+      return NextResponse.json({ success: false, error: 'Bitte zuerst eine Saison wählen.' }, { status: 400 });
+    }
+    if (!vereinId || typeof vereinId !== 'string') {
+      return NextResponse.json({ success: false, error: 'Bitte zuerst den Verein wählen.' }, { status: 400 });
+    }
+    if (!disziplinId || typeof disziplinId !== 'string') {
+      return NextResponse.json({ success: false, error: 'Bitte eine Disziplin wählen.' }, { status: 400 });
+    }
+    if (schuetzenIds !== undefined && (!Array.isArray(schuetzenIds) || schuetzenIds.some((x: unknown) => typeof x !== 'string' || !x))) {
+      return NextResponse.json({ success: false, error: 'Die Schützenliste ist ungültig.' }, { status: 400 });
+    }
+    const neueIds: string[] = schuetzenIds || [];
 
     // Sportleiter legen Mannschaften nur für den eigenen Verein an (Orga/Admin für jeden).
     if (!auth.isOrga && !auth.clubIds.includes(vereinId)) {
@@ -51,13 +69,42 @@ export async function POST(request: NextRequest) {
       }, { status: 403 });
     }
 
+    // Saison laden: Sportleiter nur in einer aktiven Saison bis zum Meldeschluss.
+    const saisonDaten = await ladeSaison(saison);
+    const erlaubt = pruefeMannschaftenAenderbar(saisonDaten, auth);
+    if (!erlaubt.ok) {
+      return NextResponse.json({ success: false, error: erlaubt.error }, { status: erlaubt.status });
+    }
+    if (!saisonDaten) {
+      return NextResponse.json({ success: false, error: 'Saison nicht gefunden.' }, { status: 404 });
+    }
+
+    const disziplinSnap = await adminDb.collection('km_disziplinen').doc(disziplinId).get();
+    if (!disziplinSnap.exists) {
+      return NextResponse.json({ success: false, error: 'Diese Disziplin gibt es nicht.' }, { status: 400 });
+    }
+
+    const pruefung = await pruefeSchuetzenListe({
+      saison: saisonDaten,
+      team: { vereinId, disziplinId, schuetzenIds: [] },
+      neueIds,
+      istOrga: auth.isOrga,
+    });
+    if (!pruefung.ok) {
+      return NextResponse.json({ success: false, error: pruefung.error }, { status: pruefung.status });
+    }
+
+    // Von Hand angelegt: mit Schützen automatisch fest, damit das automatische Bilden sie nicht überschreibt.
+    const istFest = typeof fixiert === 'boolean' ? fixiert : neueIds.length > 0;
     const mannschaft = {
       vereinId,
+      clubId: vereinId,
       disziplinId,
-      wettkampfklassen: wettkampfklassen || [],
-      schuetzenIds: schuetzenIds || [],
-      name: name || '',
-      saison: saison || '2026',
+      wettkampfklassen: Array.isArray(wettkampfklassen) ? wettkampfklassen : [],
+      schuetzenIds: neueIds,
+      name: typeof name === 'string' ? name : '',
+      saison,
+      fixiert: istFest,
       createdAt: FieldValue.serverTimestamp()
     };
 
@@ -65,10 +112,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: { id: docRef.id, ...mannschaft }
+      data: { id: docRef.id, ...mannschaft },
+      fixiert: istFest,
+      warnungen: pruefung.warnungen
     });
-
   } catch (error) {
+    if (error instanceof KmSaisonFehler) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
     logError('Fehler beim Erstellen der Mannschaft:', error);
     return NextResponse.json({
       success: false,

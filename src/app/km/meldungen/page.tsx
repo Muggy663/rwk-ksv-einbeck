@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus, info, anzahlText } from '@/lib/ui/rueckmeldung';
 import Link from 'next/link';
 import type { Shooter, KMDisziplin, KMMeldung } from '@/types';
 import { getStartVereinForDisziplin } from '@/lib/services/km-startrechte-service';
@@ -24,6 +25,30 @@ import { entferneDuplikate, entferneErfolgreiche, sendeMitBegrenzung, type Meldu
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
 import { loginUrlMitRueckkehr } from '@/lib/auth/login-redirect';
+import { parseRingen, pruefeVmRingen } from '@/lib/km/vm-ergebnis';
+import { groessteSchusszahl } from '@/lib/km/vm-normalisieren';
+
+const RINGEN_HINWEIS = 'Bitte nur Zahlen eingeben, Zehntel mit Komma oder Punkt, z. B. 387,5';
+
+/** Prüft die Ringe-Eingabe. Leer ist erlaubt (kein Ergebnis). Gibt die Zahl oder einen Hinweis zurück. */
+function pruefeVmEingabe(ringeText: string | undefined, disziplin: KMDisziplin | undefined): { ringe: number | null; fehler: string | null } {
+  if (!String(ringeText ?? '').trim()) return { ringe: null, fehler: null };
+  const ringe = parseRingen(ringeText);
+  if (ringe === null) return { ringe: null, fehler: RINGEN_HINWEIS };
+  const fehler = pruefeVmRingen(ringe, groessteSchusszahl(disziplin as any));
+  return { ringe: fehler ? null : ringe, fehler };
+}
+
+/** VM-Ergebnis für die API: Zahl mit höchstens einer Nachkommastelle, sonst undefined. */
+function baueVmErgebnis(vmData: { ringe: string; datum: string; bemerkung: string } | undefined, disziplin: KMDisziplin | undefined) {
+  const { ringe } = pruefeVmEingabe(vmData?.ringe, disziplin);
+  if (ringe === null || !vmData) return undefined;
+  return {
+    ringe,
+    datum: new Date(vmData.datum || Date.now()),
+    bemerkung: vmData.bemerkung || ''
+  };
+}
 
 function KMMeldungenContent() {
   const { toast } = useToast();
@@ -193,11 +218,7 @@ function KMMeldungenContent() {
       }).then(r => {
         if (r.ok) return;
         logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter fehlgeschlagen', r.status);
-        toast({
-          title: 'Hinweis zur Benachrichtigung',
-          description: 'Die Mail an den RWK-Leiter konnte nicht verschickt werden. Die Meldungen sind vollständig gespeichert.',
-          duration: 8000
-        });
+        toast(info('Hinweis zur Benachrichtigung', 'Die Mail an den RWK-Leiter konnte nicht verschickt werden. Die Meldungen sind aber vollständig gespeichert.'));
       }).catch(err => {
         logWarn('KM-Meldung: Benachrichtigung an den RWK-Leiter unklar', err instanceof Error ? err.message : String(err));
       });
@@ -215,19 +236,38 @@ function KMMeldungenContent() {
       status: r.status
     })));
     if (fehl.length === 0) {
-      toast({ title: 'Erfolg', description: `${ok} Meldung(en) gespeichert` });
+      const erste = ergebnisse[0]?.eintrag;
+      toast(erfolg(
+        ok === 1 ? 'Meldung gespeichert' : 'Meldungen gespeichert',
+        ok === 1 && erste
+          ? `${schuetzeAnzeigeName(erste.schuetzeId)} ist für ${disziplinAnzeigeName(erste.disziplinId)} gemeldet.`
+          : `${anzahlText(ok, 'Meldung ist', 'Meldungen sind')} gespeichert.`
+      ));
     } else {
-      toast({
-        title: ok > 0 ? 'Teilweise gespeichert' : 'Nicht gespeichert',
-        description: `${ok} gespeichert, ${fehl.length} nicht gespeichert (Details unter den Buttons).`,
-        variant: 'destructive',
-        duration: 7000
-      });
+      toast(fehlerMeldung(
+        ok > 0 ? 'Nur teilweise gespeichert' : 'Nicht gespeichert',
+        `${ok} gespeichert, ${fehl.length} nicht gespeichert.`,
+        'Die Gründe stehen unter den Buttons.'
+      ));
     }
+  };
+
+  // Erster Hinweis zu einem ungültigen VM-Ergebnis (oder null). Dann wird nichts gespeichert.
+  const ersterVmFehler = (paare: Array<{ key: string; disziplinId: string }>): string | null => {
+    for (const p of paare) {
+      const fehler = pruefeVmEingabe(vmErgebnisse[p.key]?.ringe, disziplinen.find(d => d.id === p.disziplinId)).fehler;
+      if (fehler) return fehler;
+    }
+    return null;
   };
 
   const handleAddToPending = () => {
     if (!selectedSchuetze || selectedDisziplinen.length === 0) return;
+    const vmHinweis = ersterVmFehler(selectedDisziplinen.map(id => ({ key: id, disziplinId: id })));
+    if (vmHinweis) {
+      toast(fehlerMeldung('VM-Ergebnis prüfen', vmHinweis));
+      return;
+    }
     
     const newPending = selectedDisziplinen.map(disziplinId => {
       const vmData = vmErgebnisse[disziplinId];
@@ -236,11 +276,7 @@ function KMMeldungenContent() {
         disziplinId,
         lmTeilnahme: lmTeilnahme[disziplinId] || false,
         anmerkung,
-        vmErgebnis: vmData?.ringe ? {
-          ringe: parseFloat(vmData.ringe),
-          datum: new Date(vmData.datum || Date.now()),
-          bemerkung: vmData.bemerkung || ''
-        } : undefined
+        vmErgebnis: baueVmErgebnis(vmData, disziplinen.find(d => d.id === disziplinId))
       };
     });
     
@@ -253,13 +289,13 @@ function KMMeldungenContent() {
     setAnmerkung('');
     setVmErgebnisse({});
     
-    toast({ title: 'Hinzugefügt', description: `${newPending.length} Meldung(en) zum Zwischenspeicher hinzugefügt` });
+    toast(erfolg('Zwischengespeichert', `${anzahlText(newPending.length, 'Meldung ist', 'Meldungen sind')} im Zwischenspeicher. Sie sind erst gemeldet, wenn du sie speicherst.`));
   };
   
   const handleBulkSubmit = async () => {
     if (pendingMeldungen.length === 0) return;
     if (!selectedSaison) {
-      toast({ title: 'Fehler', description: 'Bitte zuerst eine Saison wählen', variant: 'destructive' });
+      toast(fehlerMeldung('Nicht gespeichert', 'Es ist keine Saison gewählt.', 'Bitte wähle zuerst eine Saison.'));
       return;
     }
 
@@ -273,7 +309,7 @@ function KMMeldungenContent() {
       if (ergebnisse.some(r => r.status === 'ok')) loadData();
     } catch (error) {
       logError('Bulk submit error:', error);
-      toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
+      toast(fehlerMeldung('Meldungen nicht gespeichert', grundAus(error, 'Speichern fehlgeschlagen.'), 'Prüfe die Verbindung und versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -281,7 +317,12 @@ function KMMeldungenContent() {
 
   const handleSubmit = async () => {
     if (!selectedSchuetze || selectedDisziplinen.length === 0) {
-      toast({ title: 'Fehler', description: 'Bitte Schütze und mindestens eine Disziplin auswählen', variant: 'destructive' });
+      toast(fehlerMeldung('Nicht gespeichert', 'Es fehlen Angaben.', 'Bitte wähle einen Schützen und mindestens eine Disziplin.'));
+      return;
+    }
+    const vmHinweis = ersterVmFehler(selectedDisziplinen.map(id => ({ key: id, disziplinId: id })));
+    if (vmHinweis) {
+      toast(fehlerMeldung('VM-Ergebnis prüfen', vmHinweis));
       return;
     }
 
@@ -296,8 +337,8 @@ function KMMeldungenContent() {
     
     for (const disziplinId of durchmeldungsDisziplinen) {
       const vmData = vmErgebnisse[disziplinId];
-      if (!vmData?.ringe || !vmData?.datum) {
-        toast({ title: 'Fehler', description: 'Für Durchmeldungs-Disziplinen ist das VM-Ergebnis erforderlich', variant: 'destructive' });
+      if (parseRingen(vmData?.ringe) === null || !vmData?.datum) {
+        toast(fehlerMeldung('Nicht gespeichert', 'Für Durchmeldungs-Disziplinen ist das VM-Ergebnis nötig.', 'Bitte trage Ringe und Datum ein.'));
         return;
       }
     }
@@ -315,22 +356,15 @@ function KMMeldungenContent() {
           body: JSON.stringify({
             lmTeilnahme: lmTeilnahme[selectedDisziplinen[0]] || false,
             anmerkung,
-            vmErgebnis: vmData?.ringe ? {
-              ringe: parseFloat(vmData.ringe),
-              datum: new Date(vmData.datum || Date.now()),
-              bemerkung: vmData.bemerkung || ''
-            } : undefined
+            vmErgebnis: baueVmErgebnis(vmData, disziplinen.find(d => d.id === selectedDisziplinen[0]))
           })
         });
         
         if (response.ok) {
-          toast({ 
-            title: 'Erfolg', 
-            description: 'Meldung aktualisiert - Anzeige wird in wenigen Sekunden aktualisiert' 
-          });
+          toast(erfolg('Meldung geändert', `Die Meldung von ${schuetzeAnzeigeName(editingMeldung.schuetzeId)} ist gespeichert. Die Anzeige aktualisiert sich gleich.`));
           setEditingMeldung(null);
         } else {
-          toast({ title: 'Fehler', description: `Aktualisierung fehlgeschlagen: ${await fehlertextAusAntwort(response)}`, variant: 'destructive' });
+          toast(fehlerMeldung('Meldung nicht geändert', await fehlertextAusAntwort(response), 'Bitte versuche es noch einmal.'));
         }
       } else {
         // Neue Meldungen: Ergebnis je Disziplin merken
@@ -341,11 +375,7 @@ function KMMeldungenContent() {
             disziplinId,
             lmTeilnahme: lmTeilnahme[disziplinId] || false,
             anmerkung,
-            vmErgebnis: vmData?.ringe ? {
-              ringe: parseFloat(vmData.ringe),
-              datum: new Date(vmData.datum || Date.now()),
-              bemerkung: vmData.bemerkung || ''
-            } : undefined
+            vmErgebnis: baueVmErgebnis(vmData, disziplinen.find(d => d.id === disziplinId))
           };
         });
 
@@ -366,7 +396,7 @@ function KMMeldungenContent() {
         }
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: error instanceof Error ? error.message : 'Meldungen konnten nicht erstellt werden', variant: 'destructive' });
+      toast(fehlerMeldung('Meldung nicht gespeichert', grundAus(error, 'Die Meldung konnte nicht erstellt werden.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -890,6 +920,7 @@ function KMMeldungenContent() {
                     const vmData = vmErgebnisse[disziplinId] || { ringe: '', datum: '', bemerkung: '' };
                     const noVmRequired = ['11.10', '11.11', '11.20', '11.50', '11.51'];
                     const isVmRequired = disziplin.nurVereinsmeisterschaft && !noVmRequired.includes(disziplin.spoNummer);
+const vmFehler = pruefeVmEingabe(vmData.ringe, disziplin).fehler;
                     
                     return (
                       <div key={disziplinId} className="p-4 bg-blue-50 border border-blue-200 rounded">
@@ -909,19 +940,18 @@ function KMMeldungenContent() {
                               Ringe {isVmRequired && '*'}
                             </label>
                             <input
-                              type="number"
-                              min="0"
-                              max="600"
-                              step="0.1"
+                              type="text"
+inputMode="decimal"
                               value={vmData.ringe}
                               onChange={(e) => setVmErgebnisse(prev => ({
                                 ...prev,
                                 [disziplinId]: { ...vmData, ringe: e.target.value }
                               }))}
                               className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                              placeholder="z.B. 385.7 (mit Nachkommastelle)"
+                              placeholder="z. B. 387,5"
                               required={isVmRequired}
                             />
+{vmFehler && (<p className="text-xs text-red-600 mt-1" role="alert">{vmFehler}</p>)}
                           </div>
                           <div>
                             <label className="block text-sm font-medium mb-1 text-blue-900 dark:text-blue-100">
@@ -949,7 +979,7 @@ function KMMeldungenContent() {
                               [disziplinId]: { ...vmData, bemerkung: e.target.value }
                             }))}
                             className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                            placeholder="z.B. Vereinsmeisterschaft 2025"
+                            placeholder="z. B. Vereinsmeisterschaft im Verein"
                           />
                         </div>
                       </div>
@@ -1241,6 +1271,7 @@ function KMMeldungenContent() {
                         const vmData = vmErgebnisse[vmKey] || { ringe: '', datum: '', bemerkung: '' };
                         const noVmRequired = ['11.10', '11.11', '11.20', '11.50', '11.51'];
                         const isVmRequired = disziplin.nurVereinsmeisterschaft && !noVmRequired.includes(disziplin.spoNummer);
+const vmFehler = pruefeVmEingabe(vmData.ringe, disziplin).fehler;
                         
                         return (
                           <div key={schuetzeId} className="p-4 bg-blue-50 border border-blue-200 rounded">
@@ -1260,19 +1291,18 @@ function KMMeldungenContent() {
                                   Ringe {isVmRequired && '*'}
                                 </label>
                                 <input
-                                  type="number"
-                                  min="0"
-                                  max="600"
-                                  step="0.1"
+                                  type="text"
+inputMode="decimal"
                                   value={vmData.ringe}
                                   onChange={(e) => setVmErgebnisse(prev => ({
                                     ...prev,
                                     [vmKey]: { ...vmData, ringe: e.target.value }
                                   }))}
                                   className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                                  placeholder="z.B. 385.7 (mit Nachkommastelle)"
+                                  placeholder="z. B. 387,5"
                                   required={isVmRequired}
                                 />
+{vmFehler && (<p className="text-xs text-red-600 mt-1" role="alert">{vmFehler}</p>)}
                               </div>
                               <div>
                                 <label className="block text-sm font-medium mb-1 text-blue-900 dark:text-blue-100">
@@ -1300,7 +1330,7 @@ function KMMeldungenContent() {
                                   [vmKey]: { ...vmData, bemerkung: e.target.value }
                                 }))}
                                 className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                                placeholder="z.B. Vereinsmeisterschaft 2025"
+                                placeholder="z. B. Vereinsmeisterschaft im Verein"
                               />
                             </div>
                           </div>
@@ -1445,7 +1475,12 @@ function KMMeldungenContent() {
                       <Button 
                         onClick={() => {
                           if (!selectedDisziplin || selectedSchuetzen.length === 0) {
-                            toast({ title: 'Fehler', description: 'Bitte Disziplin und mindestens einen Schützen auswählen', variant: 'destructive' });
+                            toast(fehlerMeldung('Nicht zwischengespeichert', 'Es fehlen Angaben.', 'Bitte wähle eine Disziplin und mindestens einen Schützen.'));
+                            return;
+                          }
+                          const vmHinweis = ersterVmFehler(selectedSchuetzen.map(id => ({ key: `${id}_${selectedDisziplin}`, disziplinId: selectedDisziplin })));
+                          if (vmHinweis) {
+                            toast(fehlerMeldung('VM-Ergebnis prüfen', vmHinweis));
                             return;
                           }
                           
@@ -1460,11 +1495,7 @@ function KMMeldungenContent() {
                               disziplinId: selectedDisziplin,
                               lmTeilnahme: lmTeilnahme[lmKey] === true, // Explizit true oder false
                               anmerkung,
-                              vmErgebnis: vmData?.ringe ? {
-                                ringe: parseFloat(vmData.ringe),
-                                datum: new Date(vmData.datum || Date.now()),
-                                bemerkung: vmData.bemerkung || ''
-                              } : undefined
+                              vmErgebnis: baueVmErgebnis(vmData, disziplinen.find(d => d.id === selectedDisziplin))
                             };
                           });
                           
@@ -1477,7 +1508,7 @@ function KMMeldungenContent() {
                           setLmTeilnahme({});
                           setAnmerkung('');
                           
-                          toast({ title: 'Hinzugefügt', description: `${newPending.length} Meldungen zum Zwischenspeicher hinzugefügt` });
+                          toast(erfolg('Zwischengespeichert', `${anzahlText(newPending.length, 'Meldung ist', 'Meldungen sind')} im Zwischenspeicher. Sie sind erst gemeldet, wenn du sie speicherst.`));
                         }}
                         disabled={!selectedDisziplin || selectedSchuetzen.length === 0 || !canEdit || nichtBerechtigt.length > 0}
                         className="w-full sm:w-auto"

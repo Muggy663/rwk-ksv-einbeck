@@ -12,6 +12,7 @@ import { auditLogService } from '@/lib/services/audit-service';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useToast } from '@/hooks/use-toast';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 export default function AuditPage() {
   const { toast } = useToast();
   const [stats, setStats] = useState<{
@@ -43,7 +44,7 @@ export default function AuditPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        toast({ title: 'Gelöscht', description: `${data.deleted} Einträge entfernt.` });
+        toast(erfolg('Protokoll bereinigt', `${anzahlText(data.deleted ?? 0, 'Eintrag', 'Einträge')} vor dem ${datumLesbar} gelöscht.`));
         setBeforeDate('');
         // Statistik neu laden
         try {
@@ -51,11 +52,11 @@ export default function AuditPage() {
           setStats(auditStats);
         } catch { /* Anzeige nicht kritisch */ }
       } else {
-        toast({ title: 'Fehler', description: data.error || 'Löschen fehlgeschlagen', variant: 'destructive' });
+        toast(fehler('Protokoll nicht bereinigt', grundAus(data, 'Löschen fehlgeschlagen.'), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
       logError('Fehler beim Löschen der Audit-Logs:', error);
-      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Protokoll nicht bereinigt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsDeleting(false);
     }

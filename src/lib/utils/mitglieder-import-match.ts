@@ -12,6 +12,8 @@ export interface ImportShooterRef {
 
 export interface ShooterIndex {
   byMitgliedsnummer: Map<string, ImportShooterRef>;
+  /** Alle Schützen je Mitgliedsnummer (um doppelt vergebene Nummern zu erkennen) */
+  alleMitMitgliedsnummer: Map<string, ImportShooterRef[]>;
   byName: Map<string, ImportShooterRef[]>;
 }
 
@@ -22,6 +24,8 @@ export interface MatchResult {
   matchedShooterId?: string;
   /** Erklärung bei 'unklar' */
   hinweis?: string;
+  /** Mögliche Treffer bei 'unklar' (zur Auswahl in der Vorschau) */
+  kandidatenIds?: string[];
 }
 
 export function nameKey(vorname: string, nachname: string): string {
@@ -30,10 +34,16 @@ export function nameKey(vorname: string, nachname: string): string {
 
 export function buildShooterIndex(shooters: ImportShooterRef[]): ShooterIndex {
   const byMitgliedsnummer = new Map<string, ImportShooterRef>();
+  const alleMitMitgliedsnummer = new Map<string, ImportShooterRef[]>();
   const byName = new Map<string, ImportShooterRef[]>();
   for (const s of shooters) {
     const nr = (s.mitgliedsnummer || '').trim();
-    if (nr) byMitgliedsnummer.set(nr, s);
+    if (nr) {
+      byMitgliedsnummer.set(nr, s);
+      const liste = alleMitMitgliedsnummer.get(nr) ?? [];
+      liste.push(s);
+      alleMitMitgliedsnummer.set(nr, liste);
+    }
     const key = nameKey(s.firstName || '', s.lastName || '');
     if (key.length > 1) {
       const list = byName.get(key) ?? [];
@@ -41,7 +51,7 @@ export function buildShooterIndex(shooters: ImportShooterRef[]): ShooterIndex {
       byName.set(key, list);
     }
   }
-  return { byMitgliedsnummer, byName };
+  return { byMitgliedsnummer, alleMitMitgliedsnummer, byName };
 }
 
 export function matchMember(
@@ -50,6 +60,14 @@ export function matchMember(
 ): MatchResult {
   const nr = (member.mitgliedsnummer || '').trim();
   if (nr) {
+    const alle = index.alleMitMitgliedsnummer.get(nr) ?? [];
+    if (alle.length > 1) {
+      return {
+        matchType: 'unklar',
+        hinweis: 'Diese Verbandsnummer ist bei mehreren Schützen eingetragen',
+        kandidatenIds: alle.map(k => k.id),
+      };
+    }
     const hit = index.byMitgliedsnummer.get(nr);
     if (hit) return { matchType: 'mitgliedsnummer', matchedShooterId: hit.id };
   }
@@ -60,13 +78,23 @@ export function matchMember(
   // Kandidaten mit abweichender Verbandsnummer sind eine andere Person
   const moegliche = kandidaten.filter(k => !k.mitgliedsnummer || !nr || k.mitgliedsnummer.trim() === nr);
   if (moegliche.length === 0) {
-    return { matchType: 'unklar', hinweis: 'Gleicher Name, aber andere Verbandsnummer' };
+    return { matchType: 'unklar', hinweis: 'Gleicher Name, aber andere Verbandsnummer', kandidatenIds: kandidaten.map(k => k.id) };
   }
   if (!member.geburtsjahr) {
-    return { matchType: 'unklar', hinweis: 'Gleicher Name, Geburtsjahr in der Datei fehlt' };
+    return { matchType: 'unklar', hinweis: 'Gleicher Name, Geburtsjahr in der Datei fehlt', kandidatenIds: moegliche.map(k => k.id) };
   }
   const mitJahr = moegliche.filter(k => k.birthYear === member.geburtsjahr);
   if (mitJahr.length === 1) return { matchType: 'name', matchedShooterId: mitJahr[0].id };
-  if (mitJahr.length > 1) return { matchType: 'unklar', hinweis: 'Mehrere Schützen mit gleichem Namen und Geburtsjahr' };
-  return { matchType: 'unklar', hinweis: 'Gleicher Name, aber Geburtsjahr fehlt oder weicht ab' };
+  if (mitJahr.length > 1) {
+    return {
+      matchType: 'unklar',
+      hinweis: 'Mehrere Schützen mit gleichem Namen und Geburtsjahr',
+      kandidatenIds: mitJahr.map(k => k.id),
+    };
+  }
+  return {
+    matchType: 'unklar',
+    hinweis: 'Gleicher Name, aber Geburtsjahr fehlt oder weicht ab',
+    kandidatenIds: moegliche.map(k => k.id),
+  };
 }

@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { formatRingen } from '@/lib/km/vm-ergebnis';
 import { logError, logInfo, logDebug } from '@/lib/utils/secure-logger';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { authFetch } from '@/lib/auth/authFetch';
 import { fehlertextAusAntwort } from '@/lib/km/api-fehler';
+import { loescheMeldung, loeschenMitMannschaftText } from '@/lib/km/meldung-loeschen';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { useKMAuth } from '@/hooks/useKMAuth';
@@ -47,6 +50,7 @@ export default function KMAdminMeldungen() {
   const [vereinSchuetzen, setVereinSchuetzen] = useState<any[]>([]);
   const [editingMeldung, setEditingMeldung] = useState<string | null>(null);
   const [editData, setEditData] = useState<any>({});
+  const [loeschFrage, setLoeschFrage] = useState<{ meldungId: string; name: string; teams: Array<{ id: string; name: string }> } | null>(null);
   const [selectedMeldungen, setSelectedMeldungen] = useState<string[]>([]);
   const [showVerschiebenDialog, setShowVerschiebenDialog] = useState(false);
   const [zielSaison, setZielSaison] = useState('');
@@ -160,13 +164,15 @@ export default function KMAdminMeldungen() {
 
   const submitMeldung = async () => {
     if (!meldungsForm.vereinId || meldungsForm.schuetzeIds.length === 0 || meldungsForm.disziplinIds.length === 0) {
-      toast({ title: 'Fehler', description: 'Bitte alle Pflichtfelder ausfüllen', variant: 'destructive' });
+      toast(fehlerMeldung('Meldung nicht erstellt', 'Es fehlen Angaben.', 'Bitte wähle Verein, Schützen und Disziplinen aus.'));
       return;
     }
 
     try {
       let meldungenCount = 0;
       let duplicateCount = 0;
+      let andereFehlerCount = 0;
+      let ersterFehlerGrund = '';
       
       for (const schuetzeId of meldungsForm.schuetzeIds) {
         for (const disziplinId of meldungsForm.disziplinIds) {
@@ -176,7 +182,8 @@ export default function KMAdminMeldungen() {
             saisonId: selectedSaison,
             lmTeilnahme: meldungsForm.lmTeilnahme,
             anmerkung: meldungsForm.anmerkung,
-            vmErgebnis: meldungsForm.vmErgebnis ? { ringe: parseInt(meldungsForm.vmErgebnis) } : null,
+            // Als Text senden: der Server wandelt Komma/Punkt (Zehntel) in eine Zahl und prüft sie
+        vmErgebnis: String(meldungsForm.vmErgebnis || '').trim() ? { ringe: String(meldungsForm.vmErgebnis).trim() } : null,
             status: 'gemeldet',
             meldedatum: new Date(),
             gemeldeteVon: 'km-orga'
@@ -195,15 +202,14 @@ export default function KMAdminMeldungen() {
             logInfo('Duplikat erkannt:', { data: response.status });
           } else {
             logInfo('Anderer Fehler:', { data: response.status });
+            andereFehlerCount++;
+            if (!ersterFehlerGrund) ersterFehlerGrund = await fehlertextAusAntwort(response);
           }
         }
       }
 
-      if (meldungenCount > 0 && duplicateCount === 0) {
-        toast({ 
-          title: 'Erfolg', 
-          description: `${meldungenCount} Meldung(en) erfolgreich erstellt` 
-        });
+      if (meldungenCount > 0 && duplicateCount === 0 && andereFehlerCount === 0) {
+        toast(erfolg('Meldung gespeichert', `${anzahlText(meldungenCount, 'Meldung ist', 'Meldungen sind')} erstellt.`));
         setShowMeldungsDialog(false);
         setMeldungsForm({
           vereinId: '',
@@ -216,26 +222,22 @@ export default function KMAdminMeldungen() {
         setVereinSchuetzen([]);
         setSchuetzenSearch('');
         loadData();
-      } else if (duplicateCount > 0) {
-        toast({ 
-          title: '⚠️ Duplikat erkannt', 
-          description: `${duplicateCount} Meldung(en) bereits vorhanden${meldungenCount > 0 ? `. ${meldungenCount} neue Meldung(en) erstellt` : ''}.`, 
-          variant: 'destructive',
-          duration: 5000
-        });
+      } else if (duplicateCount > 0 || andereFehlerCount > 0) {
+        const teile = [
+          meldungenCount > 0 ? `${anzahlText(meldungenCount, 'Meldung ist', 'Meldungen sind')} neu erstellt.` : '',
+          duplicateCount > 0 ? `${anzahlText(duplicateCount, 'Meldung gab', 'Meldungen gab')} es schon.` : '',
+          andereFehlerCount > 0 ? `${anzahlText(andereFehlerCount, 'Meldung konnte', 'Meldungen konnten')} nicht gespeichert werden: ${ersterFehlerGrund}` : '',
+        ].filter(Boolean).join(' ');
+        toast(fehlerMeldung(meldungenCount > 0 ? 'Nur teilweise gespeichert' : 'Meldung nicht gespeichert', teile));
         
         if (meldungenCount > 0) loadData();
         return;
       } else {
-        toast({ 
-          title: 'Fehler', 
-          description: 'Keine Meldungen konnten erstellt werden', 
-          variant: 'destructive' 
-        });
+        toast(fehlerMeldung('Meldung nicht gespeichert', 'Es wurde keine Meldung erstellt.', 'Bitte versuche es noch einmal.'));
         return;
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Meldung konnte nicht erstellt werden', variant: 'destructive' });
+      toast(fehlerMeldung('Meldung nicht gespeichert', grundAus(error), 'Bitte prüfe die Verbindung und versuche es noch einmal.'));
     }
   };
 
@@ -246,45 +248,53 @@ export default function KMAdminMeldungen() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           lmTeilnahme: editData.lmTeilnahme,
-          vmErgebnis: editData.vmRinge ? { ringe: parseFloat(editData.vmRinge) } : null,
+          vmErgebnis: String(editData.vmRinge ?? '').trim() ? { ringe: String(editData.vmRinge).trim() } : null,
           anmerkung: editData.anmerkung || ''
         })
       });
 
       if (response.ok) {
-        toast({ title: 'Erfolg', description: 'Meldung aktualisiert' });
+        toast(erfolg('Meldung geändert', `Die Meldung von ${schuetzeNameFuerMeldung(meldungId)} ist gespeichert.`));
         setEditingMeldung(null);
         setEditData({});
         loadData();
       } else {
-        toast({ title: 'Speichern fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
+        toast(fehlerMeldung('Meldung nicht geändert', await fehlertextAusAntwort(response), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Update fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
+      toast(fehlerMeldung('Meldung nicht geändert', grundAus(error, 'Keine Verbindung.'), 'Bitte prüfe die Verbindung und versuche es noch einmal.'));
     }
   };
 
-  const deleteMeldung = async (meldungId: string) => {
-    if (!confirm('Meldung wirklich löschen?')) return;
+  const schuetzeNameFuerMeldung = (meldungId: string): string => {
+    const m = meldungen.find((x: any) => x.id === meldungId);
+    const s = m ? schuetzen.find((x: any) => x.id === m.schuetzeId) : null;
+    const voll = s ? [s.firstName, s.lastName].filter((x: any) => typeof x === 'string' && x.trim()).join(' ').trim() : '';
+    return voll || s?.name || 'Der Schütze';
+  };
 
+  const deleteMeldung = async (meldungId: string, bestaetigt = false, ausMannschaftEntfernen = false) => {
+    if (!bestaetigt && !confirm('Meldung wirklich löschen?')) return;
+
+    const loeschName = schuetzeNameFuerMeldung(meldungId);
     try {
-      const response = await authFetch(`/api/km/meldungen/${meldungId}`, {
-        method: 'DELETE'
-      });
+      const ergebnis = await loescheMeldung(authFetch, meldungId, ausMannschaftEntfernen);
 
-      if (response.ok) {
-        toast({ title: 'Erfolg', description: 'Meldung gelöscht' });
+      if (ergebnis.art === 'geloescht') {
+        toast(erfolg('Meldung gelöscht', ausMannschaftEntfernen ? `Die Meldung von ${loeschName} ist gelöscht und aus der Mannschaft entfernt.` : `Die Meldung von ${loeschName} ist gelöscht.`));
         loadData();
+      } else if (ergebnis.art === 'in-mannschaft') {
+        setLoeschFrage({ meldungId, name: schuetzeNameFuerMeldung(meldungId), teams: ergebnis.teams });
       } else {
-        toast({ title: 'Löschen fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
+        toast(fehlerMeldung('Meldung nicht gelöscht', ergebnis.text, 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
+      toast(fehlerMeldung('Meldung nicht gelöscht', grundAus(error, 'Keine Verbindung.'), 'Bitte prüfe die Verbindung und versuche es noch einmal.'));
     }
   };
   const verschiebenMeldungen = async () => {
     if (selectedMeldungen.length === 0 || !zielSaison) {
-      toast({ title: 'Fehler', description: 'Bitte Meldungen und Ziel-Saison auswählen', variant: 'destructive' });
+      toast(fehlerMeldung('Nicht verschoben', 'Es fehlt eine Auswahl.', 'Bitte wähle Meldungen und die Ziel-Saison aus.'));
       return;
     }
 
@@ -301,32 +311,27 @@ export default function KMAdminMeldungen() {
       });
 
       if (!response.ok) {
-        toast({ title: 'Verschieben fehlgeschlagen', description: await fehlertextAusAntwort(response), variant: 'destructive' });
+        toast(fehlerMeldung('Meldungen nicht verschoben', await fehlertextAusAntwort(response), 'Bitte versuche es noch einmal.'));
         return;
       }
 
       const result = await response.json();
       const fehler: { meldungId: string; grund: string }[] = result.fehler || [];
       if (fehler.length === 0) {
-        toast({ title: 'Erfolg', description: `${result.verschoben} Meldungen erfolgreich verschoben` });
+        toast(erfolg('Meldungen verschoben', `${anzahlText(result.verschoben, 'Meldung ist', 'Meldungen sind')} in die neue Saison verschoben.`));
         setSelectedMeldungen([]);
         setShowVerschiebenDialog(false);
         setZielSaison('');
       } else {
         const text = fehler.slice(0, 5).map(f => f.grund).join('; ') + (fehler.length > 5 ? ` (+${fehler.length - 5} weitere)` : '');
-        toast({
-          title: `${result.verschoben} verschoben, ${fehler.length} nicht verschoben`,
-          description: text,
-          variant: 'destructive',
-          duration: 10000
-        });
+        toast({ ...fehlerMeldung(`${result.verschoben} verschoben, ${fehler.length} nicht verschoben`, text), duration: 10000 });
         // Nur erfolglose Meldungen bleiben ausgewählt
         const fehlerIds = new Set(fehler.map(f => f.meldungId));
         setSelectedMeldungen(selectedMeldungen.filter(id => fehlerIds.has(id)));
       }
       loadData();
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Verschieben fehlgeschlagen (Verbindung prüfen)', variant: 'destructive' });
+      toast(fehlerMeldung('Meldungen nicht verschoben', grundAus(error, 'Keine Verbindung.'), 'Bitte prüfe die Verbindung und versuche es noch einmal.'));
     }
   };
   const handleSort = (column: string) => {
@@ -689,17 +694,17 @@ export default function KMAdminMeldungen() {
                           <span className="font-medium">VM:</span>
                           {editingMeldung === meldung.id ? (
                             <input
-                              type="number"
-                              step="0.1"
+                              type="text"
+                              inputMode="decimal"
                               value={editData.vmRinge || ''}
                               onChange={(e) => setEditData((prev: any) => ({...prev, vmRinge: e.target.value}))}
                               className="w-20 p-1 border rounded text-sm ml-2"
-                              placeholder="Ringe"
+                              placeholder="z. B. 387,5"
                             />
                           ) : (
                             meldung.vmErgebnis?.ringe ? (
                               <span className="text-green-600 font-medium ml-2">
-                                {meldung.vmErgebnis.ringe}
+                                {formatRingen(meldung.vmErgebnis.ringe)}
                               </span>
                             ) : (
                               <span className="text-gray-400 ml-2">-</span>
@@ -753,7 +758,7 @@ export default function KMAdminMeldungen() {
                               setEditingMeldung(meldung.id);
                               setEditData({
                                 lmTeilnahme: meldung.lmTeilnahme,
-                                vmRinge: meldung.vmErgebnis?.ringe || '',
+                                vmRinge: formatRingen(meldung.vmErgebnis?.ringe),
                                 anmerkung: meldung.anmerkung || '',
                                 disziplinId: meldung.disziplinId
                               });
@@ -924,17 +929,17 @@ export default function KMAdminMeldungen() {
                       <td className="p-2">
                         {editingMeldung === meldung.id ? (
                           <input
-                            type="number"
-                            step="0.1"
+                            type="text"
+                            inputMode="decimal"
                             value={editData.vmRinge || ''}
                             onChange={(e) => setEditData((prev: any) => ({...prev, vmRinge: e.target.value}))}
                             className="w-20 p-1 border rounded text-sm"
-                            placeholder="Ringe"
+                            placeholder="z. B. 387,5"
                           />
                         ) : (
                           meldung.vmErgebnis?.ringe ? (
                             <span className="text-green-600 font-medium">
-                              {meldung.vmErgebnis.ringe}
+                              {formatRingen(meldung.vmErgebnis.ringe)}
                             </span>
                           ) : (
                             <span className="text-gray-400">-</span>
@@ -982,7 +987,7 @@ export default function KMAdminMeldungen() {
                                   setEditingMeldung(meldung.id);
                                   setEditData({
                                     lmTeilnahme: meldung.lmTeilnahme,
-                                    vmRinge: meldung.vmErgebnis?.ringe || '',
+                                    vmRinge: formatRingen(meldung.vmErgebnis?.ringe),
                                     anmerkung: meldung.anmerkung || '',
                                     disziplinId: meldung.disziplinId
                                   });
@@ -1174,8 +1179,9 @@ export default function KMAdminMeldungen() {
               <div>
                 <Label>VM-Ergebnis (Ringe)</Label>
                 <Input 
-                  type="number"
-                  placeholder="z.B. 385"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="z. B. 387,5"
                   value={meldungsForm.vmErgebnis}
                   onChange={(e) => setMeldungsForm(prev => ({ ...prev, vmErgebnis: e.target.value }))}
                 />
@@ -1268,6 +1274,32 @@ export default function KMAdminMeldungen() {
                 🚚 {selectedMeldungen.length} Meldungen verschieben
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!loeschFrage} onOpenChange={(offen) => { if (!offen) setLoeschFrage(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Meldung löschen?</DialogTitle>
+            <DialogDescription>
+              {loeschFrage ? loeschenMitMannschaftText(loeschFrage.name, loeschFrage.teams) : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col-reverse gap-2 pt-4 md:flex-row md:justify-end">
+            <Button variant="outline" onClick={() => setLoeschFrage(null)}>Abbrechen</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (loeschFrage) {
+                  const f = loeschFrage;
+                  setLoeschFrage(null);
+                  deleteMeldung(f.meldungId, true, true);
+                }
+              }}
+            >
+              Löschen und entfernen
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

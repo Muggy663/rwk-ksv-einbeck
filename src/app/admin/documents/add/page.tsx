@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DocumentForm } from '../DocumentForm';
 import { DocumentFormData, addDocument } from '@/lib/services/document-service';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
@@ -21,21 +22,14 @@ export default function AddDocumentPage() {
       const newDocument = await addDocument(data);
       
       if (newDocument) {
-        toast({
-          title: 'Erfolg',
-          description: 'Dokument wurde erfolgreich hinzugefügt.'
-        });
+        toast(erfolg('Dokument angelegt', `${data.title} wurde hinzugefügt.`));
         router.push('/admin/documents');
       } else {
         throw new Error('Hinzufügen fehlgeschlagen');
       }
     } catch (error) {
       logError('Fehler beim Hinzufügen des Dokuments:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Das Dokument konnte nicht hinzugefügt werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Dokument nicht angelegt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }

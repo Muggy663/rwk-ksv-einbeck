@@ -4,16 +4,8 @@ import { adminDb } from '@/lib/firebase/admin';
 import { requireKMOrga } from '@/lib/auth/api-auth';
 import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
 import { istDisziplinFuerTyp, type KMSaisonTyp } from '@/lib/utils/km-disziplin-filter';
+import { meldungenCollectionFuerSaison } from '@/lib/km/saison';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
-
-const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
-  const kuerzel = disziplinKuerzel.toLowerCase();
-  // Mapping für die drei verfügbaren Collections
-  if (kuerzel === 'kk' || kuerzel === 'kleinkaliber') return `km_meldungen_${jahr}_kk`;
-  if (kuerzel === 'kkp' || kuerzel === 'kleinkaliberpistole') return `km_meldungen_${jahr}_kkp`;
-  if (kuerzel === 'ld' || kuerzel === 'luftdruck') return `km_meldungen_${jahr}_ld`;
-  return `km_meldungen_${jahr}_${kuerzel}`;
-};
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,7 +38,10 @@ export async function POST(request: NextRequest) {
     if (!zielJahr || !['KK', 'LD', 'KKP'].includes(zielTyp)) {
       return NextResponse.json({ success: false, error: 'Ziel-Saison ohne Jahr oder Disziplin-Typ' }, { status: 422 });
     }
-    const zielCollection = getKMMeldungenCollection(zielJahr, zielTyp);
+    const zielCollection = meldungenCollectionFuerSaison(nachSaisonData);
+    if (!zielCollection) {
+      return NextResponse.json({ success: false, error: 'Für die Ziel-Saison fehlen Jahr oder Disziplin-Typ.' }, { status: 400 });
+    }
 
     const vonSaisonDoc = await adminDb.collection('km_saisons').doc(vonSaison).get();
     if (!vonSaisonDoc.exists) {
@@ -57,7 +52,10 @@ export async function POST(request: NextRequest) {
     if (!vonSaisonData.jahr || !quellTyp) {
       return NextResponse.json({ success: false, error: 'Quell-Saison ohne Jahr oder Disziplin-Typ' }, { status: 422 });
     }
-    const quellCollection = getKMMeldungenCollection(vonSaisonData.jahr, quellTyp);
+    const quellCollection = meldungenCollectionFuerSaison(vonSaisonData);
+    if (!quellCollection) {
+      return NextResponse.json({ success: false, error: 'Für die Quell-Saison fehlen Jahr oder Disziplin-Typ.' }, { status: 400 });
+    }
 
     // Stammdaten für die Neuberechnung der Altersklasse im Ziel
     const [altersklassenSnap, disziplinenSnap] = await Promise.all([

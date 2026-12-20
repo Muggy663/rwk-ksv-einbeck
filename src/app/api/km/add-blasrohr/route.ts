@@ -36,7 +36,6 @@ export async function POST(request: NextRequest) {
           schiesszeit_andere: 30 
         }
       ],
-      saison: '2026',
       createdAt: new Date()
     });
     

@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { generateMeldelistePDF } from '@/lib/services/km-pdf-service';
 import type { KMMeldung, KMDisziplin, Shooter, Club } from '@/types';
 import { logError } from '@/lib/utils/secure-logger';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 interface KMMeldungenPDFExportProps {
   meldungen: any[];
@@ -62,17 +63,10 @@ export function KMMeldungenPDFExport({
       
       setProgress(100);
       
-      toast({
-        title: 'PDF erstellt',
-        description: `Meldungen-PDF mit ${meldungen.length} Einträgen wurde heruntergeladen.`,
-      });
+      toast(erfolg('PDF erstellt', `Die Meldungsliste mit ${meldungen.length} ${meldungen.length === 1 ? 'Eintrag' : 'Einträgen'} wurde erstellt. Auf dem iPhone bitte im Teilen-Menü speichern.`));
     } catch (error) {
       logError('Fehler beim Erstellen der PDF:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Die PDF-Datei konnte nicht erstellt werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('PDF nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setTimeout(() => {
         setIsGenerating(false);

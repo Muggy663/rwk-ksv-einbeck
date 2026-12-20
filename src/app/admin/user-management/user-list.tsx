@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 interface UserListProps {
   clubs: Club[];
   onEditUser: (user: UserPermission) => void;
@@ -111,17 +112,10 @@ export function UserList({ clubs, onEditUser, refreshTrigger }: UserListProps) {
       setUsers(prevUsers => prevUsers.filter(user => user.uid !== userToDelete.uid));
       setFilteredUsers(prevUsers => prevUsers.filter(user => user.uid !== userToDelete.uid));
       
-      toast({
-        title: 'Benutzer vollständig gelöscht',
-        description: `${userToDelete.email} wurde inkl. Login-Zugang und Verteiler-Eintrag entfernt.`,
-      });
+      toast(erfolg('Benutzer gelöscht', `${userToDelete.email} wurde mit Login-Zugang und Verteiler-Eintrag entfernt.`));
     } catch (error) {
       logError('Error deleting user:', error);
-      toast({
-        title: 'Fehler beim Löschen',
-        description: 'Die Benutzerberechtigungen konnten nicht gelöscht werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Benutzer nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsDeleting(false);
       setIsDeleteDialogOpen(false);
@@ -139,9 +133,9 @@ export function UserList({ clubs, onEditUser, refreshTrigger }: UserListProps) {
         body: JSON.stringify({ uid: user.uid, email: user.email }),
       });
       if (!res.ok) throw new Error((await res.json()).error);
-      toast({ title: '📧 Bestätigungs-E-Mail gesendet', description: `E-Mail an ${user.email} verschickt.` });
+      toast(erfolg('Bestätigungs-E-Mail gesendet', `Die E-Mail wurde an ${user.email} geschickt.`));
     } catch (error: any) {
-      toast({ title: 'Fehler', description: error.message, variant: 'destructive' });
+      toast(fehler('E-Mail nicht gesendet', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setSendingVerificationFor(null);
     }

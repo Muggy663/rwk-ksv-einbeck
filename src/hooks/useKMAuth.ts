@@ -1,6 +1,6 @@
 // src/hooks/useKMAuth.ts
 import { useAuthContext } from '@/components/auth/AuthContext';
-import { deriveUserClubIds } from '@/lib/clubs/userClubs';
+import { kmVereineFuerNutzer } from '@/lib/km/meldung-rechte';
 
 export function useKMAuth() {
   const { user, loading: authLoading, userAppPermissions, loadingAppPermissions } = useAuthContext();
@@ -51,7 +51,7 @@ export function useKMAuth() {
   let userClubIds: string[] = [];
   if (userRole !== 'admin' && userRole !== 'km_organisator') {
     // Zentrale, einheitliche Vereins-Ableitung.
-    userClubIds = deriveUserClubIds(userAppPermissions);
+    userClubIds = kmVereineFuerNutzer(userAppPermissions);
   }
 
   return {

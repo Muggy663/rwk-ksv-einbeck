@@ -7,8 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
 export default function GeneratorPage() {
+  const { toast } = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
   const configId = searchParams.get('id');
@@ -49,6 +52,7 @@ export default function GeneratorPage() {
       setConfig(mockConfig);
     } catch (error) {
       logError('Fehler beim Laden:', error);
+      toast(fehler('Daten nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     } finally {
       setLoading(false);
     }
@@ -75,6 +79,7 @@ export default function GeneratorPage() {
     }));
     
     setStartliste(liste);
+    toast(erfolg('Startliste erstellt', `${anzahlText(liste.length, 'Starter', 'Starter')} sind nach Verein und Name sortiert eingeteilt.`));
   };
 
   const generiereGemini = async () => {
@@ -95,11 +100,12 @@ export default function GeneratorPage() {
       if (result.success) {
         setGeminiResult(result.data);
         setStartliste(result.data.startliste || []);
+        toast(erfolg('Startliste erstellt', `${anzahlText((result.data.startliste || []).length, 'Starter', 'Starter')} sind von der KI eingeteilt.`));
       } else {
-        alert('Gemini Fehler: ' + result.error);
+        toast(fehler('Startliste nicht erstellt', grundAus(result.error), 'Bitte versuche es gleich noch einmal.'));
       }
     } catch (error) {
-      alert('Fehler: ' + getErrorMessage(error));
+      toast(fehler('Startliste nicht erstellt', grundAus(getErrorMessage(error)), 'Bitte versuche es gleich noch einmal.'));
     } finally {
       setGeminiLoading(false);
     }
@@ -124,11 +130,12 @@ export default function GeneratorPage() {
       
       if (result.success) {
         setGeminiResult(result.data);
+        toast(erfolg('Startliste geprüft', 'Die KI hat Verbesserungsvorschläge erstellt.'));
       } else {
-        alert('Gemini Fehler: ' + result.error);
+        toast(fehler('Optimierung nicht möglich', grundAus(result.error), 'Bitte versuche es gleich noch einmal.'));
       }
     } catch (error) {
-      alert('Fehler: ' + getErrorMessage(error));
+      toast(fehler('Optimierung nicht möglich', grundAus(getErrorMessage(error)), 'Bitte versuche es gleich noch einmal.'));
     } finally {
       setGeminiLoading(false);
     }

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Trash2, AlertTriangle, Clock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 export function GroupCleanupPanel() {
   const { toast } = useToast();
   const [isRunning, setIsRunning] = useState(false);
@@ -25,19 +26,12 @@ export function GroupCleanupPanel() {
       
       if (data.success) {
         setLastResult({ warned: data.warned, archived: data.archived });
-        toast({
-          title: "Cleanup erfolgreich",
-          description: data.message,
-        });
+        toast(erfolg('Aufräumen fertig', data.message || `${data.warned ?? 0} Gruppen gewarnt, ${data.archived ?? 0} archiviert.`));
       } else {
         throw new Error(data.error);
       }
     } catch (error) {
-      toast({
-        title: "Fehler",
-        description: "Cleanup konnte nicht ausgeführt werden",
-        variant: "destructive"
-      });
+      toast(fehler('Aufräumen nicht ausgeführt', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsRunning(false);
     }

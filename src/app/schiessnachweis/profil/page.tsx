@@ -12,6 +12,7 @@ import { auth, db } from '@/lib/firebase/config';
 import { updateProfile, type User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { useToast } from "@/hooks/use-toast";
+import { erfolg, fehler } from "@/lib/ui/rueckmeldung";
 import { mitZeitlimit } from '@/lib/utils/retry';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 import { AnmeldungErforderlich } from '@/components/schiessnachweis/AnmeldungErforderlich';
@@ -140,15 +141,15 @@ export default function ProfilPage() {
         logError('Auth-Anzeigename konnte nicht aktualisiert werden:', nebenFehler);
       }
 
-      toast({ title: "Profil gespeichert", description: "Deine Daten wurden gespeichert." });
+      toast(erfolg('Profil gespeichert', 'Deine Änderungen sind gespeichert.'));
     } catch (error) {
       logError('Profil-Update fehlgeschlagen:', error);
       const code = (error as { code?: string })?.code;
-      setSpeicherFehler(
-        code === 'permission-denied'
-          ? 'Speichern nicht erlaubt. Bitte melde dich ab und wieder an und versuche es erneut.'
-          : 'Dein Profil konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut. Deine Eingaben bleiben erhalten.'
-      );
+      const grund = code === 'permission-denied'
+        ? 'Speichern nicht erlaubt. Bitte melde dich ab und wieder an und versuche es erneut.'
+        : 'Dein Profil konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut. Deine Eingaben bleiben erhalten.';
+      setSpeicherFehler(grund);
+      toast(fehler('Profil nicht gespeichert', grund));
     } finally {
       setSpeichert(false);
     }

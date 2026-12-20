@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { formatRingen } from '@/lib/km/vm-ergebnis';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
@@ -9,22 +10,33 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ArrowLeft } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { useClubContext } from '@/contexts/ClubContext';
 import Link from 'next/link';
 import { authFetch } from '@/lib/auth/authFetch';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { fehlertextAusAntwort } from '@/lib/km/api-fehler';
+import { loescheMeldung, loeschenMitMannschaftText } from '@/lib/km/meldung-loeschen';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+
+/** Name aus Vorname + Nachname, sonst das Feld "name". */
+function schuetzenName(s: { firstName?: string; lastName?: string; name?: string } | undefined | null): string {
+  if (!s) return 'Unbekannt';
+  const voll = [s.firstName, s.lastName].filter((x) => typeof x === 'string' && x.trim()).join(' ').trim();
+  return voll || s.name || 'Unbekannt';
+}
 
 export default function KMUebersicht() {
   const { toast } = useToast();
-  const { hasKMAccess, loading: authLoading, userPermission, userClubIds } = useKMAuth();
+  const { hasKMAccess, loading: authLoading, userPermission, userClubIds, isKMAdmin, isKMOrganisator } = useKMAuth();
   useClubContext();
   const [selectedClubId, setSelectedClubId] = useState('');
   const [selectedSaison, setSelectedSaison] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editingMeldung, setEditingMeldung] = useState<string | null>(null);
   const [editData, setEditData] = useState<any>({});
+  const [loeschFrage, setLoeschFrage] = useState<{ meldungId: string; name: string; teams: Array<{ id: string; name: string }> } | null>(null);
   const [saisons, setSaisons] = useState<Array<{ id: string; jahr?: number; meldeschluss?: string; [key: string]: any }>>([]);
   const [data, setData] = useState<{
     meldungen: any[];
@@ -69,6 +81,7 @@ export default function KMUebersicht() {
       }
     } catch (error) {
       logError('Fehler beim Laden der Saisons:', error);
+      toast(fehler('Saisons nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     }
   };
 
@@ -80,7 +93,8 @@ export default function KMUebersicht() {
       return;
     }
     try {
-      const isAdmin = userPermission?.role === 'admin';
+      // Admin und KM-Orga sehen alle Meldungen, alle anderen nur die ihrer Vereine.
+      const istOrga = isKMAdmin || isKMOrganisator || userPermission?.role === 'admin' || userPermission?.role === 'km_organisator';
       
       setLoadError(null);
 
@@ -105,11 +119,12 @@ export default function KMUebersicht() {
       let filteredMeldungen = allMeldungen;
       let filteredSchuetzen = allSchuetzen;
       
-      if (!isAdmin && userClubIds.length > 0) {
-        // Filtere Schützen nach eigenen Vereinen
+      if (!istOrga) {
+        // Wie der Server: Verein des Schützen muss einer der eigenen Vereine sein.
+        // Ohne Vereine wird nichts angezeigt.
         filteredSchuetzen = allSchuetzen.filter((s: any) => {
           const clubId = getShooterClubId(s);
-          return clubId && userClubIds.includes(clubId);
+          return !!clubId && userClubIds.includes(clubId);
         });
         
         // Filtere Meldungen basierend auf gefilterten Schützen
@@ -150,13 +165,31 @@ export default function KMUebersicht() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Vereine:', error);
+        toast(fehler('Vereine nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : 'Daten konnten nicht geladen werden';
       setLoadError(text);
-      toast({ title: 'Fehler', description: text, variant: 'destructive' });
+      toast(fehler('Daten nicht geladen', text, 'Bitte lade die Seite neu.'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loescheMitAbfrage = async (meldungId: string, name: string, ausMannschaftEntfernen: boolean) => {
+    try {
+      const ergebnis = await loescheMeldung(authFetch, meldungId, ausMannschaftEntfernen);
+      if (ergebnis.art === 'geloescht') {
+        toast(erfolg('Meldung gelöscht', ausMannschaftEntfernen ? `Die Meldung von ${name} ist gelöscht und aus der Mannschaft entfernt.` : `Die Meldung von ${name} ist gelöscht.`));
+        // Sofort aus State entfernen für schnelles UI-Feedback
+        setData(prev => ({ ...prev, meldungen: prev.meldungen.filter((m: any) => m.id !== meldungId) }));
+      } else if (ergebnis.art === 'in-mannschaft') {
+        setLoeschFrage({ meldungId, name, teams: ergebnis.teams });
+      } else {
+        toast(fehler('Meldung nicht gelöscht', ergebnis.text, 'Bitte versuche es noch einmal.'));
+      }
+    } catch (error) {
+      toast(fehler('Meldung nicht gelöscht', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -358,7 +391,6 @@ export default function KMUebersicht() {
                   count: data.meldungen.filter((m: any) => m.disziplinId === disziplin.id).length
                 }))
                 .filter((disziplin: any) => disziplin.count > 0)
-                .slice(0, 10)
                 .map((disziplin: any) => (
                   <div key={disziplin.id} className="flex justify-between">
                     <span className="text-sm">{disziplin.spoNummer} - {disziplin.name}</span>
@@ -401,7 +433,7 @@ export default function KMUebersicht() {
                   <div key={meldung.id} className="border rounded-lg p-4 bg-white hover:bg-gray-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div className="flex-1">
-                        <div className="font-medium text-lg">{schuetze?.name || 'Unbekannt'}</div>
+                        <div className="font-medium text-lg">{schuetzenName(schuetze)}</div>
                         <div className="text-sm text-gray-600">
                           {(disziplin || disziplinFallback) ? 
                             `${(disziplin || disziplinFallback)!.spoNummer} - ${(disziplin || disziplinFallback)!.name}` : 
@@ -430,14 +462,14 @@ export default function KMUebersicht() {
                             <span className="text-gray-500">VM:</span>
                             {editingMeldung === meldung.id ? (
                               <input
-                                type="number"
-                                step="0.1"
+                                type="text"
+                                inputMode="decimal"
                                 value={editData.vmRinge || ''}
                                 onChange={(e) => setEditData((prev: any) => ({...prev, vmRinge: e.target.value}))}
                                 className="ml-1 w-16 p-1 border rounded text-xs"
                               />
                             ) : (
-                              <span className="ml-1 font-medium">{meldung.vmErgebnis?.ringe || '-'}</span>
+                              <span className="ml-1 font-medium">{formatRingen(meldung.vmErgebnis?.ringe) || '-'}</span>
                             )}
                           </div>
                         </div>
@@ -453,7 +485,7 @@ export default function KMUebersicht() {
                                       lmTeilnahme: editData.lmTeilnahme,
                                       anmerkung: editData.anmerkung,
                                       vmErgebnis: editData.vmRinge ? {
-                                        ringe: parseFloat(editData.vmRinge),
+                                        ringe: String(editData.vmRinge).trim(), // Text: der Server wandelt Komma/Punkt (Zehntel) in eine Zahl
                                         datum: meldung.vmErgebnis?.datum || new Date(),
                                         bemerkung: meldung.vmErgebnis?.bemerkung || ''
                                       } : meldung.vmErgebnis
@@ -464,15 +496,15 @@ export default function KMUebersicht() {
                                       body: JSON.stringify(updateData)
                                     });
                                     if (res.ok) {
-                                      toast({ title: 'Meldung aktualisiert' });
+                                      toast(erfolg('Meldung geändert', `Die Meldung von ${schuetzenName(schuetze)} ist gespeichert.`));
                                       setEditingMeldung(null);
                                       setEditData({});
                                       loadData();
                                     } else {
-                                      toast({ title: 'Fehler beim Speichern', description: await fehlertextAusAntwort(res), variant: 'destructive' });
+                                      toast(fehler('Meldung nicht geändert', await fehlertextAusAntwort(res), 'Bitte versuche es noch einmal.'));
                                     }
                                   } catch (error) {
-                                    toast({ title: 'Fehler beim Speichern', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+                                    toast(fehler('Meldung nicht geändert', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
                                   }
                                 }}
                                 className="w-full sm:w-auto"
@@ -515,7 +547,7 @@ export default function KMUebersicht() {
                                     setEditingMeldung(meldung.id);
                                     setEditData({
                                       lmTeilnahme: meldung.lmTeilnahme,
-                                      vmRinge: meldung.vmErgebnis?.ringe || '',
+                                      vmRinge: formatRingen(meldung.vmErgebnis?.ringe),
                                       anmerkung: meldung.anmerkung || ''
                                     });
                                   }}
@@ -530,18 +562,7 @@ export default function KMUebersicht() {
                                   disabled={!canEdit}
                                   onClick={async () => {
                                     if (confirm('Meldung wirklich löschen?')) {
-                                      try {
-                                        const res = await authFetch(`/api/km/meldungen/${meldung.id}`, { method: 'DELETE' });
-                                        if (res.ok) {
-                                          toast({ title: 'Meldung gelöscht' });
-                                          // Sofort aus State entfernen für schnelles UI-Feedback
-                                          setData(prev => ({ ...prev, meldungen: prev.meldungen.filter((m: any) => m.id !== meldung.id) }));
-                                        } else {
-                                          toast({ title: 'Fehler beim Löschen', description: await fehlertextAusAntwort(res), variant: 'destructive' });
-                                        }
-                                      } catch (error) {
-                                        toast({ title: 'Fehler beim Löschen', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
-                                      }
+                                      await loescheMitAbfrage(meldung.id, schuetzenName(schuetze), false);
                                     }
                                   }}
                                   className="w-full sm:w-auto"
@@ -584,6 +605,23 @@ export default function KMUebersicht() {
         </CardContent>
       </Card>
       )}
+
+      <Dialog open={!!loeschFrage} onOpenChange={(offen) => { if (!offen) setLoeschFrage(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Meldung löschen?</DialogTitle>
+            <DialogDescription>
+              {loeschFrage ? loeschenMitMannschaftText(loeschFrage.name, loeschFrage.teams) : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-4">
+            <Button variant="outline" onClick={() => setLoeschFrage(null)}>Abbrechen</Button>
+            <Button variant="destructive" onClick={() => { if (loeschFrage) { const f = loeschFrage; setLoeschFrage(null); loescheMitAbfrage(f.meldungId, f.name, true); } }}>
+              Löschen und entfernen
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

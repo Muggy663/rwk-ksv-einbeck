@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { Star } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Document } from '@/lib/services/document-service';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 
 interface FavoriteButtonProps {
   document: Document;
@@ -9,6 +11,7 @@ interface FavoriteButtonProps {
 
 export function FavoriteButton({ document }: FavoriteButtonProps) {
   const [isFavorite, setIsFavorite] = useState(false);
+  const { toast } = useToast();
   
   // Lade Favoriten aus dem localStorage beim Laden der Komponente
   useEffect(() => {
@@ -17,6 +20,7 @@ export function FavoriteButton({ document }: FavoriteButtonProps) {
   }, [document.id]);
   
   const toggleFavorite = () => {
+    try {
     // Lade aktuelle Favoriten
     const favorites = JSON.parse(localStorage.getItem('documentFavorites') || '[]');
     
@@ -31,6 +35,10 @@ export function FavoriteButton({ document }: FavoriteButtonProps) {
     // Speichere aktualisierte Favoriten
     localStorage.setItem('documentFavorites', JSON.stringify(newFavorites));
     setIsFavorite(!isFavorite);
+    toast(erfolg(isFavorite ? 'Aus Favoriten entfernt' : 'Zu Favoriten hinzugefügt', `„${document.title}“`));
+    } catch (error) {
+      toast(fehler('Favorit nicht gespeichert', grundAus(error, 'Der Browser erlaubt kein Speichern.'), 'Prüfe, ob Speichern im Browser erlaubt ist.'));
+    }
   };
   
   return (

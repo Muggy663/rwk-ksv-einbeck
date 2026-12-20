@@ -4,6 +4,8 @@
 // Erreichbar unter: /ausbildung
 
 import React, { useState, useEffect } from 'react';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -279,6 +281,7 @@ function AnmeldeFormular({ kurs, onClose }: { kurs: Kurs; onClose: () => void })
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [warteliste, setWarteliste] = useState(false);
+  const { toast } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,8 +297,12 @@ function AnmeldeFormular({ kurs, onClose }: { kurs: Kurs; onClose: () => void })
       if (!res.ok) throw new Error(data.error || 'Fehler bei der Anmeldung');
       setWarteliste(data.status === 'warteliste');
       setSubmitted(true);
+      toast(data.status === 'warteliste'
+        ? erfolg('Auf die Warteliste gesetzt', `Du stehst für „${kurs.titel}“ auf der Warteliste. Wir melden uns, wenn ein Platz frei wird.`)
+        : erfolg('Anmeldung gesendet', `Du bist für „${kurs.titel}“ angemeldet. Die Bestätigung geht an ${form.email}.`));
     } catch (err: any) {
       setError(err.message);
+      toast(fehler('Anmeldung nicht gesendet', grundAus(err, 'Die Anmeldung hat nicht geklappt.'), 'Bitte prüfe deine Angaben und versuche es noch einmal.'));
     } finally {
       setLoading(false);
     }

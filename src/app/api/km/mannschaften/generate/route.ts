@@ -1,345 +1,189 @@
 // src/app/api/km/mannschaften/generate/route.ts
+// Automatisches Bilden der KM-Mannschaften. modus 'vorschau' (Standard) schreibt nichts,
+// 'anwenden' schreibt die neuen Mannschaften und löscht die ersetzten (vorher Kopie im Papierkorb).
 import { NextRequest, NextResponse } from 'next/server';
-import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
-import { ermittleRegelGruppe } from '@/lib/km/mannschaftsregeln';
+import type { KmAltersklasse } from '@/lib/utils/altersklassen';
 import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
+import { ladeSaison } from '@/lib/km/saison-server';
+import { KmSaisonFehler, istSaisonAktiv, meldungenCollectionOderFehler, pruefeMannschaftenAenderbar } from '@/lib/km/saison';
+import { erstellePlan, type PlanBestehendesTeam, type PlanDisziplin, type PlanMeldung, type PlanSchuetze, type PlanVerein } from '@/lib/km/mannschaft-plan';
 
 const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
+const KM_PAPIERKORB_COLLECTION = 'km_mannschaften_papierkorb';
 
 export async function POST(request: NextRequest) {
   try {
-    // Nur Sportleiter und KM-Orga/Admin. Orga/Admin arbeiten über alle Vereine, Sportleiter nur für den eigenen.
+    // Nur Sportleiter und KM-Orga/Admin.
     const auth = await requireKMSchreibzugriff(request);
     if (!auth.ok) {
       return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     }
 
-    const body = await request.json();
-    const { saison, disziplinId } = body;
-    
+    const body = await request.json().catch(() => ({}));
+    const saisonId: unknown = body?.saison;
+    const disziplinId: string | undefined = typeof body?.disziplinId === 'string' && body.disziplinId ? body.disziplinId : undefined;
+    const clubId: string | undefined = typeof body?.clubId === 'string' && body.clubId ? body.clubId : undefined;
+    const modus = body?.modus === undefined || body?.modus === null ? 'vorschau' : body.modus;
+    if (modus !== 'vorschau' && modus !== 'anwenden') {
+      return NextResponse.json({ success: false, error: 'Unbekannter Modus. Erlaubt sind "vorschau" und "anwenden".' }, { status: 400 });
+    }
+    if (!saisonId || typeof saisonId !== 'string') {
+      return NextResponse.json({ success: false, error: 'Saison ist erforderlich' }, { status: 400 });
+    }
+
+    // Saison laden und prüfen, ob der Aufrufer Mannschaften ändern darf (auch für die Vorschau).
+    const saison = await ladeSaison(saisonId);
+    const erlaubt = pruefeMannschaftenAenderbar(saison, auth);
+    if (!erlaubt.ok) {
+      return NextResponse.json({ success: false, error: erlaubt.error }, { status: erlaubt.status });
+    }
     if (!saison) {
-      return NextResponse.json({
-        success: false,
-        error: 'Saison ist erforderlich'
-      }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Saison nicht gefunden.' }, { status: 404 });
+    }
+    const saisonJahr = Number(saison.jahr);
+    if (!Number.isInteger(saisonJahr)) {
+      return NextResponse.json({ success: false, error: 'Die Saison hat kein Jahr. Bitte in der KM-Orga unter „Saisons“ ergänzen.' }, { status: 400 });
     }
 
-    const db = adminDb;
-    
-    // Lade Meldungen aus der korrekten Collection
-    const saisonSnapshot = await db.collection('km_saisons').doc(saison).get();
-    const saisonData = saisonSnapshot.data();
-    if (!saisonSnapshot.exists || !saisonData?.jahr) {
-      return NextResponse.json({ success: false, error: 'Saison nicht gefunden oder ohne Jahr' }, { status: 400 });
-    }
-    
-    // Bestimme Collection Name basierend auf Saison-Daten
-    let collectionName = 'km_meldungen';
-    if (saisonData?.collectionName) {
-      collectionName = saisonData.collectionName;
-    } else if (saisonData?.name) {
-      // Generiere Collection Name aus Saison-Name und Jahr
-      const name = saisonData.name.toLowerCase();
-      const jahr = saisonData.jahr;
-      
-      if (name.includes('luftdruck') || name.includes('luftgewehr') || name.includes('luftpistole')) {
-        collectionName = `km_meldungen_${jahr}_ld`;
-      } else if (name.includes('kleinkaliber pistole') || name.includes('kkp')) {
-        collectionName = `km_meldungen_${jahr}_kkp`;
-      } else if (name.includes('kleinkaliber') || name.includes('kk')) {
-        collectionName = `km_meldungen_${jahr}_kk`;
-      } else {
-        collectionName = `km_meldungen_${jahr}_kk`;
+    // Verein bestimmen: Sportleiter nur der eigene, KM-Orga optional ein bestimmter oder alle.
+    let erlaubteVereine: string[] | null;
+    if (auth.isOrga) {
+      erlaubteVereine = clubId ? [clubId] : null;
+    } else if (clubId) {
+      if (!auth.clubIds.includes(clubId)) {
+        return NextResponse.json({ success: false, error: 'Mannschaften können nur für den eigenen Verein gebildet werden.' }, { status: 403 });
       }
-    }
-    
-    logInfo('Collection Name:', { data: collectionName });
-    
-    const meldungenSnapshot = await db.collection(collectionName).get();
-    const alleMeldungen = meldungenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
-    
-    logInfo('=== MANNSCHAFTS-DEBUG ===');
-    logInfo('Gesuchte Saison:', { data: saison });
-    logInfo('Anzahl Meldungen gesamt:', { data: alleMeldungen.length });
-    logInfo('Beispiel Meldung:', { data: alleMeldungen[0] });
-    
-    // Filtere nach saisonId UND optional nach Disziplin
-    let meldungen = alleMeldungen.filter(m => m.saisonId === saison);
-    if (disziplinId) {
-      meldungen = meldungen.filter(m => m.disziplinId === disziplinId);
-      logInfo('Meldungen nach Disziplin-Filter:', { data: meldungen.length, disziplinId });
-    }
-    logInfo('Meldungen nach Saison-Filter:', { data: meldungen.length });
-    
-    if (meldungen.length === 0) {
-      return NextResponse.json({
-        success: false,
-        error: 'Keine Meldungen für diese Saison gefunden'
-      }, { status: 404 });
+      erlaubteVereine = [clubId];
+    } else if (auth.clubIds.length === 1) {
+      erlaubteVereine = [auth.clubIds[0]];
+    } else if (auth.clubIds.length === 0) {
+      return NextResponse.json({ success: false, error: 'Dir ist kein Verein zugeordnet.' }, { status: 403 });
+    } else {
+      return NextResponse.json({ success: false, error: 'Bitte zuerst den Verein wählen.' }, { status: 400 });
     }
 
-    // Lade Schützen und Disziplinen
-    const [schuetzenSnapshot, clubsSnapshot] = await Promise.all([
-      db.collection('shooters').get(),
-      db.collection('clubs').get()
+    // Meldungen aus der Collection der Saison (nie raten)
+    const collectionName = meldungenCollectionOderFehler(saison);
+    const [meldungenSnapshot, schuetzenSnapshot, clubsSnapshot, disziplinenSnapshot, altersklassenSnapshot, teamsSnapshot] = await Promise.all([
+      adminDb.collection(collectionName).get(),
+      adminDb.collection('shooters').get(),
+      adminDb.collection('clubs').get(),
+      adminDb.collection('km_disziplinen').get(),
+      adminDb.collection('km_altersklassen').get(),
+      adminDb.collection(KM_MANNSCHAFTEN_COLLECTION).where('saison', '==', saisonId).get(),
     ]);
-    
-    // Lade alle Disziplinen (sie haben saison: '2026', nicht saisonId)
-    const disziplinenSnapshot = await db.collection('km_disziplinen').get();
-    // Altersklassen (Single Source of Truth) für datengetriebene Klassenermittlung
-    const altersklassenSnapshot = await db.collection('km_altersklassen').get();
-    
-    const schuetzen = schuetzenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
-    const disziplinen = disziplinenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
-    const clubs = clubsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
-    const altersklassenListe = altersklassenSnapshot.docs.map(doc => doc.data()) as KmAltersklasse[];
-    
-    // Lade Mannschaftsregeln aus der Datenbank.
-    // Gespeichert wird direkt unter system_config/mannschaftsregeln (Root-Felder),
-    // daher hier per Doc-ID laden (früher fälschlich per where('type') gesucht).
-    const mannschaftsregelnDoc = await db.collection('system_config').doc('mannschaftsregeln').get();
-    const mannschaftsregeln = mannschaftsregelnDoc.exists ? (mannschaftsregelnDoc.data() || {}) : {};
-    
-    logInfo('Geladene Mannschaftsregeln:', { data: Object.keys(mannschaftsregeln).length });
-    logInfo('Beispiel-Regel:', { data: Object.values(mannschaftsregeln)[0] });
-    logInfo('Alle Regel-Keys:', { data: Object.keys(mannschaftsregeln) });
-    
-    // Mannschaftsregeln - Gruppiere nach echten Altersklassen
-    const uebersprungen: { schuetzeId: string; name: string; grund: string }[] = [];
-    const ueberspringe = (schuetze: any, schuetzeId: string, grund: string) => {
-      uebersprungen.push({ schuetzeId, name: schuetze?.name || [schuetze?.firstName, schuetze?.lastName].filter(Boolean).join(' ') || schuetzeId, grund });
-    };
-    // Verein+Disziplin, in denen Schützen wegen FEHLENDER DATEN übersprungen wurden: dort wird nichts
-    // ersetzt, sonst würden bestehende Mannschaften durch unvollständige ersetzt.
-    const datenLuecke = new Set<string>();
-    const gruppiert: Record<string, { vereinId: string; disziplin: any; gruppenKey: string; schuetzen: any[]; club: any }> = {};
+    const meldungen = meldungenSnapshot.docs.map(d => ({ id: d.id, ...d.data() })) as PlanMeldung[];
+    if (!meldungen.some(m => m.saisonId === saisonId)) {
+      return NextResponse.json({ success: false, error: 'Keine Meldungen für diese Saison gefunden' }, { status: 404 });
+    }
+    const bestehendeDocs = teamsSnapshot.docs;
+    const bestehendeTeams = bestehendeDocs.map(d => ({ id: d.id, ...d.data() })) as PlanBestehendesTeam[];
 
-    // Saison-Jahr (maßgeblich für die Altersklasse) aus den Saison-Daten,
-    // nicht mehr aus einer Sportjahr-Heuristik.
-    const sportjahr = Number(saisonData.jahr);
-    
-    logInfo('Starte Gruppierung von', { data: meldungen.length, meldungen: true });
-    logInfo('Sportjahr (Saison):', { data: sportjahr });
-    
-    // Fixierte Mannschaften bleiben unangetastet: ihre Schuetzen kommen nicht in den Pool, ihre Namen sind belegt.
-    const fixierteSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION).where('saison', '==', saison).get();
-    const fixierteSchuetzen = new Set<string>();
-    const fixierteNamen = new Set<string>();
-    fixierteSnapshot.docs.forEach(d => {
-      const t = d.data();
-      if (t.fixiert !== true) return;
-      if (typeof t.name === 'string') fixierteNamen.add(t.name);
-      for (const sid of (t.schuetzenIds || [])) fixierteSchuetzen.add(`${t.disziplinId}_${sid}`);
+    const plan = erstellePlan({
+      saisonId,
+      saisonJahr,
+      disziplinId,
+      erlaubteVereine,
+      meldungen,
+      schuetzen: schuetzenSnapshot.docs.map(d => ({ id: d.id, ...d.data() })) as PlanSchuetze[],
+      disziplinen: disziplinenSnapshot.docs.map(d => ({ id: d.id, ...d.data() })) as PlanDisziplin[],
+      vereine: clubsSnapshot.docs.map(d => ({ id: d.id, ...(d.data() as { name?: string }) })) as PlanVerein[],
+      altersklassen: altersklassenSnapshot.docs.map(d => d.data()) as KmAltersklasse[],
+      bestehendeTeams,
     });
-    for (const meldung of meldungen) {
-      if (fixierteSchuetzen.has(`${meldung.disziplinId}_${meldung.schuetzeId}`)) continue;
-      const schuetze = schuetzen.find(s => s.id === meldung.schuetzeId);
-      const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
-      
-      if (!schuetze || !disziplin) {
-        const vLuecke = schuetze ? getShooterClubId(schuetze) : undefined;
-        if (vLuecke && (auth.isOrga || auth.clubIds.includes(vLuecke))) datenLuecke.add(`${vLuecke}__${meldung.disziplinId}`);
-        ueberspringe(schuetze, String(meldung.schuetzeId), !schuetze ? 'Schütze nicht gefunden' : 'Disziplin nicht gefunden');
-        continue;
-      }
-      const vereinId = getShooterClubId(schuetze);
-      if (!vereinId) {
-        ueberspringe(schuetze, schuetze.id, 'Kein Verein hinterlegt');
-        continue;
-      }
 
-      // Sportleiter erzeugen (und ersetzen) nur Mannschaften des eigenen Vereins.
-      if (!auth.isOrga && !auth.clubIds.includes(vereinId)) continue;
-      
-      const age = sportjahr - (schuetze.birthYear || 0);
-      const istAuflage = !!disziplin.auflage;
-      const spoNummer = disziplin.spoNummer || '';
-
-      // Lichtgewehr (11.x) 6-11 Jahre: keine Mannschaftswertung → überspringen
-      if (spoNummer.startsWith('11.') && age >= 6 && age <= 11) {
-        ueberspringe(schuetze, schuetze.id, 'Lichtgewehr 6-11 Jahre: keine Mannschaftswertung');
-        continue;
-      }
-
-      // --- EINZEL-ALTERSKLASSE (datengetrieben aus km_altersklassen) ---
-      const altersklasse = ermittleEinzelklasse({
-        birthYear: schuetze.birthYear,
-        gender: schuetze.gender,
-        auflage: istAuflage,
-        spoNummer,
-        saisonJahr: sportjahr,
-        altersklassen: altersklassenListe,
-        altersgenehmigung: !!schuetze.sondergenehmigung
-      });
-
-      // Keine startberechtigte Klasse → kein Team
-      if (!altersklasse) {
-        datenLuecke.add(`${vereinId}__${meldung.disziplinId}`);
-        ueberspringe(schuetze, schuetze.id, 'Keine startberechtigte Altersklasse (Geburtsjahr, Geschlecht oder Klassen fehlen)');
-        continue;
-      }
-
-      // --- MANNSCHAFTS-GRUPPIERUNG (aus system_config/mannschaftsregeln) ---
-      // Maßgeblich sind die Mannschaftsregeln (Seite /km-orga/mannschaftsregeln).
-      // Disziplin ohne hinterlegte Regel: Nur Schützen derselben Einzelklasse bilden eine Mannschaft (keine Mischung).
-      const regel = ermittleRegelGruppe(spoNummer, altersklasse);
-      if (regel.art === 'keineMannschaft' || regel.art === 'nichtErlaubt') {
-        ueberspringe(schuetze, schuetze.id, regel.art === 'keineMannschaft' ? 'Für diese Disziplin/Klasse gibt es keine Mannschaft' : 'Mannschaftswertung für diese Klasse nicht erlaubt');
-        continue;
-      }
-      const gruppenKey = regel.art === 'gruppe' ? regel.name : altersklasse;
-      
-      const key = `${vereinId}_${disziplin.id}_${gruppenKey}`;
-      if (!gruppiert[key]) {
-        gruppiert[key] = {
-          vereinId,
-          disziplin,
-          gruppenKey,
-          schuetzen: [],
-          club: clubs.find(c => c.id === vereinId)
-        };
-      }
-      
-      gruppiert[key].schuetzen.push({
-        ...schuetze,
-        meldungId: meldung.id,
-        altersklasse
-      });
+    if (auth.isOrga && !istSaisonAktiv(saison)) {
+      plan.warnungen.unshift('Diese Saison ist nicht aktiv. Du änderst sie als KM-Orga trotzdem.');
     }
-    
-    // Erstelle Teams - alle Gruppen mit 3+ Schützen
-    const teams = [];
-    
-    for (const [, gruppe] of Object.entries(gruppiert)) {
-      const { vereinId, disziplin, gruppenKey, schuetzen: verfuegbareSchuetzen, club } = gruppe;
-      // Unvollständige Daten in diesem Verein/Disziplin: weder neu bilden noch ersetzen (sonst doppelt)
-      if (datenLuecke.has(`${vereinId}__${disziplin.id}`)) continue;
-      
-      if (verfuegbareSchuetzen.length >= 3) {
-        let teamNummer = 1;
-        for (let i = 0; i < verfuegbareSchuetzen.length; i += 3) {
-          const teamMitglieder = verfuegbareSchuetzen.slice(i, i + 3);
-          
-          if (teamMitglieder.length === 3) {
-            let teamName = `${club?.name || 'Unbekannt'} ${disziplin.spoNummer} ${gruppenKey} ${teamNummer}`;
-            while (fixierteNamen.has(teamName)) {
-              teamNummer++;
-              teamName = `${club?.name || 'Unbekannt'} ${disziplin.spoNummer} ${gruppenKey} ${teamNummer}`;
-            }
-            
-            teams.push({
-              name: teamName,
-              vereinId,
-              disziplinId: disziplin.id,
-              disziplinName: disziplin.name,
-              spoNummer: disziplin.spoNummer,
-              wettkampfklasse: gruppenKey,
-              mitglieder: teamMitglieder,
-              vollstaendig: true,
-              saison
-            });
-            
-            teamNummer++;
-          }
-        }
-      }
+
+    if (modus === 'vorschau') {
+      return NextResponse.json({ success: true, modus, ...plan });
     }
-    
-    logInfo('Erstellte Teams:', { data: teams.length });
-    logInfo('Teams Details:', { data: teams.map(t => ({ name: t.name, mitglieder: t.mitglieder?.length })) });
-    
-    if (teams.length === 0) {
-      logInfo('Keine Teams erstellt - Debug Info:');
-      logInfo('Gruppiert Keys:', { data: Object.keys(gruppiert) });
-      for (const [key, gruppe] of Object.entries(gruppiert)) {
-        logInfo(`Gruppe ${key}:`, {
-          vereinId: gruppe.vereinId,
-          disziplin: gruppe.disziplin?.name,
-          schuetzenAnzahl: Object.values(gruppe.schuetzen).flat().length
-        });
-      }
+
+    // Anwenden gilt nur für genau die Vorschau, die der Nutzer gesehen hat.
+    if (typeof body?.erwartetSignatur !== 'string' || !body.erwartetSignatur) {
+      return NextResponse.json({ success: false, error: 'Bitte zuerst die Vorschau ansehen und dann übernehmen.' }, { status: 400 });
     }
-    
-    // Sicherheitsbremse: Entsteht keine einzige Mannschaft, obwohl Schützen wegen fehlender Daten
-    // übersprungen wurden (z. B. Altersklassen nicht hinterlegt), wird NICHTS gelöscht.
-    if (teams.length === 0 && uebersprungen.length > 0) {
+    if (body.erwartetSignatur !== plan.signatur) {
+      return NextResponse.json({
+        success: false,
+        code: 'PLAN_GEAENDERT',
+        error: 'Die Mannschaften oder Meldungen haben sich seit der Vorschau geändert. Bitte die neue Vorschau ansehen.',
+      }, { status: 409 });
+    }
+    // Anwenden: Entsteht kein neues Team, wird nichts gelöscht.
+    if (plan.neueTeams.length === 0) {
       return NextResponse.json({
         success: true,
-        data: [],
-        uebersprungen,
-        message: 'Keine Mannschaften gebildet. Bestehende Mannschaften wurden nicht verändert. Gründe siehe Liste der übersprungenen Schützen.'
+        modus,
+        ...plan,
+        ersetzt: [],
+        message: 'Es konnten keine Mannschaften gebildet werden, bestehende Mannschaften wurden nicht verändert.',
       });
     }
 
-    // Ersetzt werden nur nicht fixierte Mannschaften eines Vereins in einer Disziplin, in der
-    // DIESER Verein Meldungen hat. Sportleiter nur im eigenen Verein.
-    const vereinDisziplin = new Set<string>();
-    for (const m of meldungen) {
-      const s = schuetzen.find(x => x.id === m.schuetzeId);
-      const v = s ? getShooterClubId(s) : undefined;
-      if (v) vereinDisziplin.add(`${v}__${m.disziplinId}`);
-    }
-    datenLuecke.forEach(k => vereinDisziplin.delete(k));
-    const existingTeamsSnapshot = await db.collection(KM_MANNSCHAFTEN_COLLECTION)
-      .where('saison', '==', saison)
-      .get();
-    type Op = { art: 'delete'; ref: FirebaseFirestore.DocumentReference } | { art: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> };
-    const loeschOps: Op[] = [];
-    existingTeamsSnapshot.docs.forEach(doc => {
-      const teamData = doc.data();
-      const teamVerein = teamData.vereinId || teamData.clubId;
-      if (!auth.isOrga && !auth.clubIds.includes(teamVerein)) return;
-      if (teamData.fixiert === true) return;
-      if (vereinDisziplin.has(`${teamVerein}__${teamData.disziplinId}`)) {
-        loeschOps.push({ art: 'delete', ref: doc.ref });
-      }
-    });
-    // Erst neue anlegen, dann alte löschen: Bricht etwas ab, fehlen keine Mannschaften (höchstens doppelte)
+    type Op =
+      | { art: 'delete'; ref: FirebaseFirestore.DocumentReference }
+      | { art: 'set'; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> };
+    // Erst neue anlegen und Kopien in den Papierkorb legen, dann alte löschen:
+    // Bricht etwas ab, fehlen keine Mannschaften (höchstens doppelte).
     const ops: Op[] = [];
-    for (const team of teams) {
+    for (const team of plan.neueTeams) {
       ops.push({
         art: 'set',
-        ref: db.collection(KM_MANNSCHAFTEN_COLLECTION).doc(),
+        ref: adminDb.collection(KM_MANNSCHAFTEN_COLLECTION).doc(),
         data: {
           name: team.name,
           vereinId: team.vereinId,
           clubId: team.vereinId,
           disziplinId: team.disziplinId,
-          schuetzenIds: team.mitglieder.map(m => m.id),
-          wettkampfklassen: [team.wettkampfklasse],
-          saison,
-          createdAt: FieldValue.serverTimestamp()
-        }
+          schuetzenIds: team.schuetzen.map(s => s.id),
+          wettkampfklassen: [team.gruppe],
+          saison: saisonId,
+          fixiert: false,
+          createdAt: FieldValue.serverTimestamp(),
+        },
       });
     }
-    ops.push(...loeschOps);
+    const ersetzteIds = new Set(plan.ersetzt.map(t => t.teamId));
+    const zuLoeschen = bestehendeDocs.filter(d => ersetzteIds.has(d.id));
+    for (const d of zuLoeschen) {
+      ops.push({
+        art: 'set',
+        ref: adminDb.collection(KM_PAPIERKORB_COLLECTION).doc(),
+        data: { ...d.data(), originalId: d.id, geloeschtAm: FieldValue.serverTimestamp(), geloeschtVon: auth.uid, grund: 'neu gebildet' },
+      });
+    }
+    for (const d of zuLoeschen) ops.push({ art: 'delete', ref: d.ref });
+
     // Firestore erlaubt max. 500 Operationen pro Batch: in Blöcken zu 400 schreiben.
     const BLOCK = 400;
     for (let i = 0; i < ops.length; i += BLOCK) {
-      const batch = db.batch();
+      const batch = adminDb.batch();
       for (const op of ops.slice(i, i + BLOCK)) {
         if (op.art === 'delete') batch.delete(op.ref);
         else batch.set(op.ref, op.data);
       }
       await batch.commit();
     }
+
     return NextResponse.json({
       success: true,
-      data: teams,
-      uebersprungen,
-      message: datenLuecke.size > 0
-        ? `${teams.length} Mannschaften automatisch generiert. In ${datenLuecke.size} Verein/Disziplin-Kombination(en) fehlen Daten, dort wurde nichts verändert.`
-        : `${teams.length} Mannschaften automatisch generiert`
+      modus,
+      ...plan,
+      message: `${plan.neueTeams.length === 1 ? '1 Mannschaft' : `${plan.neueTeams.length} Mannschaften`} gebildet${plan.ersetzt.length > 0 ? `, ${plan.ersetzt.length === 1 ? '1 alte ersetzt' : `${plan.ersetzt.length} alte ersetzt`}` : ''}.`,
     });
-    
   } catch (error) {
-    logError('Fehler beim Generieren der Mannschaften:', error);
+    if (error instanceof KmSaisonFehler) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    logError('Fehler beim Bilden der Mannschaften:', error);
     return NextResponse.json({
       success: false,
-      error: `Fehler: ${getErrorMessage(error)}`
+      error: `Fehler: ${getErrorMessage(error)}`,
     }, { status: 500 });
   }
 }

@@ -16,6 +16,7 @@ import type { League, Season } from '@/types/rwk';
 import { getDefaultShotConfigForType } from '@/lib/utils/league-shot-config';
 import Link from 'next/link';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 const DISCIPLINES = [
   'Kleinkaliber Gewehr',
   'Kleinkaliber Pistole',
@@ -212,17 +213,10 @@ export default function LeagueSettingsPage() {
 
       await Promise.all(updatePromises);
       
-      toast({
-        title: 'Einstellungen gespeichert',
-        description: 'Alle Liga-Einstellungen wurden erfolgreich aktualisiert.'
-      });
+      toast(erfolg('Liga-Einstellungen gespeichert', `Die Einstellungen für ${anzahlText(leagues.length, 'Liga', 'Ligen')} sind gespeichert.`));
     } catch (error) {
       logError('Fehler beim Speichern:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Einstellungen konnten nicht gespeichert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Einstellungen nicht gespeichert', grundAus(error), 'Es kann sein, dass nur ein Teil der Ligen gespeichert wurde. Bitte versuche es noch einmal.'));
     } finally {
       setIsSaving(false);
     }

@@ -9,6 +9,8 @@ import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useKMAuth } from '@/hooks/useKMAuth';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
+import { antwortGrund, pruefeAntwort } from '@/components/km/antwort-pruefen';
 
 interface Altersklasse {
   id: string;
@@ -84,9 +86,12 @@ export default function AltersklassenVerwaltung() {
             });
           }
         }
+      } else {
+        toast(fehler('Altersklassen nicht geladen', await antwortGrund(response), 'Bitte lade die Seite neu.'));
       }
     } catch (error) {
       setKlassen(initialKlassen);
+      toast(fehler('Altersklassen nicht geladen', grundAus(error), 'Es wird die Standard-Liste gezeigt. Bitte lade die Seite neu.'));
     } finally {
       setLoading(false);
     }
@@ -104,18 +109,19 @@ export default function AltersklassenVerwaltung() {
 
   const saveEdit = async () => {
     try {
-      await authFetch('/api/km/altersklassen', {
+      const res = await authFetch('/api/km/altersklassen', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: editingId, ...editData })
       });
+      await pruefeAntwort(res);
       setKlassen(prev => prev.map(k => 
         k.id === editingId ? { ...k, ...editData } : k
       ));
-      toast({ title: '✅ Gespeichert', description: 'Altersklasse wurde aktualisiert' });
+      toast(erfolg('Altersklasse gespeichert', `Die Änderungen an "${editData.name || 'der Altersklasse'}" sind gespeichert.`));
       cancelEdit();
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Altersklasse nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -133,25 +139,28 @@ export default function AltersklassenVerwaltung() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newKlasse)
       });
+      await pruefeAntwort(response);
       const result = await response.json();
       const newKlasseWithId = { id: result.id, ...newKlasse };
       setKlassen(prev => [...prev, newKlasseWithId]);
       setEditingId(result.id);
       setEditData(newKlasseWithId);
-      toast({ title: '✅ Hinzugefügt', description: 'Neue Altersklasse erstellt' });
+      toast(erfolg('Altersklasse angelegt', 'Die neue Altersklasse ist angelegt. Gib jetzt Namen und Alter ein und speichere.'));
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Erstellen fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Altersklasse nicht angelegt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
   const deleteKlasse = async (id: string) => {
     if (confirm('Altersklasse wirklich löschen?')) {
       try {
-        await authFetch(`/api/km/altersklassen?id=${id}`, { method: 'DELETE' });
+        const name = klassen.find(k => k.id === id)?.name;
+        const res = await authFetch(`/api/km/altersklassen?id=${id}`, { method: 'DELETE' });
+        await pruefeAntwort(res);
         setKlassen(prev => prev.filter(k => k.id !== id));
-        toast({ title: '✅ Gelöscht', description: 'Altersklasse wurde entfernt' });
+        toast(erfolg('Altersklasse gelöscht', `"${name || 'Die Altersklasse'}" wurde entfernt.`));
       } catch (error) {
-        toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen', variant: 'destructive' });
+        toast(fehler('Altersklasse nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
       }
     }
   };

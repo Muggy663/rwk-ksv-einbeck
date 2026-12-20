@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { istMeldeschlussAbgelaufen, sortiereSaisons } from '@/lib/utils/km-meldeschluss';
-import { logError, logWarn, logDebug, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 import Link from 'next/link';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import { BackButton } from '@/components/ui/back-button';
@@ -13,6 +15,9 @@ import { KMProvider, useKMContext } from '@/contexts/KMContext';
 import { KMClubSwitcher } from '@/components/ui/km-club-switcher';
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { ermittleKandidaten, MANNSCHAFT_MAX_SCHUETZEN } from '@/lib/km/mannschaft-bearbeiten';
+import { ermittleRegelGruppe } from '@/lib/km/mannschaftsregeln';
+import { grundFuerRegel, grundGruppeZuKlein, schuetzeName, type Plan } from '@/lib/km/mannschaft-plan';
+import { formatRingen } from '@/lib/km/vm-ergebnis';
 import { authFetch } from '@/lib/auth/authFetch';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
 
@@ -37,28 +42,57 @@ interface Shooter {
   gender: 'male' | 'female';
 }
 
+const FEST_HINWEIS =
+  "Diese Mannschaft ist jetzt fest und wird beim automatischen Bilden nicht überschrieben. Mit 'Lösen' gibst du sie wieder frei.";
+
+/** Lädt eine Liste aus einer API-Antwort { success, data }. Wirft bei Fehler (nie still eine leere Liste). */
+async function ladeListe(url: string, mitAnmeldung: boolean): Promise<any[]> {
+  const res = await (mitAnmeldung ? authFetch(url) : fetch(url));
+  if (!res.ok) throw new Error(`Status ${res.status}`);
+  const json = await res.json();
+  if (json && json.success === false) throw new Error(json.error || 'Fehler');
+  return Array.isArray(json?.data) ? json.data : [];
+}
+
 function KMMannschaftenContent() {
   const { toast } = useToast();
   const { hasKMAccess, userRole, loading: authLoading } = useKMAuth();
   const { currentClubId, userClubIds } = useKMContext();
+  const istOrga = userRole === 'admin' || userRole === 'km_organisator';
+
   const [mannschaften, setMannschaften] = useState<Mannschaft[]>([]);
   const [schuetzen, setSchuetzen] = useState<Shooter[]>([]);
   const [disziplinen, setDisziplinen] = useState<any[]>([]);
   const [clubs, setClubs] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [dataLoaded, setDataLoaded] = useState(false);
-  const [editingTeam, setEditingTeam] = useState<string | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [selectedDisziplin, setSelectedDisziplin] = useState('');
   const [meldungen, setMeldungen] = useState<any[]>([]);
-  // Ladefehler sichtbar machen statt still leere Listen zu zeigen (z. B. schlechte Verbindung)
-  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
-
+  const [altersklassen, setAltersklassen] = useState<KmAltersklasse[]>([]);
   const [saisons, setSaisons] = useState<any[]>([]);
   const [selectedSaison, setSelectedSaison] = useState<string>('');
-  const [altersklassen, setAltersklassen] = useState<KmAltersklasse[]>([]);
+  const [selectedDisziplin, setSelectedDisziplin] = useState('');
+
+  const [saisonsLaden, setSaisonsLaden] = useState(true);
+  const [saisonFehler, setSaisonFehler] = useState<string | null>(null);
+  // Daten der gewählten Saison: erst "bereit", wenn ALLE Anfragen durch sind. Fehler werden gesammelt.
+  const [datenBereit, setDatenBereit] = useState(false);
+  const [ladeFehler, setLadeFehler] = useState<string[]>([]);
+
+  const [editingTeam, setEditingTeam] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [vorschau, setVorschau] = useState<Plan | null>(null);
+  const [vorschauOffen, setVorschauOffen] = useState(false);
+  const festHinweisGezeigt = useRef(false);
+  const ladeNummer = useRef(0);
+
+  const saisonObj = saisons.find(s => s.id === selectedSaison);
   // Saisonjahr der gewählten Saison (Alter = Saisonjahr - Geburtsjahr)
-  const sportjahr = Number(saisons.find(s => s.id === selectedSaison)?.jahr) || 0;
+  const sportjahr = Number(saisonObj?.jahr) || 0;
+  const meldeschlussVorbei = !istOrga && !!saisonObj && istMeldeschlussAbgelaufen(saisonObj);
+  const datenFehlen = ladeFehler.length > 0;
+  // Bilden/Anlegen/Bearbeiten sind gesperrt, solange Daten fehlen oder (für Sportleiter) der Meldeschluss vorbei ist.
+  const gesperrt = !datenBereit || datenFehlen || meldeschlussVorbei;
+  const zielVerein = currentClubId || (userClubIds.length === 1 ? userClubIds[0] : undefined);
+
   // Altersklasse: bei der Meldung gespeichert, sonst datengetrieben aus km_altersklassen.
   const klasseFuer = (schuetze: any, disziplin: any): string => {
     const meldung = meldungen.find(m => m.schuetzeId === schuetze?.id && m.disziplinId === disziplin?.id);
@@ -77,230 +111,210 @@ function KMMannschaftenContent() {
     );
   };
 
-  useEffect(() => {
-    if (hasKMAccess && !authLoading && !dataLoaded) {
-      loadSaisons();
-    }
-  }, [hasKMAccess, authLoading, dataLoaded]);
-  
-  useEffect(() => {
-    if (selectedSaison) {
-      setDataLoaded(false);
-    }
-  }, [selectedSaison]);
-  
-  useEffect(() => {
-    if (selectedSaison && !dataLoaded) {
-      loadData();
-    }
-  }, [selectedSaison, dataLoaded]);
+  const vereinSichtbar = (vereinId: string): boolean => {
+    if (userClubIds.length === 0) return !currentClubId || vereinId === currentClubId;
+    return userClubIds.includes(vereinId) && (!currentClubId || vereinId === currentClubId);
+  };
 
   const loadSaisons = async () => {
+    setSaisonsLaden(true);
+    setSaisonFehler(null);
     try {
-      const saisonRes = await fetch('/api/km/saisons?status=aktiv');
-      if (saisonRes.ok) {
-        const saisonData = await saisonRes.json();
-        const aktiveSaisons = sortiereSaisons(saisonData.data || []);
-        setSaisons(aktiveSaisons);
-      }
+      // Sportleiter sehen nur aktive Saisons, die KM-Orga alle.
+      const liste = await ladeListe(istOrga ? '/api/km/saisons' : '/api/km/saisons?status=aktiv', false);
+      const sichtbar = istOrga ? liste : liste.filter(s => String(s.status || '').toLowerCase() === 'aktiv');
+      setSaisons(sortiereSaisons(sichtbar));
     } catch (e) {
       logError('Saisons API failed:', e);
       setSaisons([]);
+      setSaisonFehler('Die Saisons konnten nicht geladen werden.');
+    } finally {
+      setSaisonsLaden(false);
     }
-    setLoading(false);
-    setDataLoaded(true);
   };
 
   const loadData = async () => {
-    if (!selectedSaison) {
-      setMannschaften([]);
-      setMeldungen([]);
-      return;
-    }
-    
-    const fehlendeTeile: string[] = [];
-    setLadeFehler(null);
-    try {
-      // Lade Mannschaften
-      try {
-        const mannschaftenRes = await fetch(`/api/km/mannschaften?saison=${selectedSaison}`);
-        if (mannschaftenRes.ok) {
-          const data = await mannschaftenRes.json();
-          logDebug('🔍 Loaded mannschaften:', data.data?.length || 0);
-          logDebug('🔍 All mannschaften:', data.data);
-          logDebug('🔍 User club IDs:', userClubIds);
-          
-          // Debug jede Mannschaft einzeln
-          (data.data || []).forEach((m: any, i: number) => {
-            logDebug(`Mannschaft ${i+1}: ${JSON.stringify({
-              vereinId: m.vereinId,
-              clubId: m.clubId,
-              matchesFilter: userClubIds.includes(m.vereinId || m.clubId)
-            })}`);
-          });
-          
-          const filtered = (data.data || []).filter((m: any) => 
-            userClubIds.includes(m.vereinId || m.clubId)
-          );
-          logDebug(`🔍 Filtered mannschaften: ${filtered.length} ${JSON.stringify(filtered)}`);
-          
-          setMannschaften(data.data || []);
-        } else {
-          logWarn('⚠️ Mannschaften API returned:', mannschaftenRes.status);
-          setMannschaften([]);
-        }
-      } catch (e) {
-        logError('❌ Mannschaften API failed:', e);
-        fehlendeTeile.push('Mannschaften');
-        setMannschaften([]);
-      }
-      
-      try {
-
-        const schuetzenRes = await authFetch('/api/shooters');
-
-        if (schuetzenRes.ok) {
-          const data = await schuetzenRes.json();
-          setSchuetzen(data.data || []);
-        } else {
-          fehlendeTeile.push('Schützen');
-        }
-      } catch (e) {
-        logError('Schuetzen API failed:', e);
-        fehlendeTeile.push('Schützen');
-        setSchuetzen([]);
-      }
-      
-      try {
-
-        const meldungenRes = await authFetch(`/api/km/meldungen?saison=${selectedSaison}`);
-        if (meldungenRes.ok) {
-          const data = await meldungenRes.json();
-          setMeldungen(data.data || []);
-        } else {
-          fehlendeTeile.push('Meldungen');
-        }
-      } catch (e) {
-        fehlendeTeile.push('Meldungen');
-        setMeldungen([]);
-      }
-      if (fehlendeTeile.length > 0) {
-        setLadeFehler(`Nicht geladen: ${fehlendeTeile.join(', ')}. Die Liste ist deshalb unvollständig.`);
-      }
-
-      try {
-        const altersklassenRes = await fetch('/api/km/altersklassen');
-        if (altersklassenRes.ok) {
-          setAltersklassen((await altersklassenRes.json()).data || []);
-        }
-      } catch (e) {
-        logError('Altersklassen API failed:', e);
-      }
-      try {
-        const disziplinenRes = await fetch(`/api/km/disziplinen?saisonId=${selectedSaison || ''}`);
-        if (disziplinenRes.ok) {
-          const data = await disziplinenRes.json();
-          setDisziplinen(data.data || []);
-        }
-      } catch (e) {
-        logError('Disziplinen API failed:', e);
-        setDisziplinen([]);
-      }
-      
-      try {
-
-        const clubsRes = await fetch('/api/clubs');
-
-        if (clubsRes.ok) {
-          const data = await clubsRes.json();
-          setClubs(data.data || []);
-        }
-      } catch (e) {
-        logError('Clubs API failed:', e);
-        setClubs([]);
-      }
-    } catch (error) {
-      logError('LoadData error:', error);
-      toast({ title: 'Fehler', description: 'Daten konnten nicht geladen werden', variant: 'destructive' });
-    } finally {
-      setDataLoaded(true);
-    }
+    if (!selectedSaison) return;
+    const nummer = ++ladeNummer.current;
+    setDatenBereit(false);
+    setLadeFehler([]);
+    const saison = encodeURIComponent(selectedSaison);
+    const aufgaben: Array<{ label: string; lauf: Promise<any[]> }> = [
+      { label: 'Mannschaften', lauf: ladeListe(`/api/km/mannschaften?saison=${saison}`, false) },
+      { label: 'Schützen', lauf: ladeListe('/api/shooters', true) },
+      { label: 'Meldungen', lauf: ladeListe(`/api/km/meldungen?saison=${saison}`, true) },
+      { label: 'Disziplinen', lauf: ladeListe(`/api/km/disziplinen?saisonId=${saison}`, false) },
+      { label: 'Vereine', lauf: ladeListe('/api/clubs', false) },
+      { label: 'Altersklassen', lauf: ladeListe('/api/km/altersklassen', false) },
+    ];
+    const ergebnisse = await Promise.allSettled(aufgaben.map(a => a.lauf));
+    if (nummer !== ladeNummer.current) return; // neuere Anfrage läuft
+    const fehlend: string[] = [];
+    const wert = (i: number): any[] => {
+      const r = ergebnisse[i];
+      if (r.status === 'fulfilled') return r.value;
+      logError(`${aufgaben[i].label} konnten nicht geladen werden:`, r.reason);
+      fehlend.push(aufgaben[i].label);
+      return [];
+    };
+    setMannschaften(wert(0));
+    setSchuetzen(wert(1));
+    setMeldungen(wert(2));
+    setDisziplinen(wert(3));
+    setClubs(wert(4));
+    setAltersklassen(wert(5));
+    setLadeFehler(fehlend);
+    setDatenBereit(true);
   };
 
-  const generateMannschaften = async (disziplinId?: string) => {
+  useEffect(() => {
+    if (hasKMAccess && !authLoading) loadSaisons();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasKMAccess, authLoading, istOrga]);
+
+  useEffect(() => {
+    setEditingTeam(null);
+    if (selectedSaison) {
+      loadData();
+    } else {
+      ladeNummer.current++;
+      setDatenBereit(false);
+      setLadeFehler([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSaison]);
+
+  const sichtbareMannschaften = useMemo(
+    () => mannschaften.filter(m => m.saison === selectedSaison && vereinSichtbar(m.vereinId || m.clubId || '')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mannschaften, selectedSaison, userClubIds, currentClubId]
+  );
+
+  // Gemeldete Schützen ohne Mannschaft (je Disziplin), mit Grund
+  const ohneMannschaft = useMemo(() => {
+    if (!datenBereit || datenFehlen || !selectedSaison) return [];
+    const schuetzeById = new Map(schuetzen.map(s => [s.id, s]));
+    const imTeam = new Set<string>();
+    for (const m of mannschaften) {
+      if (m.saison === selectedSaison) for (const id of m.schuetzenIds || []) imTeam.add(`${m.disziplinId}_${id}`);
+    }
+    type Zeile = { schuetze: Shooter; disziplin: any; klasse: string; gruppe: string | null; grundRegel: string | null };
+    const zeilen: Zeile[] = [];
+    const gesehen = new Set<string>();
+    for (const meldung of meldungen) {
+      const key = `${meldung.disziplinId}_${meldung.schuetzeId}`;
+      if (gesehen.has(key) || imTeam.has(key)) continue;
+      gesehen.add(key);
+      const schuetze = schuetzeById.get(meldung.schuetzeId);
+      const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
+      if (!schuetze || !disziplin) continue;
+      const verein = getShooterClubId(schuetze);
+      if (!verein || !vereinSichtbar(verein)) continue;
+      const klasse = klasseFuer(schuetze, disziplin);
+      if (klasse === 'Unbekannt') {
+        zeilen.push({ schuetze, disziplin, klasse, gruppe: null, grundRegel: 'Die Altersklasse ist nicht bekannt (Geburtsjahr oder Geschlecht fehlen).' });
+        continue;
+      }
+      const regel = ermittleRegelGruppe(disziplin.spoNummer || '', klasse);
+      zeilen.push({ schuetze, disziplin, klasse, gruppe: regel.art === 'gruppe' ? regel.name : null, grundRegel: grundFuerRegel(regel) });
+    }
+    // Gruppengröße: Schützen ohne Mannschaft je Verein, Disziplin und Gruppe
+    const groesse = new Map<string, number>();
+    const gKey = (z: Zeile) => `${getShooterClubId(z.schuetze)}__${z.disziplin.id}__${z.gruppe}`;
+    zeilen.forEach(z => { if (z.gruppe) groesse.set(gKey(z), (groesse.get(gKey(z)) || 0) + 1); });
+    const mitGrund = zeilen.map(z => {
+      let grund = z.grundRegel;
+      if (!grund && z.gruppe) {
+        const n = groesse.get(gKey(z)) || 0;
+        grund = n < MANNSCHAFT_MAX_SCHUETZEN
+          ? grundGruppeZuKlein(z.gruppe, n)
+          : `In der Gruppe ${z.gruppe} sind ${n} Schützen ohne Mannschaft. Mit „Mannschaften automatisch bilden“ werden daraus Teams gebildet.`;
+      }
+      return { ...z, grund: grund || '' };
+    });
+    return mitGrund.sort((a, b) =>
+      (parseFloat(a.disziplin.spoNummer || '0') || 0) - (parseFloat(b.disziplin.spoNummer || '0') || 0) ||
+      schuetzeName(a.schuetze).localeCompare(schuetzeName(b.schuetze), 'de')
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datenBereit, datenFehlen, selectedSaison, schuetzen, mannschaften, meldungen, disziplinen, altersklassen, userClubIds, currentClubId, sportjahr]);
+
+  const planAnfrage = async (modus: 'vorschau' | 'anwenden', erwartetSignatur?: string) => {
+    const response = await authFetch('/api/km/mannschaften/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        saison: selectedSaison,
+        modus,
+        ...(erwartetSignatur ? { erwartetSignatur } : {}),
+        ...(zielVerein ? { clubId: zielVerein } : {}),
+        ...(selectedDisziplin ? { disziplinId: selectedDisziplin } : {}),
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    return { ok: response.ok && result.success, result };
+  };
+
+  const zeigeVorschau = async () => {
+    if (!istOrga && !zielVerein) {
+      toast(fehlerMeldung('Keine Vorschau', 'Es ist kein Verein gewählt.', 'Bitte wähle zuerst den Verein.'));
+      return;
+    }
     setIsGenerating(true);
-    const desc = disziplinId 
-      ? `Mannschaften für gewählte Disziplin werden erstellt...`
-      : 'Mannschaften für ALLE Disziplinen werden erstellt...';
-    toast({ title: '🚀 Generierung gestartet', description: desc });
-    
     try {
-
-      const response = await authFetch('/api/km/mannschaften/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          saison: selectedSaison,
-          ...(disziplinId ? { disziplinId } : {})
-        })
-      });
-
-      const result = await response.json();
-
-
-      if (response.ok && result.success) {
-        toast({ 
-          title: '✅ Erfolg', 
-          description: result.message || `${result.generated || 0} Mannschaften generiert`
-        });
-        
-        // Debug-Info anzeigen
-        if (result.debugInfo && result.debugInfo.length > 0) {
-          logDebug('🔍 Debug Info:', result.debugInfo);
-          result.debugInfo.forEach((info: any, i: number) => {
-            if (info.type === 'grouping') {
-              logDebug(`🔍 Gruppierung: ${info.name} → ${info.klasse} → ${info.gruppenKey}`);
-            } else {
-              logDebug(`Team ${i+1}: ${JSON.stringify({
-                shooters: info.shooterNames,
-                classes: info.uniqueKlassen,
-                rejected: info.rejected,
-                teamSize: info.teamSize,
-                auflage: info.istAuflage,
-                spoNummer: info.spoNummer
-              })}`);
-            }
-          });
-        }
-        
-        // Warte kurz und lade dann Daten neu
-        setTimeout(async () => {
-          setDataLoaded(false);
-          await loadData();
-        }, 1000);
+      const { ok, result } = await planAnfrage('vorschau');
+      if (ok) {
+        setVorschau(result as Plan);
+        setVorschauOffen(true);
       } else {
-        toast({ 
-          title: '❌ Fehler', 
-          description: result.error || result.message || 'Generierung fehlgeschlagen', 
-          variant: 'destructive' 
-        });
+        toast(fehlerMeldung('Keine Vorschau', grundAus(result, 'Die Vorschau konnte nicht erstellt werden.'), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      logError('❌ Generate error:', error);
-      toast({ 
-        title: '❌ Fehler', 
-        description: `Generierung fehlgeschlagen: ${getErrorMessage(error)}`, 
-        variant: 'destructive' 
-      });
+      logError('Vorschau error:', error);
+      toast(fehlerMeldung('Keine Vorschau', grundAus(getErrorMessage(error)), 'Prüfe die Verbindung und versuche es noch einmal.'));
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const uebernehmen = async () => {
+    setIsApplying(true);
+    try {
+      const { ok, result } = await planAnfrage('anwenden', vorschau?.signatur);
+      if (ok) {
+        const ohneAnzahl = Array.isArray(result.ohneMannschaft) ? result.ohneMannschaft.length : 0;
+        toast({
+          ...erfolg('Mannschaften gebildet', `${result.message || 'Die Mannschaften sind gebildet und gespeichert.'}${ohneAnzahl > 0 ? ` ${ohneAnzahl} ${ohneAnzahl === 1 ? 'Schütze ist' : 'Schützen sind'} ohne Mannschaft geblieben.` : ''}`)
+        });
+        setVorschauOffen(false);
+        setVorschau(null);
+        await loadData();
+      } else if (result?.code === 'PLAN_GEAENDERT') {
+        // Zwischenzeitlich hat sich etwas geändert: neue Vorschau holen, nichts wurde gespeichert
+        toast(fehlerMeldung('Bitte noch einmal ansehen', grundAus(result), 'Es wurde nichts gespeichert. Bitte prüfe die Vorschau und bestätige noch einmal.'));
+        const neu = await planAnfrage('vorschau');
+        if (neu.ok) setVorschau(neu.result as Plan); else setVorschauOffen(false);
+      } else {
+        toast(fehlerMeldung('Mannschaften nicht gebildet', grundAus(result, 'Die Mannschaften konnten nicht gebildet werden.'), 'Bitte versuche es noch einmal.'));
+      }
+    } catch (error) {
+      logError('Anwenden error:', error);
+      toast(fehlerMeldung('Mannschaften nicht gebildet', grundAus(getErrorMessage(error)), 'Prüfe die Verbindung und versuche es noch einmal.'));
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const zeigeFestHinweisEinmal = () => {
+    if (festHinweisGezeigt.current) return;
+    festHinweisGezeigt.current = true;
+    toast({ title: 'Mannschaft ist jetzt fest', description: FEST_HINWEIS });
+  };
+
   const updateMannschaft = async (mannschaftId: string, newSchuetzenIds: string[]) => {
     try {
       // Sofort State aktualisieren (optimistic update)
-      setMannschaften(prev => prev.map(m => 
+      setMannschaften(prev => prev.map(m =>
         m.id === mannschaftId ? { ...m, schuetzenIds: newSchuetzenIds } : m
       ));
 
@@ -310,23 +324,62 @@ function KMMannschaftenContent() {
         body: JSON.stringify({ schuetzenIds: newSchuetzenIds })
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (response.ok) {
-        toast({ title: '✅ Erfolg', description: 'Mannschaft aktualisiert' });
+        const warnungen: string[] = Array.isArray(result.warnungen) ? result.warnungen : [];
+        toast(erfolg('Mannschaft gespeichert', warnungen.length > 0 ? `Die Mannschaft ist aktualisiert. Hinweis: ${warnungen.join(' ')}` : `Die Mannschaft hat jetzt ${anzahlText(newSchuetzenIds.length, 'Schütze', 'Schützen')}.`));
+        if (result.fixiert === true) {
+          const vorher = mannschaften.find(m => m.id === mannschaftId);
+          setMannschaften(prev => prev.map(m => m.id === mannschaftId ? { ...m, fixiert: true } : m));
+          if (!vorher?.fixiert) zeigeFestHinweisEinmal();
+        }
       } else {
         // Rollback bei Fehler
         loadData();
-        toast({ title: 'Fehler', description: result.error || 'Aktualisierung fehlgeschlagen', variant: 'destructive' });
+        toast(fehlerMeldung('Mannschaft nicht gespeichert', grundAus(result, 'Aktualisierung fehlgeschlagen.'), 'Deine Änderung wurde zurückgenommen.'));
       }
     } catch (error) {
       // Rollback bei Fehler
       loadData();
-      toast({ title: 'Fehler', description: 'Aktualisierung fehlgeschlagen', variant: 'destructive' });
+      toast(fehlerMeldung('Mannschaft nicht gespeichert', grundAus(error, 'Keine Verbindung zum Server.'), 'Deine Änderung wurde zurückgenommen.'));
     }
   };
 
-  if (loading) {
+  const leereMannschaftAnlegen = async () => {
+    // Derselbe Verein wie beim automatischen Bilden (Vereinswechsel beachten)
+    const verein = zielVerein;
+    if (!verein) {
+      toast({ title: 'Bitte Verein wählen', description: istOrga ? 'Wähle oben den Verein, für den du eine Mannschaft anlegen möchtest. Als KM-Orga geht das auch unter „Mannschaften verwalten“.' : 'Bitte zuerst den Verein wählen.', variant: 'destructive' });
+      return;
+    }
+    try {
+      // authFetch sendet das Anmelde-Token mit; die API verlangt es (sonst immer 401).
+      const res = await authFetch('/api/km/mannschaften', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vereinId: verein,
+          disziplinId: selectedDisziplin,
+          wettkampfklassen: ['Unbekannt'],
+          schuetzenIds: [],
+          name: 'Neue Mannschaft',
+          saison: selectedSaison
+        })
+      });
+      const result = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(erfolg('Mannschaft angelegt', 'Die leere Mannschaft ist da. Mit „Bearbeiten“ kannst du Schützen hinzufügen.'));
+        loadData();
+      } else {
+        toast(fehlerMeldung('Mannschaft nicht angelegt', grundAus(result, 'Die Mannschaft konnte nicht angelegt werden.'), 'Bitte versuche es noch einmal.'));
+      }
+    } catch {
+      toast(fehlerMeldung('Mannschaft nicht angelegt', 'Keine Verbindung zum Server.', 'Prüfe deine Internetverbindung und versuche es noch einmal.'));
+    }
+  };
+
+  if (authLoading || (hasKMAccess && saisonsLaden)) {
     return (
       <div className="container py-8 max-w-6xl mx-auto">
         <div className="flex flex-col items-center justify-center py-20">
@@ -355,7 +408,11 @@ function KMMannschaftenContent() {
         <div className="flex items-center gap-4 mb-4">
           <BackButton className="mr-2" fallbackHref="/km" />
         </div>
-        
+
+        {saisonFehler && (
+          <div className="mb-4"><FehlerKarte titel="Saisons nicht geladen" meldung={saisonFehler} onRetry={() => loadSaisons()} /></div>
+        )}
+
         <Card className="border-2 border-primary bg-primary/5 mb-6">
           <CardContent className="pt-6">
             <div className="space-y-4">
@@ -369,13 +426,10 @@ function KMMannschaftenContent() {
                 >
                   <option value="">🔽 Bitte Saison wählen...</option>
                   {saisons.map(saison => {
-                    let isExpired = false;
-                    
-                    isExpired = istMeldeschlussAbgelaufen(saison);
-                    
+                    const isExpired = istMeldeschlussAbgelaufen(saison);
                     return (
-                      <option 
-                        key={saison.id} 
+                      <option
+                        key={saison.id}
                         value={saison.id}
                         style={isExpired ? { color: '#999', backgroundColor: '#f5f5f5' } : {}}
                       >
@@ -384,17 +438,20 @@ function KMMannschaftenContent() {
                     );
                   })}
                 </select>
+                {!saisonFehler && saisons.length === 0 && (
+                  <p className="text-sm text-muted-foreground mt-2">Es gibt gerade keine aktive Saison.</p>
+                )}
               </div>
             </div>
           </CardContent>
         </Card>
-        
+
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-primary">👥 Mannschaften KM</h1>
-            <p className="text-muted-foreground">Automatische Generierung und manuelle Anpassung</p>
+            <p className="text-muted-foreground">Mannschaften bilden und anpassen</p>
           </div>
-          
+
           <div className="max-w-md">
             <KMClubSwitcher />
           </div>
@@ -402,12 +459,12 @@ function KMMannschaftenContent() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 space-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Mannschaften</CardTitle>
               <CardDescription>
-                Automatisch generierte 3er-Teams basierend auf Meldungen
+                3er-Teams aus den Meldungen
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -415,22 +472,39 @@ function KMMannschaftenContent() {
                 <Card className="border-orange-200 bg-orange-50">
                   <CardContent className="pt-6">
                     <div className="text-center py-4">
-                      <p className="text-orange-800 font-medium mb-2">⚠️ Bitte wählen Sie zuerst eine Saison aus</p>
-                      <p className="text-sm text-orange-600">Die Mannschaftsverwaltung wird erst nach der Saisonauswahl angezeigt.</p>
+                      <p className="text-orange-800 font-medium mb-2">⚠️ Bitte wähle zuerst eine Saison aus</p>
+                      <p className="text-sm text-orange-600">Die Mannschaften werden erst nach der Saisonauswahl angezeigt.</p>
                     </div>
                   </CardContent>
                 </Card>
               )}
-              
-              {ladeFehler && (
-                <div className="mb-4"><FehlerKarte titel="Daten nicht vollständig geladen" meldung={ladeFehler} onRetry={() => loadData()} /></div>
+
+              {selectedSaison && meldeschlussVorbei && (
+                <div className="mb-4 rounded-lg border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-900" role="status">
+                  Der Meldeschluss ist vorbei. Mannschaften kann jetzt nur noch die KM-Orga ändern.
+                </div>
               )}
-              {selectedSaison && (
+
+              {selectedSaison && !datenBereit && (
+                <p className="text-sm text-gray-500 py-4">Lade Mannschaften, Schützen und Meldungen …</p>
+              )}
+
+              {selectedSaison && datenBereit && datenFehlen && (
+                <div className="mb-4">
+                  <FehlerKarte
+                    titel="Daten nicht vollständig geladen"
+                    meldung={`Nicht geladen: ${ladeFehler.join(', ')}. Bilden und Bearbeiten sind gesperrt, bis alles geladen ist.`}
+                    onRetry={() => loadData()}
+                  />
+                </div>
+              )}
+
+              {selectedSaison && datenBereit && !datenFehlen && (
               <div className="mb-4 space-y-3">
                 <div className="flex flex-col gap-3">
                   <div>
                     <label className="block text-sm font-medium mb-1">Disziplin wählen</label>
-                    <select 
+                    <select
                       value={selectedDisziplin}
                       onChange={(e) => setSelectedDisziplin(e.target.value)}
                       className="border rounded px-3 py-2 w-full"
@@ -446,119 +520,67 @@ function KMMannschaftenContent() {
                     </select>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <Button 
-                      onClick={() => generateMannschaften(selectedDisziplin || undefined)}
-                      disabled={isGenerating || loading}
+                    <Button
+                      onClick={zeigeVorschau}
+                      disabled={isGenerating || gesperrt}
                       className="relative w-full sm:w-auto"
                     >
                       {isGenerating ? (
                         <>
                           <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                          Generiere...
+                          Prüfe...
                         </>
-                      ) : selectedDisziplin ? (
-                        '🚀 KI generieren (gewählte Disziplin) — Beta'
                       ) : (
-                        '🚀 KI generieren (alle Disziplinen) — Beta'
+                        '🚀 Mannschaften automatisch bilden'
                       )}
                     </Button>
-                    <Button 
+                    <Button
                       variant="outline"
-                      disabled={!selectedDisziplin}
-                      onClick={() => {
-                        // Aktiver Verein (Vereinswechsel beachten), sonst der erste zugeordnete.
-                        const zielVerein = currentClubId || userClubIds[0];
-                        if (!zielVerein) {
-                          toast({ title: 'Fehler', description: 'Es ist kein Verein zugeordnet.', variant: 'destructive' });
-                          return;
-                        }
-                        const newTeam = {
-                          vereinId: zielVerein,
-                          disziplinId: selectedDisziplin,
-                          wettkampfklassen: ['Unbekannt'],
-                          schuetzenIds: [],
-                          name: `Neue Mannschaft`,
-                          saison: selectedSaison
-                        };
-                        
-                        // authFetch sendet das Anmelde-Token mit; die API verlangt es (sonst immer 401).
-                        authFetch('/api/km/mannschaften', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify(newTeam)
-                        }).then(res => {
-                          if (res.ok) {
-                            toast({ title: 'Erfolg', description: 'Leere Mannschaft erstellt' });
-                            loadData();
-                          } else {
-                            toast({ title: 'Fehler', description: 'Mannschaft konnte nicht erstellt werden', variant: 'destructive' });
-                          }
-                        }).catch(() => {
-                          toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
-                        });
-                      }}
+                      disabled={!selectedDisziplin || gesperrt}
+                      onClick={leereMannschaftAnlegen}
                       className="w-full sm:w-auto"
                     >
-                      ➕ Manuell erstellen
+                      ➕ Leere Mannschaft anlegen
                     </Button>
                   </div>
                   {!selectedDisziplin && (
-                    <p className="text-xs text-muted-foreground">💡 Für &quot;Manuell erstellen&quot; bitte oben eine Disziplin auswählen</p>
+                    <p className="text-xs text-muted-foreground">💡 Für &quot;Leere Mannschaft anlegen&quot; bitte oben eine Disziplin auswählen</p>
                   )}
+                  <p className="text-xs text-muted-foreground">
+                    Beim automatischen Bilden siehst du zuerst eine Vorschau. Es wird erst etwas geändert, wenn du auf „Übernehmen“ klickst.
+                  </p>
                 </div>
-                {(() => {
-                  const filteredMannschaften = mannschaften.filter(m => {
-                    const saisonMatch = !selectedSaison || m.saison === selectedSaison;
-                    if (userClubIds.length === 0) return saisonMatch;
-                    const clubMatch = userClubIds.includes(m.vereinId || m.clubId || '');
-                    const currentClubMatch = !currentClubId || (m.vereinId || m.clubId) === currentClubId;
-                    return saisonMatch && clubMatch && currentClubMatch;
-                  });
-                  return filteredMannschaften.length > 0 && (
-                    <p className="text-sm text-gray-600 mt-2">
-                      {filteredMannschaften.length} {userClubIds.length === 0 ? 'Mannschaften' : currentClubId ? 'Mannschaften für aktuellen Verein' : 'eigene Mannschaften'} vorhanden
-                    </p>
-                  );
-                })()}
-                {isGenerating && (
-                  <p className="text-sm text-blue-600 mt-2 animate-pulse">
-                    🔄 Erstelle Teams und lade Daten neu...
+                {sichtbareMannschaften.length > 0 && (
+                  <p className="text-sm text-gray-600 mt-2">
+                    {sichtbareMannschaften.length} {userClubIds.length === 0 ? 'Mannschaften' : currentClubId ? 'Mannschaften für aktuellen Verein' : 'eigene Mannschaften'} vorhanden
                   </p>
                 )}
               </div>
-              )
-              }
+              )}
 
-              {selectedSaison && (
+              {selectedSaison && datenBereit && !datenFehlen && (
               <div className="space-y-4">
-                {mannschaften.length === 0 ? (
+                {sichtbareMannschaften.length === 0 ? (
                   <div className="text-center py-8 text-gray-500">
-                    Noch keine Mannschaften generiert. Klicken Sie "Automatisch generieren".
+                    Noch keine Mannschaften. Klicke auf „Mannschaften automatisch bilden“.
                   </div>
                 ) : (
-                  mannschaften
-                    .filter(mannschaft => {
-                      const saisonMatch = !selectedSaison || mannschaft.saison === selectedSaison;
-                      
-                      if (userClubIds.length === 0) return saisonMatch;
-                      
-                      const clubMatch = userClubIds.includes(mannschaft.vereinId || mannschaft.clubId || '');
-                      const currentClubMatch = !currentClubId || (mannschaft.vereinId || mannschaft.clubId) === currentClubId;
-                      return saisonMatch && clubMatch && currentClubMatch;
-                    })
-                    .map(mannschaft => {
+                  sichtbareMannschaften.map(mannschaft => {
                     const verein = clubs.find(c => c.id === mannschaft.vereinId || c.id === mannschaft.clubId);
                     const disziplin = disziplinen.find(d => d.id === mannschaft.disziplinId);
-                    const teamSchuetzen = mannschaft.schuetzenIds.map(id => 
+                    const teamSchuetzen = mannschaft.schuetzenIds.map(id =>
                       schuetzen.find(s => s.id === id)
                     ).filter(Boolean);
+
+                    const entferne = (id: string) =>
+                      updateMannschaft(mannschaft.id, mannschaft.schuetzenIds.filter(x => x !== id));
 
                     return (
                       <div key={mannschaft.id} className="p-4 border rounded-lg">
                         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-2 mb-2">
                           <div className="flex-1">
                             <h3 className="font-semibold">
-                              {verein?.name || `Verein-ID: ${mannschaft.vereinId || mannschaft.clubId}`} - {disziplin?.name || 'Luftgewehr'}
+                              {verein?.name || `Verein-ID: ${mannschaft.vereinId || mannschaft.clubId}`} - {disziplin?.name || 'Disziplin nicht gefunden'}
                               {mannschaft.fixiert && (
                                 <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 align-middle">
                                   🔒 Fest
@@ -577,7 +599,8 @@ function KMMannschaftenContent() {
                             <Button
                               size="sm"
                               variant="outline"
-                              title="Fest: wird beim Generieren nicht verändert oder gelöscht"
+                              disabled={gesperrt}
+                              title="Fest: wird beim automatischen Bilden nicht verändert oder gelöscht"
                               onClick={async () => {
                                 const neu = !mannschaft.fixiert;
                                 try {
@@ -588,34 +611,37 @@ function KMMannschaftenContent() {
                                   });
                                   if (response.ok) {
                                     setMannschaften(prev => prev.map(m => m.id === mannschaft.id ? { ...m, fixiert: neu } : m));
-                                    toast({
-                                      title: neu ? 'Mannschaft fixiert' : 'Fixierung aufgehoben',
-                                      description: neu
-                                        ? 'Beim Generieren bleibt diese Mannschaft unverändert, ihre Schützen werden nicht neu verteilt.'
-                                        : 'Diese Mannschaft wird beim nächsten Generieren wieder neu zusammengestellt.'
-                                    });
+                                    toast(erfolg(
+                                      neu ? 'Mannschaft ist jetzt fest' : 'Mannschaft ist wieder frei',
+                                      neu
+                                        ? 'Beim automatischen Bilden bleibt diese Mannschaft unverändert, ihre Schützen werden nicht neu verteilt.'
+                                        : 'Diese Mannschaft wird beim nächsten automatischen Bilden wieder neu zusammengestellt.'
+                                    ));
                                   } else {
-                                    toast({ title: 'Fehler', description: 'Speichern fehlgeschlagen', variant: 'destructive' });
+                                    const fehler = await response.json().catch(() => ({}));
+                                    toast(fehlerMeldung(neu ? 'Mannschaft nicht fest gesetzt' : 'Mannschaft nicht gelöst', grundAus(fehler, 'Speichern fehlgeschlagen.'), 'Bitte versuche es noch einmal.'));
                                   }
                                 } catch {
-                                  toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
+                                  toast(fehlerMeldung(neu ? 'Mannschaft nicht fest gesetzt' : 'Mannschaft nicht gelöst', 'Keine Verbindung zum Server.', 'Prüfe deine Internetverbindung und versuche es noch einmal.'));
                                 }
                               }}
                               className="w-full sm:w-auto"
                             >
                               {mannschaft.fixiert ? '🔓 Lösen' : '🔒 Fest'}
                             </Button>
-                            <Button 
-                              size="sm" 
+                            <Button
+                              size="sm"
                               variant="outline"
+                              disabled={gesperrt}
                               onClick={() => setEditingTeam(editingTeam === mannschaft.id ? null : mannschaft.id)}
                               className="w-full sm:w-auto"
                             >
                               {editingTeam === mannschaft.id ? 'Fertig' : 'Bearbeiten'}
                             </Button>
-                            <Button 
-                              size="sm" 
+                            <Button
+                              size="sm"
                               variant="destructive"
+                              disabled={gesperrt}
                               onClick={async () => {
                                 if (confirm(mannschaft.fixiert ? 'Diese Mannschaft ist FEST. Wirklich löschen?' : 'Mannschaft wirklich löschen?')) {
                                   try {
@@ -623,14 +649,15 @@ function KMMannschaftenContent() {
                                       method: 'DELETE'
                                     });
                                     if (response.ok) {
-                                      toast({ title: 'Erfolg', description: 'Mannschaft gelöscht' });
+                                      toast(erfolg('Mannschaft gelöscht', `${mannschaft.name || 'Die Mannschaft'} wurde gelöscht.`));
                                       // Sofort aus State entfernen
                                       setMannschaften(prev => prev.filter(m => m.id !== mannschaft.id));
                                     } else {
-                                      toast({ title: 'Fehler', description: 'Löschen fehlgeschlagen', variant: 'destructive' });
+                                      const fehler = await response.json().catch(() => ({}));
+                                      toast(fehlerMeldung('Mannschaft nicht gelöscht', grundAus(fehler, 'Löschen fehlgeschlagen.'), 'Bitte versuche es noch einmal.'));
                                     }
                                   } catch (error) {
-                                    toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
+                                    toast(fehlerMeldung('Mannschaft nicht gelöscht', 'Keine Verbindung zum Server.', 'Prüfe deine Internetverbindung und versuche es noch einmal.'));
                                   }
                                 }
                               }}
@@ -642,37 +669,52 @@ function KMMannschaftenContent() {
                         </div>
 
                         <div className="space-y-2">
-                          {teamSchuetzen.map((schuetze, index) => {
+                          {mannschaft.schuetzenIds.map((schuetzeId, index) => {
+                            const schuetze = schuetzen.find(s => s.id === schuetzeId);
+                            // Schütze ohne Datensatz: sichtbar machen, damit er entfernt werden kann
+                            if (!schuetze) {
+                              return (
+                                <div key={`${schuetzeId}-${index}`} className="flex items-center justify-between p-2 bg-red-50 border border-red-200 rounded">
+                                  <span className="text-sm text-red-700">Schütze nicht gefunden (ID {schuetzeId})</span>
+                                  <Button size="sm" variant="destructive" disabled={gesperrt} onClick={() => entferne(schuetzeId)}>
+                                    Entfernen
+                                  </Button>
+                                </div>
+                              );
+                            }
                             // Finde die entsprechende Meldung für VM-Ergebnis und Altersklasse
-                            const meldung = meldungen.find(m => 
-                              m.schuetzeId === schuetze?.id && 
+                            const meldung = meldungen.find(m =>
+                              m.schuetzeId === schuetze.id &&
                               m.disziplinId === mannschaft.disziplinId
                             );
-                            
+
                             return (
-                            <div key={schuetze?.id || index} className="flex items-center justify-between p-2 bg-gray-50 rounded">
+                            <div key={`${schuetzeId}-${index}`} className="flex items-center justify-between p-2 bg-gray-50 rounded">
                               <div>
                                 <span>
-                                  {schuetze?.firstName && schuetze?.lastName 
+                                  {schuetze.firstName && schuetze.lastName
                                     ? `${schuetze.firstName} ${schuetze.lastName}`
-                                    : schuetze?.name || 'Unbekannt'
-                                  } ({schuetze?.birthYear}, {schuetze?.gender === 'male' ? 'm' : schuetze?.gender === 'female' ? 'w' : '?'})
+                                    : schuetze.name || 'Unbekannt'
+                                  } ({schuetze.birthYear}, {schuetze.gender === 'male' ? 'm' : schuetze.gender === 'female' ? 'w' : '?'})
                                 </span>
                                 <div className="text-xs text-green-600 font-medium">
-                                  VM: {meldung?.vmErgebnis?.ringe ? `${meldung.vmErgebnis.ringe} Ringe` : 'Noch kein VM-Ergebnis'}
+                                  VM: {meldung?.vmErgebnis?.ringe ? `${formatRingen(Number(meldung.vmErgebnis.ringe))} Ringe` : 'Noch kein VM-Ergebnis'}
                                 </div>
                                 <div className="text-xs text-blue-600">
-                                  AK: {klasseFuer(schuetze, disziplinen.find(d => d.id === mannschaft.disziplinId))} 
+                                  AK: {klasseFuer(schuetze, disziplin)}
                                 </div>
+                                {!meldung && (
+                                  <div className="text-xs text-orange-700 font-medium">⚠ nicht mehr gemeldet</div>
+                                )}
                               </div>
-                              {editingTeam === mannschaft.id && schuetze?.id && (
-                                <Button 
-                                  size="sm" 
+                              {(editingTeam === mannschaft.id || !meldung) && (
+                                <Button
+                                  size="sm"
                                   variant="destructive"
+                                  disabled={gesperrt}
                                   onClick={(e) => {
                                     e.preventDefault();
-                                    const newIds = mannschaft.schuetzenIds.filter(id => id !== schuetze.id);
-                                    updateMannschaft(mannschaft.id, newIds);
+                                    entferne(schuetze.id);
                                   }}
                                 >
                                   Entfernen
@@ -683,11 +725,10 @@ function KMMannschaftenContent() {
                           })}
                         </div>
 
-                        {editingTeam === mannschaft.id && (() => {
+                        {editingTeam === mannschaft.id && !gesperrt && (() => {
                           const disz = disziplinen.find(d => d.id === mannschaft.disziplinId);
                           const voll = mannschaft.schuetzenIds.length >= MANNSCHAFT_MAX_SCHUETZEN;
-                          const istOrga = userRole === 'admin' || userRole === 'km_organisator';
-                          // Gleiche Mannschaftsregeln wie die automatische Generierung
+                          // Gleiche Mannschaftsregeln wie das automatische Bilden
                           const { passend, andereKlasse } = ermittleKandidaten({
                             mannschaft,
                             mannschaften,
@@ -745,6 +786,28 @@ function KMMannschaftenContent() {
               )}
             </CardContent>
           </Card>
+
+          {selectedSaison && datenBereit && !datenFehlen && ohneMannschaft.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Noch ohne Mannschaft</CardTitle>
+                <CardDescription>Gemeldete Schützen, die in ihrer Disziplin in keiner Mannschaft stehen</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ul className="space-y-2">
+                  {ohneMannschaft.map(z => (
+                    <li key={`${z.disziplin.id}_${z.schuetze.id}`} className="p-2 bg-gray-50 rounded text-sm">
+                      <div className="font-medium">
+                        {schuetzeName(z.schuetze)} <span className="font-normal text-gray-600">– {z.disziplin.name}</span>
+                      </div>
+                      <div className="text-xs text-blue-600">Altersklasse: {z.klasse}</div>
+                      <div className="text-xs text-gray-600">{z.grund}</div>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         <div>
@@ -754,55 +817,55 @@ function KMMannschaftenContent() {
             </CardHeader>
             <CardContent className="text-sm space-y-3">
               <div className="p-3 bg-blue-50 rounded">
-                <strong>🚀 So erstellen Sie Mannschaften:</strong>
+                <strong>🚀 So bildest du Mannschaften:</strong>
                 <ol className="list-decimal pl-5 mt-2 space-y-1">
-                  <li>Klicken Sie auf "Mannschaften automatisch generieren"</li>
-                  <li>Das System erstellt Teams aus Ihren Meldungen</li>
-                  <li>Oder: Disziplin wählen und "Manuell erstellen"</li>
-                  <li>Die Teams werden automatisch gespeichert</li>
+                  <li>Klicke auf „Mannschaften automatisch bilden“</li>
+                  <li>Du siehst zuerst eine Vorschau. Es wird noch nichts gespeichert.</li>
+                  <li>Mit „Übernehmen“ werden die Mannschaften angelegt</li>
+                  <li>Oder: Disziplin wählen und „Leere Mannschaft anlegen“</li>
                 </ol>
               </div>
-              
+
               <div className="p-3 bg-green-50 rounded">
-                <strong>✏️ Teams bearbeiten:</strong>
+                <strong>✏️ Mannschaften bearbeiten:</strong>
                 <ol className="list-decimal pl-5 mt-2 space-y-1">
-                  <li>Klicken Sie bei einer Mannschaft auf "Bearbeiten"</li>
-                  <li>Zum Entfernen: "Entfernen" neben dem Schützennamen</li>
+                  <li>Klicke bei einer Mannschaft auf „Bearbeiten“</li>
+                  <li>Zum Entfernen: „Entfernen“ neben dem Schützennamen</li>
                   <li>Zum Hinzufügen: Schütze aus der Liste darunter anklicken</li>
-                  <li>Änderungen werden sofort gespeichert</li>
+                  <li>Änderungen werden sofort gespeichert. Die Mannschaft ist dann „fest“.</li>
                 </ol>
               </div>
-              
+
               <div className="p-3 bg-yellow-50 rounded">
                 <strong>⚡ Wichtige Regeln:</strong>
                 <ul className="list-disc pl-5 mt-2 space-y-1">
-                  <li>Jede Mannschaft braucht genau 3 Schützen</li>
-                  <li>Alle müssen die gleiche Altersklasse haben</li>
-                  <li>Die besten VM-Ergebnisse werden automatisch gewählt</li>
-                  <li>Neu generieren ersetzt alle Mannschaften, die nicht mit „🔒 Fest“ gesichert sind</li>
+                  <li>Eine Mannschaft besteht aus höchstens 3 Schützen; gewertet wird sie mit 3</li>
+                  <li>Welche Schützen zusammen in eine Mannschaft dürfen, legen die Mannschaftsregeln der Disziplin fest (zum Beispiel „Senioren I-II gemischt“)</li>
+                  <li>Schützen mit VM-Ergebnis werden zuerst eingeteilt, die übrigen danach</li>
+                  <li>Mannschaften mit „🔒 Fest“ bleiben beim automatischen Bilden unverändert</li>
+                  <li>Nach dem Meldeschluss kann nur noch die KM-Orga Mannschaften ändern</li>
                 </ul>
               </div>
-              
+
               <div className="mt-4 p-2 bg-gray-100 dark:bg-gray-200 rounded text-xs text-gray-800 dark:text-gray-900">
-                <strong>💡 Tipp:</strong> Generieren Sie zuerst automatisch, dann passen Sie einzelne Teams manuell an.
+                <strong>💡 Tipp:</strong> Bilde die Mannschaften zuerst automatisch und ändere dann einzelne Mannschaften von Hand.
               </div>
             </CardContent>
           </Card>
-          
-          {(userRole === 'admin' || userRole === 'km_organisator') && (
+
+          {istOrga && (
           <Card className="mt-4">
             <CardHeader>
               <CardTitle>Mannschaftsregeln</CardTitle>
             </CardHeader>
             <CardContent className="text-sm space-y-2">
               <Link href="/km-orga/mannschaftsregeln" className="block">
-                <Button size="sm" variant="outline" className="w-full mb-3">⚙️ Regeln bearbeiten</Button>
+                <Button size="sm" variant="outline" className="w-full mb-3">⚙️ Regeln ansehen</Button>
               </Link>
               <div className="p-3 bg-blue-50 rounded">
-                <p className="font-medium text-blue-800 mb-2">ℹ️ Aktuelle Regeln werden automatisch angewendet</p>
+                <p className="font-medium text-blue-800 mb-2">ℹ️ Die Regeln gelten automatisch</p>
                 <p className="text-blue-700 text-xs">
-                  Die Mannschaftsbildung erfolgt nach den konfigurierten Altersklassen-Kombinationen.
-                  Bei Regeländerungen werden Teams automatisch validiert.
+                  Die Mannschaftsregeln sind im Programm hinterlegt. Sie gelten für das automatische Bilden und für das Bearbeiten von Hand.
                 </p>
               </div>
             </CardContent>
@@ -810,6 +873,110 @@ function KMMannschaftenContent() {
           )}
         </div>
       </div>
+
+      <Dialog open={vorschauOffen} onOpenChange={(offen) => { if (!isApplying) setVorschauOffen(offen); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Mannschaften automatisch bilden</DialogTitle>
+            <DialogDescription>Das ist eine Vorschau. Es ist noch nichts gespeichert.</DialogDescription>
+          </DialogHeader>
+          {vorschau && (
+            <div className="space-y-4 text-sm">
+              {vorschau.warnungen.length > 0 && (
+                <div className="rounded border border-yellow-300 bg-yellow-50 p-3 text-yellow-900 space-y-1">
+                  {vorschau.warnungen.map((w, i) => <p key={i}>⚠ {w}</p>)}
+                </div>
+              )}
+
+              {vorschau.neueTeams.length === 0 ? (
+                <div className="rounded border bg-gray-50 p-3">
+                  Es können keine neuen Mannschaften gebildet werden. Bestehende Mannschaften bleiben, wie sie sind.
+                </div>
+              ) : (
+                <div>
+                  <h4 className="font-semibold mb-2">
+                    {vorschau.neueTeams.length === 1 ? '1 neue Mannschaft' : `${vorschau.neueTeams.length} neue Mannschaften`}
+                  </h4>
+                  <ul className="space-y-2">
+                    {vorschau.neueTeams.map((t, i) => (
+                      <li key={i} className="rounded border p-2">
+                        <div className="font-medium">{t.name}</div>
+                        <div className="text-xs text-gray-600">
+                          {t.schuetzen.map(s => `${s.name} (${s.vm !== null ? `VM ${formatRingen(s.vm)}` : 'kein VM-Ergebnis'})`).join(', ')}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {vorschau.ersetzt.length > 0 && (
+                <div>
+                  <h4 className="font-semibold mb-2">
+                    {vorschau.ersetzt.length === 1 ? 'Diese bestehende Mannschaft wird ersetzt' : `Diese ${vorschau.ersetzt.length} bestehenden Mannschaften werden ersetzt`}
+                  </h4>
+                  <ul className="space-y-1">
+                    {vorschau.ersetzt.map(t => (
+                      <li key={t.teamId} className="text-xs">
+                        <span className="font-medium">{t.name}</span>
+                        {t.schuetzen.length > 0 && <span className="text-gray-600"> ({t.schuetzen.join(', ')})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-gray-500 mt-1">Von den ersetzten Mannschaften wird eine Sicherungskopie angelegt.</p>
+                </div>
+              )}
+
+              {vorschau.bleibenFest.length > 0 && (
+                <div>
+                  <h4 className="font-semibold mb-2">Diese Mannschaften sind fest und bleiben, wie sie sind</h4>
+                  <ul className="space-y-1">
+                    {vorschau.bleibenFest.map(t => <li key={t.teamId} className="text-xs">🔒 {t.name}</li>)}
+                  </ul>
+                </div>
+              )}
+
+              {vorschau.ohneMannschaft.length > 0 && (
+                <div>
+                  <h4 className="font-semibold mb-2">Ohne Mannschaft bleiben</h4>
+                  <ul className="space-y-2">
+                    {vorschau.ohneMannschaft.map((o, i) => (
+                      <li key={`${o.schuetzeId}-${i}`} className="text-xs">
+                        <span className="font-medium">{o.name}</span> <span className="text-gray-600">– {o.disziplinName}</span>
+                        <div className="text-gray-600">{o.grund}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {vorschau.uebersprungen.length > 0 && (
+                <div>
+                  <h4 className="font-semibold mb-2">Nicht berücksichtigt, weil Daten fehlen</h4>
+                  <ul className="space-y-2">
+                    {vorschau.uebersprungen.map((o, i) => (
+                      <li key={`${o.schuetzeId}-${i}`} className="text-xs">
+                        <span className="font-medium">{o.name}</span>
+                        <div className="text-gray-600">{o.grund}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setVorschauOffen(false)} disabled={isApplying}>
+              Abbrechen
+            </Button>
+            {vorschau && vorschau.neueTeams.length > 0 && (
+              <Button onClick={uebernehmen} disabled={isApplying || gesperrt} title={gesperrt ? 'Gerade nicht möglich: Daten fehlen oder der Meldeschluss ist vorbei.' : undefined}>
+                {isApplying ? 'Speichere...' : 'Übernehmen'}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

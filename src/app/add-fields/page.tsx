@@ -6,8 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { collection, getDocs, writeBatch } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
 export default function AddFieldsPage() {
+  const { toast } = useToast();
   const [result, setResult] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -25,6 +28,7 @@ export default function AddFieldsPage() {
       let updated = 0;
       let alreadyHad = 0;
       let batchCount = 0;
+      let fehlerAnzahl = 0;
       
       // Batch-Update für bessere Performance
       let batch = writeBatch(db);
@@ -69,6 +73,7 @@ export default function AddFieldsPage() {
           
         } catch (error) {
           setResult(prev => prev + `❌ Fehler bei ${docSnapshot.id}: ${getErrorMessage(error)}\n`);
+          fehlerAnzahl++;
         }
       }
       
@@ -77,6 +82,11 @@ export default function AddFieldsPage() {
         await batch.commit();
       }
       
+      if (fehlerAnzahl > 0) {
+        toast(fehler('Nicht alles gespeichert', `${anzahlText(updated, 'Schütze wurde', 'Schützen wurden')} ergänzt, bei ${anzahlText(fehlerAnzahl, 'Eintrag', 'Einträgen')} gab es einen Fehler.`, 'Details stehen im Fortschritt unten.'));
+      } else {
+        toast(erfolg('Adressfelder ergänzt', `${anzahlText(updated, 'Schütze', 'Schützen')} bekamen fehlende Felder, ${alreadyHad} hatten schon alle.`));
+      }
       setResult(prev => prev + '\n📊 Felder-Update Statistik:\n');
       setResult(prev => prev + `✅ Felder hinzugefügt: ${updated}\n`);
       setResult(prev => prev + `📋 Hatten schon alle Felder: ${alreadyHad}\n`);
@@ -94,6 +104,7 @@ export default function AddFieldsPage() {
       
     } catch (error) {
       setResult(prev => prev + `❌ Hauptfehler: ${getErrorMessage(error)}\n`);
+      toast(fehler('Vorgang abgebrochen', grundAus(error), 'Es wurde nicht alles gespeichert. Bitte prüfe das Ergebnis unten.'));
     } finally {
       setLoading(false);
     }

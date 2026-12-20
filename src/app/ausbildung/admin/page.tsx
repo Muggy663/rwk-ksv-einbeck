@@ -5,6 +5,8 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/use-auth';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -167,17 +169,32 @@ function KursFormular({ initial, onSave, onCancel }: {
 function AnmeldungsListe({ kursId, kursTitel }: { kursId: string; kursTitel: string }) {
   const [anmeldungen, setAnmeldungen] = useState<Anmeldung[]>([]);
   const [loading, setLoading] = useState(true);
+  const { toast } = useToast();
 
   useEffect(() => {
     getAnmeldungenFuerKurs(kursId).then(data => {
       setAnmeldungen(data);
       setLoading(false);
+    }).catch(err => {
+      setLoading(false);
+      toast(fehler('Anmeldungen nicht geladen', grundAus(err), 'Bitte lade die Seite neu.'));
     });
-  }, [kursId]);
+  }, [kursId, toast]);
 
   const statusAendern = async (id: string, status: Anmeldung['status']) => {
-    await updateAnmeldungStatus(id, status);
-    setAnmeldungen(prev => prev.map(a => a.id === id ? { ...a, status } : a));
+    const person = anmeldungen.find(a => a.id === id);
+    const name = person ? `${person.vorname} ${person.nachname}` : 'Die Anmeldung';
+    try {
+      await updateAnmeldungStatus(id, status);
+      setAnmeldungen(prev => prev.map(a => a.id === id ? { ...a, status } : a));
+      const text = status === 'anwesend' ? `${name} ist als anwesend eingetragen.`
+        : status === 'storniert' ? `Die Anmeldung von ${name} ist storniert.`
+        : status === 'angemeldet' ? `${name} ist nachgerückt und jetzt angemeldet.`
+        : `Der Status von ${name} ist geändert.`;
+      toast(erfolg('Status geändert', text));
+    } catch (err) {
+      toast(fehler('Status nicht geändert', grundAus(err), 'Bitte versuche es noch einmal.'));
+    }
   };
 
   const exportCSV = () => {
@@ -193,6 +210,7 @@ function AnmeldungsListe({ kursId, kursTitel }: { kursId: string; kursTitel: str
     a.href = url;
     a.download = `Anmeldungen_${kursTitel.replace(/\s+/g, '_')}.csv`;
     a.click();
+    toast(erfolg('CSV wird heruntergeladen', `Die Liste mit ${anzahlText(aktive.length, 'Anmeldung', 'Anmeldungen')} für „${kursTitel}“ wird gespeichert.`));
   };
 
   if (loading) return <p className="text-sm text-muted-foreground py-4">Lade Anmeldungen...</p>;
@@ -264,6 +282,7 @@ function AnmeldungsListe({ kursId, kursTitel }: { kursId: string; kursTitel: str
 
 export default function AusbildungAdminPage() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [kurse, setKurse] = useState<Kurs[]>([]);
   const [loading, setLoading] = useState(true);
   const [neuerKurs, setNeuerKurs] = useState(false);
@@ -274,11 +293,14 @@ export default function AusbildungAdminPage() {
 
   useEffect(() => {
     if (isAdmin) {
-      getKurse().then(data => { setKurse(data); setLoading(false); });
+      getKurse().then(data => { setKurse(data); setLoading(false); }).catch(err => {
+        setLoading(false);
+        toast(fehler('Kurse nicht geladen', grundAus(err), 'Bitte lade die Seite neu.'));
+      });
     } else {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, toast]);
 
   if (!user || !isAdmin) {
     return (
@@ -291,24 +313,39 @@ export default function AusbildungAdminPage() {
   }
 
   const handleCreate = async (data: Omit<Kurs, 'id'>) => {
-    await createKurs(data);
-    const updated = await getKurse();
-    setKurse(updated);
-    setNeuerKurs(false);
+    try {
+      await createKurs(data);
+      const updated = await getKurse();
+      setKurse(updated);
+      setNeuerKurs(false);
+      toast(erfolg('Kurs angelegt', `Der Kurs „${data.titel}“ ist gespeichert.`));
+    } catch (err) {
+      toast(fehler('Kurs nicht angelegt', grundAus(err), 'Bitte prüfe die Angaben und versuche es noch einmal.'));
+    }
   };
 
   const handleUpdate = async (data: Omit<Kurs, 'id'>) => {
     if (!editKurs?.id) return;
-    await updateKurs(editKurs.id, data);
-    const updated = await getKurse();
-    setKurse(updated);
-    setEditKurs(null);
+    try {
+      await updateKurs(editKurs.id, data);
+      const updated = await getKurse();
+      setKurse(updated);
+      setEditKurs(null);
+      toast(erfolg('Kurs gespeichert', `Die Änderungen an „${data.titel}“ sind gespeichert.`));
+    } catch (err) {
+      toast(fehler('Kurs nicht gespeichert', grundAus(err), 'Bitte versuche es noch einmal.'));
+    }
   };
 
   const handleDelete = async (id: string, titel: string) => {
     if (!confirm(`Kurs "${titel}" wirklich löschen? Alle Anmeldungen bleiben erhalten.`)) return;
-    await deleteKurs(id);
-    setKurse(prev => prev.filter(k => k.id !== id));
+    try {
+      await deleteKurs(id);
+      setKurse(prev => prev.filter(k => k.id !== id));
+      toast(erfolg('Kurs gelöscht', `Der Kurs „${titel}“ wurde gelöscht.`));
+    } catch (err) {
+      toast(fehler('Kurs nicht gelöscht', grundAus(err), 'Bitte versuche es noch einmal.'));
+    }
   };
 
   return (

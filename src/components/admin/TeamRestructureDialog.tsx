@@ -22,6 +22,7 @@ import type { Team, Shooter } from '@/types/rwk';
 import { AlertCircle, ArrowRight, Users } from 'lucide-react';
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 interface ShooterAction {
   shooter: Shooter;
   targetTeamId: string; // 'einzelschuetze' | 'entfernen' | teamId
@@ -300,15 +301,12 @@ export function TeamRestructureDialog({
 
       await batch.commit();
 
-      toast({
-        title: '✅ Umbau abgeschlossen',
-        description: `${shooterActions.length} Schütze(n) wurden neu zugeordnet.`,
-      });
+      toast(erfolg('Umbau abgeschlossen', `${anzahlText(shooterActions.length, 'Schütze wurde', 'Schützen wurden')} neu zugeordnet.`));
       onRestructured();
       onClose();
     } catch (err) {
       logError('Fehler beim Umbau:', err);
-      toast({ title: 'Fehler', description: err instanceof Error && err.message ? err.message : 'Der Umbau konnte nicht abgeschlossen werden.', variant: 'destructive' });
+      toast(fehler('Umbau nicht abgeschlossen', grundAus(err, 'Der Umbau konnte nicht abgeschlossen werden.'), 'Bitte prüfe die Mannschaften und versuche es noch einmal.'));
     } finally {
       setIsLoading(false);
     }

@@ -13,17 +13,25 @@ import { Users, Info, ChevronLeft, FileSpreadsheet } from 'lucide-react';
 import { PageHero } from '@/components/layout/PageHero';
 import { useAuthContext } from '@/components/auth/AuthContext';
 import { useClubContext } from '@/contexts/ClubContext';
-import { getMemberPermissions } from '@/lib/permissions/memberPermissions';
+import { getMemberPermissions, isClubAllowed } from '@/lib/permissions/memberPermissions';
 import { MemberList } from '@/components/members/MemberList';
 import { VereinsdatenCard } from '@/components/members/VereinsdatenCard';
 
 export default function MitgliederPage() {
-  const { user, userAppPermissions, loading } = useAuthContext();
-  const { representedClubs, activeClubId, setActiveClubId } = useClubContext();
+  const { user, userAppPermissions, loading: loadingAuth, loadingAppPermissions } = useAuthContext();
+  // Erst anzeigen, wenn auch die Rechte geladen sind (sonst blitzt kurz "Kein Zugriff" auf)
+  const loading = loadingAuth || (!!user && loadingAppPermissions);
+  const { representedClubs: alleVereine, activeClubId, setActiveClubId } = useClubContext();
 
   const permissions = useMemo(
     () => getMemberPermissions(userAppPermissions, user?.email),
     [userAppPermissions, user?.email]
+  );
+
+  // Nur Vereine, die der Nutzer hier bearbeiten darf (Sportleiter-Verein, nicht z. B. Mannschaftsführer-Verein).
+  const representedClubs = useMemo(
+    () => alleVereine.filter((c) => permissions.canViewAllClubs || isClubAllowed(permissions, c.id)),
+    [alleVereine, permissions]
   );
 
   // Admin/KM-Orga sehen alle Vereine -> kein Vereinsfilter nötig.
@@ -43,7 +51,9 @@ export default function MitgliederPage() {
   // - sonst: aktiver Verein (bzw. der einzige erlaubte).
   const effectiveClubId = permissions.canViewAllClubs
     ? null
-    : activeClubId || representedClubs[0]?.id || null;
+    : (activeClubId && representedClubs.some((c) => c.id === activeClubId) ? activeClubId : null) ||
+      representedClubs[0]?.id ||
+      null;
 
   if (loading) {
     return (

@@ -8,14 +8,9 @@ import { pruefeMeldungsZugriff } from '@/lib/km/meldung-rechte';
 import { bildeMeldungDokumentId } from '@/lib/km/meldung-id';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 
-const getKMMeldungenCollection = (jahr: number, disziplinKuerzel: string) => {
-  const kuerzel = disziplinKuerzel.toLowerCase();
-  // Mapping für die drei verfügbaren Collections
-  if (kuerzel === 'kk' || kuerzel === 'kleinkaliber') return `km_meldungen_${jahr}_kk`;
-  if (kuerzel === 'kkp' || kuerzel === 'kleinkaliberpistole') return `km_meldungen_${jahr}_kkp`;
-  if (kuerzel === 'ld' || kuerzel === 'luftdruck') return `km_meldungen_${jahr}_ld`;
-  return `km_meldungen_${jahr}_${kuerzel}`;
-};
+import { meldungenCollectionFuerSaison, meldungenCollectionOderFehler, KmSaisonFehler } from '@/lib/km/saison';
+import { ladeSaison } from '@/lib/km/saison-server';
+import { normalisiereVmErgebnis, groessteSchusszahl, alsText } from '@/lib/km/vm-normalisieren';
 
 export async function POST(request: NextRequest) {
   try {
@@ -36,42 +31,54 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // Hole Saison-Daten
-    const saisonDoc = await adminDb.collection('km_saisons').doc(saisonId).get();
-    if (!saisonDoc.exists) {
-      return NextResponse.json({
-        success: false,
-        error: 'Saison nicht gefunden'
-      }, { status: 400 });
+    // Saison laden. Gelingt das nicht, wird für Nicht-Orga abgelehnt (die Fristprüfung
+    // darf nie stillschweigend entfallen).
+    const saisonData = await ladeSaison(saisonId);
+    if (!saisonData) {
+      if (!auth.isOrga) {
+        return NextResponse.json({
+          success: false,
+          error: 'Die Saison konnte nicht geprüft werden. Bitte später erneut versuchen.'
+        }, { status: 403 });
+      }
+      return NextResponse.json({ success: false, error: 'Saison nicht gefunden' }, { status: 400 });
+    }
+    const aktivesJahr = Number(saisonData.jahr);
+    let collectionName: string;
+    try {
+      collectionName = meldungenCollectionOderFehler(saisonData);
+    } catch (e) {
+      if (e instanceof KmSaisonFehler) {
+        return NextResponse.json({ success: false, error: e.message }, { status: e.status });
+      }
+      throw e;
     }
 
-    const saisonData = saisonDoc.data() as any;
-    const aktivesJahr = saisonData.jahr;
-    const disziplinTyp = saisonData.disziplinTyp; // 'KK' oder 'LD'
+    // Disziplin einmal laden: für Rechteprüfung, VM-Obergrenze und Altersklasse.
+    const disziplinSnapshot = await adminDb.collection('km_disziplinen').doc(disziplinId).get();
+    const disziplinDaten = disziplinSnapshot.exists ? (disziplinSnapshot.data() as any) : null;
 
-    // Verwende Disziplin-Typ aus Saison
-    const disziplinKuerzel = disziplinTyp.toLowerCase();
+    const vmPruefung = normalisiereVmErgebnis(vmErgebnis, groessteSchusszahl(disziplinDaten));
+    if (!vmPruefung.ok) {
+      return NextResponse.json({ success: false, error: vmPruefung.error }, { status: 400 });
+    }
 
     // Berechtigung serverseitig durchsetzen (bisher nur im Browser): Schütze gehört zum
     // eigenen Verein, Saison aktiv mit offenem Meldeschluss, Disziplin passt zur Saison.
     // Admin und KM-Orga sind ausgenommen.
     if (!auth.isOrga) {
-      const [schuetzeCheck, disziplinCheck] = await Promise.all([
-        adminDb.collection('shooters').doc(schuetzeId).get(),
-        adminDb.collection('km_disziplinen').doc(disziplinId).get(),
-      ]);
+      const schuetzeCheck = await adminDb.collection('shooters').doc(schuetzeId).get();
       const zugriff = pruefeMeldungsZugriff({
         nutzer: { isOrga: auth.isOrga, clubIds: auth.clubIds },
         schuetze: schuetzeCheck.exists ? schuetzeCheck.data() : null,
         saison: saisonData,
-        disziplin: disziplinCheck.exists ? (disziplinCheck.data() as { spoNummer?: string }) : null,
+        disziplin: disziplinDaten as { spoNummer?: string } | null,
       });
       if (!zugriff.ok) {
         return NextResponse.json({ success: false, error: zugriff.error }, { status: zugriff.status });
       }
     }
     // DUPLIKATSPRÜFUNG: Prüfe ob Schütze bereits für diese Disziplin gemeldet ist
-    const collectionName = getKMMeldungenCollection(aktivesJahr, disziplinKuerzel);
     const existingMeldungen = await adminDb.collection(collectionName)
       .where('schuetzeId', '==', schuetzeId)
       .where('disziplinId', '==', disziplinId)
@@ -91,13 +98,12 @@ export async function POST(request: NextRequest) {
     // (und abweichend) berechnet wird. Datengetrieben aus km_altersklassen.
     let altersklasse: string | null = null;
     try {
-      const [schuetzeSnap, disziplinSnap, altersklassenSnap] = await Promise.all([
+      const [schuetzeSnap, altersklassenSnap] = await Promise.all([
         adminDb.collection('shooters').doc(schuetzeId).get(),
-        adminDb.collection('km_disziplinen').doc(disziplinId).get(),
         adminDb.collection('km_altersklassen').get()
       ]);
       const schuetzeData = schuetzeSnap.exists ? schuetzeSnap.data() : null;
-      const disziplinData = disziplinSnap.exists ? disziplinSnap.data() : null;
+      const disziplinData = disziplinDaten;
       const altersklassenListe = altersklassenSnap.docs.map(d => d.data()) as KmAltersklasse[];
 
       if (schuetzeData && disziplinData) {
@@ -131,19 +137,19 @@ export async function POST(request: NextRequest) {
       disziplinId,
       saisonId,
       lmTeilnahme: !!lmTeilnahme,
-      anmerkung: anmerkung || '',
+      anmerkung: alsText(anmerkung),
       altersklasse: altersklasse || null,
-      saison: aktivesJahr.toString(),
+      saison: String(aktivesJahr),
       jahr: aktivesJahr,
       meldedatum: new Date(),
       status: 'gemeldet',
       gemeldeteVon,
-      vmErgebnis: vmErgebnis || null
+      vmErgebnis: vmPruefung.wert
     };
 
     // Deterministische ID + create(): parallele POSTs können nicht doppelt anlegen.
     const docRef = adminDb
-      .collection(getKMMeldungenCollection(aktivesJahr, disziplinKuerzel))
+      .collection(collectionName)
       .doc(bildeMeldungDokumentId(schuetzeId, disziplinId, saisonId));
     try {
       await docRef.create({
@@ -204,24 +210,17 @@ export async function GET(request: NextRequest) {
       }
       
       const saisonData = saisonDoc.data() as any;
-      const disziplinTyp = saisonData.disziplinTyp || 'KK';
-      const saisonJahr = saisonData.jahr;
-      if (!saisonJahr) {
-        return NextResponse.json({ success: false, data: [], error: 'Saison ohne Jahr' }, { status: 422 });
+      let collectionName: string;
+      try {
+        collectionName = meldungenCollectionOderFehler(saisonData);
+      } catch (e) {
+        if (e instanceof KmSaisonFehler) {
+          return NextResponse.json({ success: false, data: [], error: e.message }, { status: e.status });
+        }
+        throw e;
       }
       
-      // Spezielle Collection-Namen für 2026
-      let collectionName;
-      if (saisonData.name?.includes('Luftdruckgewehr') || saisonData.name?.includes('Luftdruck')) {
-        collectionName = `km_meldungen_${saisonJahr}_ld`;
-      } else if (saisonData.name?.includes('Kleinkaliber Pistole')) {
-        collectionName = `km_meldungen_${saisonJahr}_kkp`;
-      } else if (saisonData.name?.includes('Kleinkaliber')) {
-        collectionName = `km_meldungen_${saisonJahr}_kk`;
-      } else {
-        collectionName = getKMMeldungenCollection(saisonJahr, disziplinTyp.toLowerCase());
-      }
-      
+      const disziplinKuerzel = collectionName.split('_').pop();
       logDebug('🔍 Saison-Daten:', { saisonId, saisonData: saisonData.name, collectionName });
       
       const snapshot = await adminDb.collection(collectionName).get();
@@ -231,7 +230,7 @@ export async function GET(request: NextRequest) {
       let meldungen = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data(),
-        _collection: disziplinTyp.toLowerCase()
+        _collection: disziplinKuerzel
       })) as Array<{ id: string; [key: string]: any }>;
       
       if (clubId) {
@@ -254,7 +253,10 @@ export async function GET(request: NextRequest) {
     
     for (const disziplin of collections) {
       try {
-        const collectionName = getKMMeldungenCollection(jahr, disziplin);
+        const collectionName = meldungenCollectionFuerSaison({ jahr, disziplinTyp: disziplin });
+        if (!collectionName) {
+          return NextResponse.json({ success: false, data: [], error: 'Das Jahr ist ungültig.' }, { status: 400 });
+        }
         logDebug('DEBUG: Lade Collection:', collectionName);
         
         const snapshot = await adminDb.collection(collectionName).get();

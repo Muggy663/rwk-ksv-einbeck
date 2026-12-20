@@ -16,6 +16,7 @@ import { CalendarIcon, HelpCircle, ArrowLeft } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
@@ -190,10 +191,7 @@ function AddTerminForm() {
       const eventId = await createEvent(eventData);
       
       if (eventId) {
-        toast({
-          title: 'Erfolg',
-          description: 'Der Termin wurde erfolgreich erstellt.',
-        });
+        toast(erfolg('Termin angelegt', `„${title}“ in ${finalLocation} steht jetzt im Kalender.`));
         
         router.push('/termine');
       } else {
@@ -201,11 +199,7 @@ function AddTerminForm() {
       }
     } catch (error) {
       logError('Fehler beim Erstellen des Termins:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Der Termin konnte nicht erstellt werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Termin nicht angelegt', grundAus(error, 'Der Termin konnte nicht erstellt werden.'), 'Bitte prüfe die Angaben und versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }

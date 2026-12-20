@@ -46,3 +46,19 @@ describe('matchMember', () => {
     expect(matchMember({ vorname: 'Neu', nachname: 'Person', mitgliedsnummer: '', geburtsjahr: 2000 }, index).matchType).toBe('neu');
   });
 });
+describe('matchMember: Kandidaten bei unklar', () => {
+  it('nennt die möglichen Treffer', () => {
+    const r = matchMember({ vorname: 'Anna', nachname: 'Zwilling', mitgliedsnummer: '', geburtsjahr: 1990 }, index);
+    expect(r.matchType).toBe('unklar');
+    expect(r.kandidatenIds).toEqual(['c', 'd']);
+  });
+  it('doppelt vergebene Verbandsnummer ist unklar', () => {
+    const idx = buildShooterIndex([
+      { id: 'x', firstName: 'A', lastName: 'B', mitgliedsnummer: '123' },
+      { id: 'y', firstName: 'C', lastName: 'D', mitgliedsnummer: '123' },
+    ]);
+    const r = matchMember({ vorname: 'A', nachname: 'B', mitgliedsnummer: '123', geburtsjahr: null }, idx);
+    expect(r.matchType).toBe('unklar');
+    expect(r.kandidatenIds).toEqual(['x', 'y']);
+  });
+});

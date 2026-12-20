@@ -2,6 +2,7 @@
 
 import { speicherePdf } from '@/lib/utils/share-or-download';
 import React, { useState, useEffect } from 'react';
+import { meldungenCollectionFuerSaison } from '@/lib/km/saison';
 import { collection, doc, updateDoc, deleteDoc, addDoc, query, orderBy } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
@@ -10,6 +11,7 @@ import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { recalculateAllPositions as recalculateAllPositionsPure } from '../_lib/startlisten-positionen';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { logWarn, logError } from '@/lib/utils/secure-logger';
@@ -134,6 +136,7 @@ export default function StartlistenV2Uebersicht() {
       }
     } catch (error) {
       logError('Fehler beim Laden der verfügbaren Jahre:', error);
+      toast(fehlerMeldung('Jahre nicht geladen', grundAus(error), 'Es werden das aktuelle und das nächste Jahr angezeigt.'));
       // Fallback: aktuelles + kommendes Jahr
       const jetzt = new Date().getFullYear();
       const fallback = [String(jetzt + 1), String(jetzt)];
@@ -197,7 +200,8 @@ export default function StartlistenV2Uebersicht() {
       
       for (const typ of collections) {
         try {
-          const collectionName = `km_meldungen_${jahr}_${typ}`;
+          const collectionName = meldungenCollectionFuerSaison({ jahr, disziplinTyp: typ });
+          if (!collectionName) throw new Error('Das Jahr der Saison ist ungültig');
           const meldungenSnapshot = await getDocsRobust(collection(db, collectionName));
           const meldungen = meldungenSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Array<{ id: string; [key: string]: any }>;
           alleMeldungen.push(...meldungen);
@@ -293,6 +297,7 @@ export default function StartlistenV2Uebersicht() {
       setAenderungswuensche(aenderungenData);
     } catch (error) {
       logError('Fehler beim Laden der Änderungswünsche:', error);
+      toast(fehlerMeldung('Änderungswünsche nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     }
   };
 
@@ -311,17 +316,10 @@ export default function StartlistenV2Uebersicht() {
       
       setNeuerWunsch('');
       loadAenderungswuensche();
-      toast({
-        title: "✅ Änderungswunsch hinzugefügt",
-        description: "Der Wunsch wurde erfolgreich gespeichert."
-      });
+      toast(erfolg('Änderungswunsch gespeichert', 'Der Wunsch steht jetzt in der Liste.'));
     } catch (error) {
       logError('Fehler beim Hinzufügen:', error);
-      toast({
-        title: "Fehler",
-        description: "Wunsch konnte nicht gespeichert werden.",
-        variant: "destructive"
-      });
+      toast(fehlerMeldung('Änderungswunsch nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -329,17 +327,10 @@ export default function StartlistenV2Uebersicht() {
     try {
       await deleteDoc(doc(db, 'km_startlisten_aenderungen', id));
       loadAenderungswuensche();
-      toast({
-        title: "🗑️ Änderungswunsch gelöscht",
-        description: "Der Wunsch wurde erfolgreich entfernt."
-      });
+      toast(erfolg('Änderungswunsch gelöscht', 'Der Wunsch wurde aus der Liste entfernt.'));
     } catch (error) {
       logError('Fehler beim Löschen:', error);
-      toast({
-        title: "Fehler",
-        description: "Wunsch konnte nicht gelöscht werden.",
-        variant: "destructive"
-      });
+      toast(fehlerMeldung('Änderungswunsch nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -347,8 +338,10 @@ export default function StartlistenV2Uebersicht() {
     try {
       await updateDoc(doc(db, 'km_startlisten_aenderungen', id), { status });
       loadAenderungswuensche();
+      toast(erfolg('Status geändert', `Der Änderungswunsch hat jetzt den Status "${status}".`));
     } catch (error) {
       logError('Fehler beim Update:', error);
+      toast(fehlerMeldung('Status nicht geändert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -365,17 +358,17 @@ export default function StartlistenV2Uebersicht() {
 
   const handleSave = async () => {
     if (!editingId) {
-      toast({ title: 'Fehler', description: 'Keine Startliste zum Speichern ausgewählt.', variant: 'destructive' });
+      toast(fehlerMeldung('Nicht gespeichert', 'Es ist keine Startliste zum Speichern ausgewählt.'));
       return;
     }
     try {
       await updateDoc(doc(db, 'km_startlisten_v2', editingId), editData);
       setEditingId(null);
       loadData();
-      toast({ title: '✅ Gespeichert', description: 'Die Startliste wurde erfolgreich gespeichert.' });
+      toast(erfolg('Startliste gespeichert', `Die Startliste${editData.konfiguration?.datum ? ` vom ${editData.konfiguration.datum}` : ''} mit ${(editData.startliste || []).length} Einträgen ist gespeichert.`));
     } catch (error) {
       logError('Fehler beim Speichern:', error);
-      toast({ title: 'Fehler', description: 'Startliste konnte nicht gespeichert werden.', variant: 'destructive' });
+      toast(fehlerMeldung('Startliste nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -384,8 +377,10 @@ export default function StartlistenV2Uebersicht() {
       try {
         await deleteDoc(doc(db, 'km_startlisten_v2', id));
         loadData();
+        toast(erfolg('Startliste gelöscht', 'Die Startliste wurde entfernt.'));
       } catch (error) {
         logError('Fehler beim Löschen:', error);
+        toast(fehlerMeldung('Startliste nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
       }
     }
   };
@@ -1009,7 +1004,7 @@ export default function StartlistenV2Uebersicht() {
                             
                             doc.setFontSize(20);
                             const currentSaison = saisons.find(s => s.id === startliste.saison);
-                            doc.text(`Kreisverbandsmeisterschaft ${currentSaison?.jahr || 2026}`, pageWidth / 2, 140, { align: 'center' });
+                            doc.text(`Kreisverbandsmeisterschaft ${currentSaison?.jahr ?? selectedSaison}`, pageWidth / 2, 140, { align: 'center' });
                             
                             doc.setFontSize(18);
                             doc.text('Startlisten', pageWidth / 2, 160, { align: 'center' });
@@ -1224,9 +1219,13 @@ export default function StartlistenV2Uebersicht() {
                             
                             const sanitizedDatum = String(startliste.konfiguration?.datum || new Date().toISOString().split('T')[0]).replace(/[<>"'&\/\\]/g, '');
                             const fileName = `Startliste_KM_${sanitizedDatum}.pdf`;
-                            void speicherePdf(doc, fileName);
+                            void speicherePdf(doc, fileName).then(
+                              () => toast(erfolg('PDF erstellt', `Die Startliste ist als ${fileName} gespeichert.`)),
+                              (err) => toast(fehlerMeldung('PDF nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))
+                            );
                           } catch (error) {
                             logError('PDF-Export Fehler:', error);
+                            toast(fehlerMeldung('PDF nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
                           }
                         }}
                         className="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700"
@@ -1236,6 +1235,7 @@ export default function StartlistenV2Uebersicht() {
                       <button
                         onClick={() => {
                           // David21 Import - CSV Export für David21
+                          try {
                           const csvContent = (startliste.startliste || [])
                             .filter(s => s.name && s.name !== 'EMPTY')
                             .sort((a, b) => {
@@ -1277,6 +1277,11 @@ export default function StartlistenV2Uebersicht() {
                           document.body.appendChild(link);
                           link.click();
                           document.body.removeChild(link);
+                          toast(erfolg('CSV erstellt', `Die Datei startliste_david21_${sanitizedDatum}.csv wird heruntergeladen.`));
+                          } catch (error) {
+                            logError('CSV-Export Fehler:', error);
+                            toast(fehlerMeldung('CSV nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
+                          }
                         }}
                         className="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
                       >
@@ -1788,6 +1793,7 @@ export default function StartlistenV2Uebersicht() {
                               }
                             } catch (error) {
                               logError('Drop Zone Fehler:', error);
+                              toast(fehlerMeldung('Starter nicht verschoben', grundAus(error), 'Bitte versuche es noch einmal.'));
                             }
                           }}
                           className="h-4 transition-all duration-200 rounded bg-gray-200 border border-dashed border-gray-400 mb-2"
@@ -2084,6 +2090,7 @@ export default function StartlistenV2Uebersicht() {
                                 }
                               } catch (error) {
                                 logError('End Drop Zone Fehler:', error);
+                                toast(fehlerMeldung('Starter nicht verschoben', grundAus(error), 'Bitte versuche es noch einmal.'));
                               }
                             }}
                             className="h-4 transition-all duration-200 rounded mt-2 bg-gray-200 border border-dashed border-gray-400"

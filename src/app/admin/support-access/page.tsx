@@ -16,6 +16,7 @@ import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { useAuthContext } from '@/components/auth/AuthContext';
 import Link from 'next/link';
 
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 interface SupportSession {
   id: string;
   clubId: string;
@@ -109,11 +110,7 @@ export default function SupportAccessPage() {
 
   const activateSupport = async () => {
     if (!supportCode.trim() || !user) {
-      toast({
-        title: 'Fehler',
-        description: 'Bitte geben Sie einen Support-Code ein.',
-        variant: 'destructive'
-      });
+      toast(fehler('Kein Code eingegeben', 'Das Feld für den Support-Code ist leer.', 'Bitte gib den Code ein.'));
       return;
     }
 
@@ -130,11 +127,7 @@ export default function SupportAccessPage() {
       const snapshot = await getDocsRobust(sessionsQuery);
       
       if (snapshot.empty) {
-        toast({
-          title: 'Ungültiger Code',
-          description: 'Support-Code nicht gefunden oder bereits abgelaufen.',
-          variant: 'destructive'
-        });
+        toast(fehler('Ungültiger Code', 'Der Support-Code wurde nicht gefunden oder ist schon abgelaufen.', 'Bitte prüfe den Code.'));
         return;
       }
 
@@ -146,11 +139,7 @@ export default function SupportAccessPage() {
       const expiresAt = session.expiresAt.toDate();
       
       if (expiresAt <= now) {
-        toast({
-          title: 'Code abgelaufen',
-          description: 'Dieser Support-Code ist bereits abgelaufen.',
-          variant: 'destructive'
-        });
+        toast(fehler('Code abgelaufen', 'Dieser Support-Code ist schon abgelaufen.', 'Bitte lass dir einen neuen Code geben.'));
         return;
       }
 
@@ -181,19 +170,12 @@ export default function SupportAccessPage() {
       setCurrentClubAccess(session.clubId);
       setSupportCode('');
       
-      toast({
-        title: 'Support-Zugang aktiviert',
-        description: `Sie haben jetzt Zugang zu ${session.clubName} bis ${expiresAt.toLocaleString('de-DE')}.`
-      });
+      toast(erfolg('Support-Zugang aktiviert', `Du hast jetzt Zugang zu ${session.clubName} bis ${expiresAt.toLocaleString('de-DE')}.`));
 
       await loadActiveSessions();
     } catch (error) {
       logError('Fehler beim Aktivieren des Support-Zugangs:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Support-Zugang konnte nicht aktiviert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Support-Zugang nicht aktiviert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setLoading(false);
     }
@@ -229,19 +211,12 @@ export default function SupportAccessPage() {
 
       setCurrentClubAccess(null);
       
-      toast({
-        title: 'Support-Zugang beendet',
-        description: 'Der Support-Zugang wurde erfolgreich beendet.'
-      });
+      toast(erfolg('Support-Zugang beendet', 'Du hast keinen Zugang mehr zu diesem Verein.'));
 
       await loadActiveSessions();
     } catch (error) {
       logError('Fehler beim Beenden des Support-Zugangs:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Support-Zugang konnte nicht beendet werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Support-Zugang nicht beendet', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 

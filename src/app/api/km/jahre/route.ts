@@ -3,6 +3,8 @@ import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireKMOrga } from '@/lib/auth/api-auth';
+import { meldeschlussIstVollstaendig, MELDESCHLUSS_FEHLER } from '@/lib/utils/km-meldeschluss';
+import { KmSaisonFehler, meldungenCollectionOderFehler } from '@/lib/km/saison';
 
 const KM_SAISONS_COLLECTION = 'km_saisons';
 
@@ -29,6 +31,21 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
+    if (typeof meldeschluss !== 'string' || !meldeschlussIstVollstaendig(meldeschluss)) {
+      return NextResponse.json({ success: false, error: MELDESCHLUSS_FEHLER }, { status: 400 });
+    }
+
+    // Collection-Name über die zentrale Hilfe (prüft auch Jahr und Disziplin-Typ)
+    let meldungenCollectionName: string;
+    try {
+      meldungenCollectionName = meldungenCollectionOderFehler({ jahr: parseInt(jahr), disziplinTyp });
+    } catch (e) {
+      if (e instanceof KmSaisonFehler) {
+        return NextResponse.json({ success: false, error: e.message }, { status: e.status });
+      }
+      throw e;
+    }
+
     // Prüfe ob Saison bereits existiert
     const existingQuery = await adminDb.collection(KM_SAISONS_COLLECTION)
       .where('jahr', '==', parseInt(jahr))
@@ -43,15 +60,13 @@ export async function POST(request: NextRequest) {
     }
 
     const disziplinName = disziplinTyp === 'KK' ? 'Kleinkaliber' : disziplinTyp === 'LD' ? 'Luftdruck' : 'Kleinkaliber Pistole';
-    const collectionKuerzel = disziplinTyp.toLowerCase(); // kk, ld, kkp
-    const meldungenCollectionName = `km_meldungen_${jahr}_${collectionKuerzel}`;
     
     const kmSaison = {
       jahr: parseInt(jahr),
       disziplinTyp,
       name: `KM ${jahr} ${disziplinName}`,
       collectionName: meldungenCollectionName,
-      meldeschluss,
+      meldeschluss: meldeschluss.trim(),
       status: status || 'vorbereitung',
       beschreibung: beschreibung || '',
       erstelltAm: FieldValue.serverTimestamp(),

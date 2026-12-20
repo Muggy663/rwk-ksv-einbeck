@@ -10,6 +10,7 @@ import { Loader2, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { auth } from '@/lib/firebase/config';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler } from '@/lib/ui/rueckmeldung';
 
 interface PasswordResetProps {
   onBack: () => void;
@@ -36,10 +37,7 @@ export default function PasswordReset({ onBack }: PasswordResetProps) {
     try {
       await sendPasswordResetEmail(auth, email);
       setResetSent(true);
-      toast({
-        title: "E-Mail gesendet",
-        description: "Eine Anleitung zum Zurücksetzen Ihres Passworts wurde an Ihre E-Mail-Adresse gesendet.",
-      });
+      toast(erfolg('E-Mail gesendet', `Der Link zum Zurücksetzen ist unterwegs an ${email}. Schau auch im Spam-Ordner nach.`));
     } catch (error: any) {
       logError('Password reset error:', error);
       
@@ -54,11 +52,11 @@ export default function PasswordReset({ onBack }: PasswordResetProps) {
         setError('Beim Zurücksetzen des Passworts ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.');
       }
       
-      toast({
-        title: "Fehler",
-        description: "Beim Zurücksetzen des Passworts ist ein Fehler aufgetreten.",
-        variant: "destructive",
-      });
+      const grund = error.code === 'auth/user-not-found' ? 'Zu dieser E-Mail-Adresse gibt es kein Konto.'
+        : error.code === 'auth/invalid-email' ? 'Die E-Mail-Adresse ist ungültig.'
+        : error.code === 'auth/too-many-requests' ? 'Zu viele Anfragen in kurzer Zeit.'
+        : 'Beim Zurücksetzen ist ein Fehler aufgetreten.';
+      toast(fehler('E-Mail nicht gesendet', grund, 'Bitte prüfe die Adresse oder versuche es später noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }

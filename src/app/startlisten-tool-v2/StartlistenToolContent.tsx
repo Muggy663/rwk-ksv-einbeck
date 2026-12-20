@@ -9,8 +9,11 @@ import { db } from '@/lib/firebase/config';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { logInfo, logWarn, logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
+import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, info, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
 export function StartlistenToolV2Content() {
+  const { toast } = useToast();
   const searchParams = useSearchParams();
   const configId = searchParams.get('id');
 
@@ -188,6 +191,7 @@ export function StartlistenToolV2Content() {
   const generiereGemini = async () => {
     if (meldungen.length === 0) {
       logInfo('Keine Meldungen zum Generieren vorhanden');
+      toast(info('Keine Meldungen vorhanden', 'Für diese Auswahl gibt es keine Meldungen, deshalb wurde keine Startliste erzeugt.'));
       return;
     }
     
@@ -260,15 +264,18 @@ export function StartlistenToolV2Content() {
           
           const docRef = await addDoc(collection(db, 'km_startlisten_v2'), startlisteData);
           logInfo('✅ Gemini Startliste V2 gespeichert:', { data: docRef.id });
+          toast(erfolg('Startliste erzeugt', `${anzahlText(mappedStartliste.length, 'Starter', 'Starter')} sind eingeteilt und die Startliste ist gespeichert.`));
+        } else {
+          toast(fehler('Startliste nicht erzeugt', 'Die KI hat keine Startliste geliefert.', 'Bitte versuche es noch einmal.'));
         }
       } else {
         logError('Gemini Fehler:', result.error);
-        alert(uebersetzeGeminiFehler(result.error));
+        toast(fehler('Startliste nicht erzeugt', uebersetzeGeminiFehler(result.error)));
       }
     } catch (error) {
       const msg = getErrorMessage(error);
       logError('Fehler:', msg);
-      alert(uebersetzeGeminiFehler(msg));
+      toast(fehler('Startliste nicht erzeugt', uebersetzeGeminiFehler(msg)));
     } finally {
       setGeminiLoading(false);
     }
@@ -279,15 +286,15 @@ export function StartlistenToolV2Content() {
   function uebersetzeGeminiFehler(fehler: unknown): string {
     const text = String(fehler ?? '').toLowerCase();
     if (text.includes('429') || text.includes('quota') || text.includes('resource_exhausted')) {
-      return '⚠️ Tageslimit der KI erreicht\n\nDie automatische Startlisten-Erstellung (Google Gemini) ist für heute ausgeschöpft. Bitte morgen erneut versuchen.';
+      return 'Das Tageslimit der KI ist erreicht. Die automatische Startlisten-Erstellung geht heute nicht mehr. Bitte versuche es morgen noch einmal.';
     }
     if (text.includes('503') || text.includes('unavailable') || text.includes('overloaded') || text.includes('high demand')) {
-      return '⏳ KI-Dienst gerade überlastet\n\nGoogle Gemini ist momentan stark ausgelastet. Das ist vorübergehend – bitte in ein bis zwei Minuten erneut auf "Generieren" klicken.';
+      return 'Der KI-Dienst ist gerade überlastet. Das ist nur vorübergehend. Bitte klicke in ein bis zwei Minuten noch einmal auf "Generieren".';
     }
     if (text.includes('failed to fetch') || text.includes('network') || text.includes('timeout')) {
-      return '📡 Verbindungsproblem\n\nDie Anfrage an den KI-Dienst konnte nicht abgeschlossen werden. Bitte Internetverbindung prüfen und erneut versuchen.';
+      return 'Die Verbindung zum KI-Dienst hat nicht geklappt. Bitte prüfe deine Internetverbindung und versuche es noch einmal.';
     }
-    return '❌ Startliste konnte nicht automatisch erstellt werden\n\nBitte in Kürze erneut versuchen. Falls das Problem bestehen bleibt, den Support kontaktieren.';
+    return 'Die Startliste konnte nicht automatisch erstellt werden. Bitte versuche es gleich noch einmal. Wenn es wieder nicht klappt, melde dich beim Support.';
   }
 
   return (
@@ -807,6 +814,7 @@ export function StartlistenToolV2Content() {
                                 setGeminiResult({...geminiResult, startliste: updatedStartliste});
                               } catch (error) {
                                 logError('Drop Zone Fehler:', error);
+                                toast(fehler('Starter nicht verschoben', grundAus(error), 'Bitte versuche es noch einmal.'));
                               }
                             }}
                             className="h-4 transition-all duration-200 rounded bg-gray-200 border border-dashed border-gray-400 mb-2"
@@ -901,7 +909,7 @@ export function StartlistenToolV2Content() {
                                     
                                     if (freierStand && freierStand !== neuerStand) {
                                       setTimeout(() => {
-                                        alert(`✅ Automatisch auf Stand ${freierStand} verschoben!`);
+                                        toast(erfolg('Starter verschoben', `Der Starter steht jetzt auf Stand ${freierStand}.`));
                                       }, 100);
                                     }
                                   }
@@ -985,7 +993,7 @@ export function StartlistenToolV2Content() {
                                   // Zeige Benutzer-Feedback
                                   if (freierStand && freierStand !== starter.stand) {
                                     setTimeout(() => {
-                                      alert(`ℹ️ Stand automatisch geändert: ${starter.stand} → ${freierStand} (Konflikt vermieden)`);
+                                      toast(info('Stand geändert', `Der Starter wurde von Stand ${starter.stand} auf Stand ${freierStand} gesetzt, weil der erste Stand belegt war.`));
                                     }, 100);
                                   }
                                 } else {
@@ -1115,6 +1123,7 @@ export function StartlistenToolV2Content() {
                                   setGeminiResult({...geminiResult, startliste: updatedStartliste});
                                 } catch (error) {
                                   logError('End Drop Zone Fehler:', error);
+                                  toast(fehler('Starter nicht verschoben', grundAus(error), 'Bitte versuche es noch einmal.'));
                                 }
                               }}
                               className="h-4 transition-all duration-200 rounded mt-2 bg-gray-200 border border-dashed border-gray-400"
@@ -1240,7 +1249,9 @@ export function StartlistenToolV2Content() {
                     setGeminiResult({...geminiResult, startliste: optimierteStartliste});
                     
                     if (konflikte.length > 0) {
-                      alert(`✅ ${konflikte.length} Starter automatisch verschoben:\n\n${konflikte.join('\n')}`);
+                      toast(erfolg('Starter verschoben', `${anzahlText(konflikte.length, 'Starter wurde', 'Starter wurden')} automatisch verschoben: ${konflikte.join('; ')}`));
+                    } else {
+                      toast(info('Nichts verschoben', 'Es gab keine Überschneidungen.'));
                     }
                   }}
                 >
@@ -1278,9 +1289,9 @@ export function StartlistenToolV2Content() {
                     });
                     
                     if (empfehlungen.length > 0) {
-                      alert(`💡 Verbesserungsvorschläge:\n\n${empfehlungen.join('\n')}\n\n➡️ Nutze 'Smart-Verschiebung' für automatische Lösung!`);
+                      toast(info('Vorschläge für bessere Verteilung', `${empfehlungen.join(' ')} Mit "Smart-Verschiebung" löst du das automatisch.`));
                     } else {
-                      alert('🎉 Perfekte Verteilung! Keine Verbesserungen nötig.');
+                      toast(erfolg('Verteilung passt', 'Es sind keine Verbesserungen nötig.'));
                     }
                   }}
                 >
@@ -1616,9 +1627,13 @@ export function StartlistenToolV2Content() {
                       
                       const veranstaltungsDatum = datum ? new Date(datum).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
                       const fileName = `Startliste_KM_${veranstaltungsDatum}.pdf`;
-                      void speicherePdf(doc, fileName);
+                      void speicherePdf(doc, fileName).then(
+                        () => toast(erfolg('PDF erstellt', `Die Startliste ist als ${fileName} gespeichert.`)),
+                        (err) => toast(fehler('PDF nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))
+                      );
                     } catch (error) {
                       logError('PDF-Export Fehler:', error);
+                      toast(fehler('PDF nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
                     }
                   }}
                 >
@@ -1659,7 +1674,7 @@ export function StartlistenToolV2Content() {
                       }
                     } catch (error) {
                       logError('Fehler beim Suchen existierender Startliste:', error);
-                      alert('❌ Vorhandene Startlisten konnten nicht geprüft werden. Es wurde nichts gespeichert. Bitte Verbindung prüfen und erneut versuchen.');
+                      toast(fehler('Nicht gespeichert', 'Vorhandene Startlisten konnten nicht geprüft werden. Es wurde nichts gespeichert.', 'Bitte prüfe die Verbindung und versuche es noch einmal.'));
                       return;
                     }
                     const startlisteData = {
@@ -1702,18 +1717,18 @@ export function StartlistenToolV2Content() {
                           aktualisiert: new Date()
                         });
                         
-                        alert(`✅ Startliste aktualisiert! (${geminiResult.startliste.length} Starter)`);
+                        toast(erfolg('Startliste aktualisiert', `Die vorhandene Startliste mit ${anzahlText(geminiResult.startliste.length, 'Starter', 'Starter')} wurde ersetzt.`));
                       } else {
                         // Erstelle neue Startliste
                         const { addDoc, collection } = await import('firebase/firestore');
                         const { db } = await import('@/lib/firebase/config');
                         
                         await addDoc(collection(db, 'km_startlisten_v2'), startlisteData);
-                        alert(`✅ Neue Startliste gespeichert! (${geminiResult.startliste.length} Starter)`);
+                        toast(erfolg('Startliste gespeichert', `Neue Startliste mit ${anzahlText(geminiResult.startliste.length, 'Starter', 'Starter')} ist gespeichert.`));
                       }
                     } catch (error) {
                       logError('Fehler beim Speichern:', error);
-                      alert('❌ Fehler beim Speichern!');
+                      toast(fehler('Nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
                     }
                   }}
                 >

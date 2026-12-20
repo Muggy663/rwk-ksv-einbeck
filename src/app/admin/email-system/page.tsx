@@ -18,6 +18,7 @@ import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import Link from 'next/link';
 import { authFetch } from '@/lib/auth/authFetch';
 
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 interface EmailContact {
   id: string;
   name: string;
@@ -173,11 +174,7 @@ export default function EmailSystemPage() {
       setContacts(loadedContacts.sort((a, b) => a.name.localeCompare(b.name)));
     } catch (error) {
       logError('Fehler beim Laden der Kontakte:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Kontakte konnten nicht geladen werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Kontakte nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
     }
   };
 
@@ -300,11 +297,7 @@ export default function EmailSystemPage() {
 
   const handleSendEmail = async () => {
     if (!emailData.subject || !emailData.message) {
-      toast({
-        title: 'Fehler',
-        description: 'Betreff und Nachricht sind erforderlich.',
-        variant: 'destructive'
-      });
+      toast(fehler('E-Mail nicht gesendet', 'Betreff und Nachricht fehlen.', 'Bitte fülle beide Felder aus.'));
       return;
     }
 
@@ -328,11 +321,7 @@ export default function EmailSystemPage() {
     );
 
     if (recipients.length === 0) {
-      toast({
-        title: 'Fehler',
-        description: 'Keine Empfänger ausgewählt.',
-        variant: 'destructive'
-      });
+      toast(fehler('E-Mail nicht gesendet', 'Es ist kein Empfänger ausgewählt.', 'Wähle eine Gruppe oder einzelne Kontakte aus.'));
       return;
     }
 
@@ -359,10 +348,7 @@ export default function EmailSystemPage() {
       const result = await response.json();
 
       if (result.success) {
-        toast({
-          title: 'E-Mail gesendet',
-          description: result.message,
-        });
+        toast(erfolg('E-Mail gesendet', result.message || `Die E-Mail wurde an ${anzahlText(recipients.length, 'Empfänger', 'Empfänger')} verschickt.`));
 
         // Form zurücksetzen
         setEmailData({
@@ -373,20 +359,12 @@ export default function EmailSystemPage() {
           attachments: []
         });
       } else {
-        toast({
-          title: 'E-Mail-Versand fehlgeschlagen',
-          description: result.message,
-          variant: 'destructive'
-        });
+        toast(fehler('E-Mail nicht gesendet', grundAus(result?.message ?? result, 'Der Versand hat nicht geklappt.'), 'Bitte prüfe die Empfänger und versuche es noch einmal.'));
       }
 
     } catch (error: any) {
       const errorMessage = error?.message || 'E-Mail konnte nicht versendet werden.';
-      toast({
-        title: 'Fehler beim E-Mail-Versand',
-        description: errorMessage,
-        variant: 'destructive'
-      });
+      toast(fehler('E-Mail nicht gesendet', errorMessage, 'Bitte versuche es noch einmal.'));
     } finally {
       setIsLoading(false);
     }
@@ -394,11 +372,7 @@ export default function EmailSystemPage() {
 
   const addNewContact = async () => {
     if (!newContact.name || !newContact.email) {
-      toast({
-        title: 'Fehler',
-        description: 'Name und E-Mail sind erforderlich.',
-        variant: 'destructive'
-      });
+      toast(fehler('Kontakt nicht angelegt', 'Name oder E-Mail fehlt.', 'Bitte fülle beide Felder aus.'));
       return;
     }
 
@@ -411,20 +385,13 @@ export default function EmailSystemPage() {
         createdAt: new Date()
       });
 
-      toast({
-        title: 'Kontakt hinzugefügt',
-        description: `${newContact.name} wurde hinzugefügt.`
-      });
+      toast(erfolg('Kontakt angelegt', `${newContact.name} (${newContact.email}) wurde zur Liste hinzugefügt.`));
 
       setNewContact({ name: '', email: '', groups: [] });
       loadContacts();
     } catch (error) {
       logError('Fehler beim Hinzufügen des Kontakts:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Kontakt konnte nicht hinzugefügt werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Kontakt nicht angelegt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
@@ -452,49 +419,34 @@ export default function EmailSystemPage() {
         updatedAt: new Date()
       });
       
-      toast({
-        title: 'Kontakt aktualisiert',
-        description: `${editContact.name} wurde aktualisiert.`
-      });
+      toast(erfolg('Kontakt gespeichert', `Die Änderungen an ${editContact.name} sind gespeichert.`));
       
       setEditingContact(null);
       loadContacts();
     } catch (error) {
-      toast({
-        title: 'Fehler',
-        description: 'Kontakt konnte nicht aktualisiert werden.',
-        variant: 'destructive'
-      });
+      logError('Fehler beim Aktualisieren des Kontakts:', error);
+      toast(fehler('Kontakt nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 
   const deleteContact = async (emailDocId: string) => {
     if (!emailDocId) {
-      toast({
-        title: 'Fehler',
-        description: 'Nur manuell hinzugefügte Kontakte können gelöscht werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Kontakt nicht gelöscht', 'Nur Kontakte, die du selbst hinzugefügt hast, kannst du löschen.'));
       return;
     }
     
     if (!confirm('Aus „Meine Liste" entfernen?')) return;
     
     try {
+      const geloeschterName = contacts.find(k => k.emailDocId === emailDocId)?.name;
       await deleteDoc(doc(db, 'email_contacts', emailDocId));
       
-      toast({
-        title: 'Kontakt gelöscht',
-        description: 'Kontakt wurde erfolgreich gelöscht.'
-      });
+      toast(erfolg('Kontakt gelöscht', `${geloeschterName ?? 'Der Kontakt'} wurde aus deiner Liste entfernt.`));
       
       loadContacts();
     } catch (error) {
-      toast({
-        title: 'Fehler',
-        description: 'Kontakt konnte nicht gelöscht werden.',
-        variant: 'destructive'
-      });
+      logError('Fehler beim Löschen des Kontakts:', error);
+      toast(fehler('Kontakt nicht gelöscht', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 

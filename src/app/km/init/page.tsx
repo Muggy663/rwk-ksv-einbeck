@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useKMAuth } from '@/hooks/useKMAuth';
 import Link from 'next/link';
@@ -36,15 +37,12 @@ export default function KMInit() {
       });
       const result = await response.json();
       if (result.success) {
-        toast({
-          title: 'Fertig',
-          description: `${result.aktualisiert} Meldungen aktualisiert (${result.geprueft} geprüft, ${result.uebersprungen} übersprungen).`
-        });
+        toast(erfolg('Altersklassen ergänzt', `${anzahlText(result.aktualisiert, 'Meldung', 'Meldungen')} aktualisiert (${result.geprueft} geprüft, ${result.uebersprungen} übersprungen).`));
       } else {
-        toast({ title: 'Fehler', description: result.error || 'Migration fehlgeschlagen', variant: 'destructive' });
+        toast(fehler('Altersklassen nicht ergänzt', grundAus(result, 'Die Berechnung ist fehlgeschlagen.'), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
+      toast(fehler('Altersklassen nicht ergänzt', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setBackfillLoading(false);
     }
@@ -60,12 +58,12 @@ export default function KMInit() {
       const result = await response.json();
       if (result.success) {
         setInitStates(prev => ({ ...prev, wettkampfklassen: true }));
-        toast({ title: 'Erfolg', description: 'Wettkampfklassen für 2026 initialisiert' });
+        toast(erfolg('Wettkampfklassen angelegt', 'Die Wettkampfklassen sind eingerichtet.'));
       } else {
-        toast({ title: 'Fehler', description: result.error, variant: 'destructive' });
+        toast(fehler('Wettkampfklassen nicht angelegt', grundAus(result), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Initialisierung fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Wettkampfklassen nicht angelegt', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setLoading(prev => ({ ...prev, wettkampfklassen: false }));
     }
@@ -81,12 +79,12 @@ export default function KMInit() {
       const result = await response.json();
       if (result.success) {
         setInitStates(prev => ({ ...prev, disziplinen: true }));
-        toast({ title: 'Erfolg', description: 'Disziplinen für 2026 initialisiert' });
+        toast(erfolg('Disziplinen angelegt', 'Die Disziplinen sind eingerichtet.'));
       } else {
-        toast({ title: 'Fehler', description: result.error, variant: 'destructive' });
+        toast(fehler('Disziplinen nicht angelegt', grundAus(result), 'Bitte versuche es noch einmal.'));
       }
     } catch (error) {
-      toast({ title: 'Fehler', description: 'Initialisierung fehlgeschlagen', variant: 'destructive' });
+      toast(fehler('Disziplinen nicht angelegt', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
     } finally {
       setLoading(prev => ({ ...prev, disziplinen: false }));
     }
@@ -128,7 +126,7 @@ export default function KMInit() {
         <div>
           <h1 className="text-3xl font-bold text-primary">⚙️ KM-System Initialisierung</h1>
           <p className="text-muted-foreground">
-            Einmalige Einrichtung der Wettkampfklassen und Disziplinen für 2026
+            Einmalige Einrichtung der Wettkampfklassen und Disziplinen
           </p>
         </div>
       </div>
@@ -137,7 +135,7 @@ export default function KMInit() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              Wettkampfklassen 2026
+              Wettkampfklassen
               {initStates.wettkampfklassen && <Badge variant="default">✓ Initialisiert</Badge>}
             </CardTitle>
             <CardDescription>
@@ -164,9 +162,15 @@ export default function KMInit() {
                 </Button>
                 <Button 
                   onClick={async () => {
-                    const response = await authFetch('/api/km/wettkampfklassen/cleanup', { method: 'POST' });
-                    const result = await response.json();
-                    toast({ title: result.success ? 'Erfolg' : 'Fehler', description: result.message });
+                    try {
+                      const response = await authFetch('/api/km/wettkampfklassen/cleanup', { method: 'POST' });
+                      const result = await response.json();
+                      toast(result.success
+                        ? erfolg('Doppelte gelöscht', result.message || 'Doppelte Wettkampfklassen sind entfernt.')
+                        : fehler('Doppelte nicht gelöscht', grundAus(result.message ? { message: result.message } : result), 'Bitte versuche es noch einmal.'));
+                    } catch (error) {
+                      toast(fehler('Doppelte nicht gelöscht', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
+                    }
                   }}
                   variant="outline"
                   size="sm"
@@ -182,7 +186,7 @@ export default function KMInit() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              Disziplinen 2026
+              Disziplinen
               {initStates.disziplinen && <Badge variant="default">✓ Initialisiert</Badge>}
             </CardTitle>
             <CardDescription>
@@ -209,9 +213,15 @@ export default function KMInit() {
                 </Button>
                 <Button 
                   onClick={async () => {
-                    const response = await authFetch('/api/km/disziplinen/cleanup', { method: 'POST' });
-                    const result = await response.json();
-                    toast({ title: result.success ? 'Erfolg' : 'Fehler', description: result.message });
+                    try {
+                      const response = await authFetch('/api/km/disziplinen/cleanup', { method: 'POST' });
+                      const result = await response.json();
+                      toast(result.success
+                        ? erfolg('Doppelte gelöscht', result.message || 'Doppelte Disziplinen sind entfernt.')
+                        : fehler('Doppelte nicht gelöscht', grundAus(result.message ? { message: result.message } : result), 'Bitte versuche es noch einmal.'));
+                    } catch (error) {
+                      toast(fehler('Doppelte nicht gelöscht', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
+                    }
                   }}
                   variant="outline"
                   size="sm"
@@ -227,13 +237,11 @@ export default function KMInit() {
                         headers: { 'Content-Type': 'application/json' }
                       });
                       const result = await response.json();
-                      toast({ 
-                        title: result.success ? 'Erfolg' : 'Fehler', 
-                        description: result.message || result.error,
-                        variant: result.success ? 'default' : 'destructive'
-                      });
+                      toast(result.success
+                        ? erfolg('Blasrohr angelegt', result.message || 'Die Disziplin Blasrohr ist angelegt.')
+                        : fehler('Blasrohr nicht angelegt', grundAus(result.message ? { message: result.message } : result), 'Bitte versuche es noch einmal.'));
                     } catch (error) {
-                      toast({ title: 'Fehler', description: 'Netzwerkfehler', variant: 'destructive' });
+                      toast(fehler('Blasrohr nicht angelegt', grundAus(error, 'Keine Verbindung zum Server.'), 'Bitte versuche es noch einmal.'));
                     }
                   }}
                   variant="default"

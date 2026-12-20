@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FileText, Calculator } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
 
 import Link from 'next/link';
 import { useKMAuth } from '@/hooks/useKMAuth';
@@ -51,6 +52,7 @@ export default function StartgebührenPage() {
         }
       } catch (error) {
         logError('Fehler beim Laden der Saisons:', error);
+      toast(fehlerMeldung('Saisons nicht geladen', grundAus(error), 'Bitte lade die Seite neu.'));
       }
     };
     loadSaisons();
@@ -231,15 +233,14 @@ export default function StartgebührenPage() {
       XLSX.utils.book_append_sheet(workbook, detailSheet, 'Detail nach Disziplinen');
       
       const fileName = `Startgebuehren_KM_${saisons.find(s => s.id === selectedSaison)?.name || selectedSaison}.xlsx`;
-      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName);
-      
-      toast({ 
-        title: 'Excel erstellt', 
-        description: `${fileName} wurde heruntergeladen. ${startgebühren.reduce((sum, sg) => sum + sg.gesamt, 0)} Starter insgesamt.` 
-      });
+      const starterGesamt = startgebühren.reduce((sum, sg) => sum + sg.gesamt, 0);
+      void speichereExcel(XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }), fileName).then(
+        () => toast(erfolg('Excel erstellt', `${fileName} wurde erstellt (${starterGesamt} Starter insgesamt). Auf dem iPhone bitte im Teilen-Menü speichern.`)),
+        (err) => toast(fehlerMeldung('Excel nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))
+      );
     } catch (error) {
       logError('Excel-Export Fehler:', error);
-      toast({ title: 'Fehler', description: 'Excel-Datei konnte nicht erstellt werden.', variant: 'destructive' });
+      toast(fehlerMeldung('Excel nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
     }
   };
 

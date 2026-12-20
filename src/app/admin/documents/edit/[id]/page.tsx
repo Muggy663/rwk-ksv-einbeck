@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DocumentForm } from '../../DocumentForm';
 import { DocumentFormData, Document, getDocumentById, updateDocument } from '@/lib/services/document-service';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus } from '@/lib/ui/rueckmeldung';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
@@ -66,21 +67,14 @@ export default function EditDocumentPage({ params }: EditDocumentPageProps) {
       const updatedDocument = await updateDocument(id, data);
       
       if (updatedDocument) {
-        toast({
-          title: 'Erfolg',
-          description: 'Dokument wurde erfolgreich aktualisiert.'
-        });
+        toast(erfolg('Dokument gespeichert', `${data.title} wurde geändert.`));
         router.push('/admin/documents');
       } else {
         throw new Error('Aktualisierung fehlgeschlagen');
       }
     } catch (error) {
       logError('Fehler beim Aktualisieren des Dokuments:', error);
-      toast({
-        title: 'Fehler',
-        description: 'Das Dokument konnte nicht aktualisiert werden.',
-        variant: 'destructive'
-      });
+      toast(fehler('Dokument nicht gespeichert', grundAus(error), 'Bitte versuche es noch einmal.'));
     } finally {
       setIsSubmitting(false);
     }

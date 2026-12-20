@@ -19,6 +19,7 @@ import type { Season, League, Team, Shooter, PendingScoreEntry, ScoreEntry } fro
 import { getLeagueShotConfig } from '@/lib/utils/league-shot-config';
 import { useAuth } from '@/hooks/use-auth';
 import { useToast } from '@/hooks/use-toast';
+import { erfolg, fehler, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 import { db } from '@/lib/firebase/config';
 import Link from 'next/link';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
@@ -714,7 +715,7 @@ export default function SharedResultsPage({
     };
     
     setPendingScores(prev => [...prev, newEntry]);
-    toast({ title: "Ergebnis hinzugefügt" });
+    toast(erfolg('Zur Liste hinzugefügt', `${shooter.name}: ${scoreVal} Ringe, Durchgang ${parsedRound}. Noch nicht gespeichert, das geht unten mit „Ergebnisse speichern“.`));
     
     // UI-State komplett zurücksetzen
     setSelectedShooterId('');
@@ -727,8 +728,9 @@ export default function SharedResultsPage({
   };
 
   const handleRemoveFromList = (tempId: string) => {
+    const entfernt = pendingScores.find(p => p.tempId === tempId);
     setPendingScores(prev => prev.filter(p => p.tempId !== tempId));
-    toast({ title: "Eintrag entfernt", variant: "destructive" });
+    toast(erfolg('Aus der Liste entfernt', entfernt ? `${entfernt.shooterName} (Durchgang ${entfernt.durchgang}) steht nicht mehr in der Liste.` : 'Der Eintrag steht nicht mehr in der Liste.'));
   };
 
   const handleSendHandzettelOnly = async () => {
@@ -1007,7 +1009,7 @@ export default function SharedResultsPage({
       setIsSubmittingScores(false);
       toast({
         title: "✅ Ergebnisse gespeichert!",
-        description: `${gespeichert.length} Ergebnisse erfolgreich übertragen.`,
+        description: `${anzahlText(gespeichert.length, 'Ergebnis', 'Ergebnisse')} erfolgreich übertragen.`,
         className: "border-green-500 bg-green-50"
       });
 
@@ -1086,11 +1088,13 @@ export default function SharedResultsPage({
               if (!emailResponse.ok) {
                 const errorText = await emailResponse.text();
                 logWarn('E-Mail-Benachrichtigung fehlgeschlagen:', errorText);
+                toast(fehler('Benachrichtigung nicht gesendet', 'Deine Ergebnisse sind gespeichert, aber die E-Mail an den RWK-Leiter ist nicht rausgegangen.', 'Du musst nichts nachtragen.'));
               } else {
                 logInfo(`E-Mail-Benachrichtigung gesendet: ${teamName} - DG ${entry.durchgang}`);
               }
             } catch (emailError) {
               logError('E-Mail-Benachrichtigung Fehler:', emailError);
+              toast(fehler('Benachrichtigung nicht gesendet', 'Deine Ergebnisse sind gespeichert, aber die E-Mail an den RWK-Leiter ist nicht rausgegangen.', 'Du musst nichts nachtragen.'));
             }
           } catch (updateError) {
             logWarn('League update failed:', updateError instanceof Error ? updateError.message : String(updateError));
@@ -1630,12 +1634,18 @@ export default function SharedResultsPage({
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => {
                 const blob = new Blob([archivAlsText(archiv)], { type: 'text/plain;charset=utf-8' });
-                void browserDownload(blob, 'nicht-gespeicherte-ergebnisse.txt', 'text/plain');
+                browserDownload(blob, 'nicht-gespeicherte-ergebnisse.txt', 'text/plain')
+                  .then(() => toast(erfolg('Datei erstellt', 'Die nicht gespeicherten Ergebnisse sind als Datei „nicht-gespeicherte-ergebnisse.txt“ gesichert.')))
+                  .catch((err) => {
+                    if (err && (err as { name?: string }).name === 'AbortError') return;
+                    toast(fehler('Datei nicht erstellt', grundAus(err, 'Die Datei konnte nicht gespeichert werden.'), 'Bitte versuche es noch einmal.'));
+                  });
               }}>Als Datei sichern</Button>
               <Button variant="ghost" onClick={() => {
                 if (!window.confirm('Die gesicherten Ergebnisse endgültig von diesem Gerät löschen?')) return;
                 loescheArchivierteZwischenliste(user.uid);
                 setArchiv([]);
+                toast(erfolg('Gesicherte Ergebnisse gelöscht', 'Die nicht gespeicherten Ergebnisse sind von diesem Gerät entfernt.'));
               }}>Verwerfen</Button>
             </div>
           </CardContent>
