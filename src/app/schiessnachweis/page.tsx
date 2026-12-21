@@ -392,9 +392,9 @@ export default function SchießnachweisPage() {
           <p>
             Die App ist kostenlos.{' '}
             <a href="https://paypal.me/marcelbuenger1989" target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
-              Spende per PayPal
-            </a>{' '}
-            für die Infrastruktur ist freiwillig.
+              Spendier mir eine Dose Diabolos per PayPal 🎯
+            </a>
+            . Kaffee lieber nicht, Koffein macht Schützen laut Studien eher schlechter. Freiwillig, hilft aber bei den Kosten für die Infrastruktur.
           </p>
         </CardContent>
       </Card>
