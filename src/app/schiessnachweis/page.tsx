@@ -376,6 +376,20 @@ export default function SchießnachweisPage() {
         ))}
       </div>
 
+      {/* Spenden-Hinweis: bewusst weiter oben, auf dem Handy scrollt sonst niemand bis ans Ende */}
+      <Card className="mb-6 border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20">
+        <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-muted-foreground">
+            Die App ist kostenlos. Wenn sie dir hilft: Spendier mir eine Dose Diabolos. Kaffee lieber nicht, Koffein macht Schützen laut Studien eher schlechter. Freiwillig, hilft aber bei den Kosten für die Infrastruktur.
+          </p>
+          <Button asChild variant="outline" className="h-11 shrink-0">
+            <a href="https://paypal.me/marcelbuenger1989" target="_blank" rel="noopener noreferrer">
+              Dose Diabolos spendieren 🎯
+            </a>
+          </Button>
+        </CardContent>
+      </Card>
+
       {statistik && !keineEinträge && <LetzteEinträgeCard ladeNr={ladeNr} />}
 
       <Card className="mb-6">
@@ -389,13 +403,6 @@ export default function SchießnachweisPage() {
               <Link href="/vereinszugang"><Trophy className="h-4 w-4 mr-2" />Vereinszugang (RWK/KM) beantragen</Link>
             </Button>
           </div>
-          <p>
-            Die App ist kostenlos.{' '}
-            <a href="https://paypal.me/marcelbuenger1989" target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
-              Spendier mir eine Dose Diabolos per PayPal 🎯
-            </a>
-            . Kaffee lieber nicht, Koffein macht Schützen laut Studien eher schlechter. Freiwillig, hilft aber bei den Kosten für die Infrastruktur.
-          </p>
         </CardContent>
       </Card>
 
