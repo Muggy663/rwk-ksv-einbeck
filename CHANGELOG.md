@@ -4,6 +4,13 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.1_w (20.12.2026)
+
+- **Senioren VI in den Auflage-Mannschaften**: Bei Luftgewehr Auflage und Luftpistole Auflage bilden Senioren III bis VI (männlich und weiblich) eine gemeinsame Mannschaftsgruppe („Senioren III-VI gemischt“). Bisher endete sie bei Senioren V, Senioren VI blieben ohne Mannschaft
+- **Spenden-Hinweis im Schießnachweis weiter oben**: Er steht jetzt in einer eigenen Karte direkt unter den Kacheln (vorher ganz unten, wo auf dem Handy kaum jemand hinscrollt). Der Hinweis lautet „Spendier mir eine Dose Diabolos“ statt Kaffee, denn Koffein macht Schützen laut Studien eher schlechter
+
+---
+
 ## Version 3.5.0_w (20.12.2026)
 
 Großes Update für die Kreismeisterschaft (KM), die Mitgliederverwaltung und die Rückmeldungen in der ganzen App.
@@ -22,7 +29,6 @@ Großes Update für die Kreismeisterschaft (KM), die Mitgliederverwaltung und di
 - **Nach dem Meldeschluss** ändert nur noch die KM-Orga Mannschaften. Dazu gibt es einen gelben Hinweis, und die Knöpfe sind gesperrt. Sportleiter sehen nur aktive Saisons
 - **Noch ohne Mannschaft**: neue Liste mit Grund (Gruppe zu klein, keine Mannschaftswertung, keine Regel). Schützen ohne Meldung oder ohne Datensatz stehen rot in der Mannschaft und lassen sich entfernen
 - **Meldung löschen**: Steht der Schütze noch in einer Mannschaft, fragt die App nach und entfernt ihn auf Wunsch gleich dort mit. Vorher blieb er als „Geist“ in der Mannschaft
-- **Senioren VI in den Auflage-Mannschaften**: Bei Luftgewehr Auflage und Luftpistole Auflage bilden Senioren III bis VI (männlich und weiblich) eine gemeinsame Mannschaftsgruppe („Senioren III-VI gemischt“). Bisher endete sie bei Senioren V, Senioren VI blieben ohne Mannschaft
 - Klarere Texte: „KI“ gibt es nicht mehr, die Anleitung beschreibt das echte Verhalten, bei Ladefehlern erscheint „Erneut versuchen“ statt „Noch keine Mannschaften“
 - **KM-Orga/Admin: „Mannschaften verwalten“** kann jetzt bearbeiten, fest setzen, löschen und neue Mannschaften für jeden Verein anlegen (vorher nur Anzeige)
 
