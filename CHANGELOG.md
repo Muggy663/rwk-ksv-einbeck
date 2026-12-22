@@ -4,6 +4,10 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.2_w (20.12.2026)
+- **KM-Übersicht nach Disziplin sortiert**: Die Meldungen stehen jetzt nach Disziplin geordnet (nach SpO-Nummer, z. B. 1.10, 1.11, 2.10, 12.10), innerhalb einer Disziplin nach Nachname und Vorname. Die Statistik „Meldungen nach Disziplinen" hat dieselbe Reihenfolge
+- **Mannschaften bei Schnellfeuer-, Sport- und Standardpistole**: Olympische Schnellfeuerpistole (2.30), KK-Sportpistole (2.40) und Standardpistole (2.60) bilden jetzt je eine Mannschaftsgruppe „Herren I-V" und „Damen I-V" (vorher ohne Herren V und Damen V, bei 2.30 und 2.60 gemischt). Bereits gebildete Mannschaften dieser Disziplinen sollte der Sportleiter vor Meldeschluss neu generieren
+---
 ## Version 3.5.1_w (20.12.2026)
 
 - **Senioren VI in den Auflage-Mannschaften**: Bei Luftgewehr Auflage und Luftpistole Auflage bilden Senioren III bis VI (männlich und weiblich) eine gemeinsame Mannschaftsgruppe („Senioren III-VI gemischt“). Bisher endete sie bei Senioren V, Senioren VI blieben ohne Mannschaft
