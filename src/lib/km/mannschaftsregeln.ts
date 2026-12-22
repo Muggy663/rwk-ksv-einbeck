@@ -25,6 +25,17 @@ export function normalisiereKlassenname(name: string): string {
   return n;
 }
 
+/**
+ * Früher hieß die Gruppe "Senioren III-V gemischt" (Senioren VI fehlte). Bestehende Mannschaften tragen
+ * noch den alten Namen: Für Vergleiche wird er auf den heutigen Namen abgebildet.
+ */
+const FRUEHERE_GRUPPENNAMEN: Record<string, string> = {
+  'Senioren III-V gemischt': 'Senioren III-VI gemischt',
+};
+export function kanonischerGruppenname(name: string): string {
+  return FRUEHERE_GRUPPENNAMEN[name] ?? name;
+}
+
 export function ermittleRegelGruppe(
   spoNummer: string,
   einzelklasse: string,

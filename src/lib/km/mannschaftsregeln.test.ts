@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ermittleRegelGruppe, normalisiereKlassenname } from './mannschaftsregeln';
+import { ermittleRegelGruppe, normalisiereKlassenname, kanonischerGruppenname } from './mannschaftsregeln';
 
 describe('normalisiereKlassenname', () => {
   it('wandelt Kurzformen in die Klassennamen um', () => {
@@ -40,5 +40,19 @@ describe('ermittleRegelGruppe', () => {
   });
   it('Disziplin ohne Regeln liefert keineRegel', () => {
     expect(ermittleRegelGruppe('1.41', 'Herren I')).toEqual({ art: 'keineRegel' });
+  });
+});
+
+describe('Senioren VI in den Auflage-Mannschaften', () => {
+  it.each(['1.11', '2.11'])('%s: Senioren III bis VI (männlich und weiblich) bilden eine Gruppe', (spo) => {
+    const klassen = ['Senioren III männl.', 'Senioren III weibl.', 'Senioren IV männl.', 'Senioren V weibl.', 'Senioren VI männl.', 'Senioren VI weibl.'];
+    for (const k of klassen) expect(ermittleRegelGruppe(spo, k)).toEqual({ art: 'gruppe', name: 'Senioren III-VI gemischt' });
+  });
+  it('Senioren VI gehört nicht zu Senioren I-II', () => {
+    expect(ermittleRegelGruppe('1.11', 'Senioren VI männl.')).not.toEqual(ermittleRegelGruppe('1.11', 'Senioren II männl.'));
+  });
+  it('der frühere Gruppenname wird auf den heutigen abgebildet', () => {
+    expect(kanonischerGruppenname('Senioren III-V gemischt')).toBe('Senioren III-VI gemischt');
+    expect(kanonischerGruppenname('Senioren I-II gemischt')).toBe('Senioren I-II gemischt');
   });
 });

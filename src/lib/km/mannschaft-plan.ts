@@ -3,7 +3,7 @@
 // Die Route lädt die Daten, ruft erstellePlan auf und schreibt (nur beim Anwenden) das Ergebnis.
 // Vorschau und Anwenden liefern denselben Plan, weil alles deterministisch ist.
 import { getShooterClubId, ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
-import { ermittleRegelGruppe, type RegelErgebnis } from './mannschaftsregeln';
+import { ermittleRegelGruppe, type RegelErgebnis, kanonischerGruppenname } from './mannschaftsregeln';
 import { MANNSCHAFT_MAX_SCHUETZEN } from './mannschaft-bearbeiten';
 
 export interface PlanMeldung {
@@ -380,7 +380,7 @@ export function erstellePlan(e: PlanEingabe): Plan {
       plan.ersetzt.push({ teamId: t.id, name: t.name || t.id, schuetzen: schuetzenNamen(t.schuetzenIds) });
       // Wird ersetzt, obwohl für die Gruppe der Mannschaft kein neues Team entsteht? Dann hinweisen.
       const gruppeAlt = t.wettkampfklassen?.[0];
-      if (gruppeAlt && !plan.neueTeams.some(n => `${n.vereinId}__${n.disziplinId}` === vd && n.gruppe === gruppeAlt)) {
+      if (gruppeAlt && !plan.neueTeams.some(n => `${n.vereinId}__${n.disziplinId}` === vd && n.gruppe === kanonischerGruppenname(gruppeAlt))) {
         plan.warnungen.push(`Die Mannschaft "${t.name || t.id}" wird ersetzt, obwohl für ihre Gruppe (${gruppeAlt}) keine neue Mannschaft entsteht. Bitte die Vorschau genau ansehen.`);
       }
     } else if (vereinDisziplinMitMeldung.has(vd) && !datenLuecke.has(vd)) {

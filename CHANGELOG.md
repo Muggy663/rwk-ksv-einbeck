@@ -22,6 +22,7 @@ Großes Update für die Kreismeisterschaft (KM), die Mitgliederverwaltung und di
 - **Nach dem Meldeschluss** ändert nur noch die KM-Orga Mannschaften. Dazu gibt es einen gelben Hinweis, und die Knöpfe sind gesperrt. Sportleiter sehen nur aktive Saisons
 - **Noch ohne Mannschaft**: neue Liste mit Grund (Gruppe zu klein, keine Mannschaftswertung, keine Regel). Schützen ohne Meldung oder ohne Datensatz stehen rot in der Mannschaft und lassen sich entfernen
 - **Meldung löschen**: Steht der Schütze noch in einer Mannschaft, fragt die App nach und entfernt ihn auf Wunsch gleich dort mit. Vorher blieb er als „Geist“ in der Mannschaft
+- **Senioren VI in den Auflage-Mannschaften**: Bei Luftgewehr Auflage und Luftpistole Auflage bilden Senioren III bis VI (männlich und weiblich) eine gemeinsame Mannschaftsgruppe („Senioren III-VI gemischt“). Bisher endete sie bei Senioren V, Senioren VI blieben ohne Mannschaft
 - Klarere Texte: „KI“ gibt es nicht mehr, die Anleitung beschreibt das echte Verhalten, bei Ladefehlern erscheint „Erneut versuchen“ statt „Noch keine Mannschaften“
 - **KM-Orga/Admin: „Mannschaften verwalten“** kann jetzt bearbeiten, fest setzen, löschen und neue Mannschaften für jeden Verein anlegen (vorher nur Anzeige)
 

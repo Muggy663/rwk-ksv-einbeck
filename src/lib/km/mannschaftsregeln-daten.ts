@@ -149,9 +149,9 @@ export const mannschaftsregeln: Record<string, MannschaftsRegelDisziplin> = {
           regel: "Senioren I und II (männlich/weiblich) dürfen zusammen"
         },
         {
-          name: "Senioren III-V gemischt",
-          erlaubteKlassen: ["Senioren III männl.", "Senioren III weibl.", "Senioren IV männl.", "Senioren IV weibl.", "Senioren V männl.", "Senioren V weibl."],
-          regel: "Senioren III-V (männlich/weiblich) dürfen zusammen"
+          name: "Senioren III-VI gemischt",
+          erlaubteKlassen: ["Senioren III männl.", "Senioren III weibl.", "Senioren IV männl.", "Senioren IV weibl.", "Senioren V männl.", "Senioren V weibl.", "Senioren VI männl.", "Senioren VI weibl."],
+          regel: "Senioren III-VI (männlich/weiblich) dürfen zusammen"
         }
       ]
     },
@@ -236,9 +236,9 @@ export const mannschaftsregeln: Record<string, MannschaftsRegelDisziplin> = {
           regel: "Senioren I und II (männlich/weiblich) dürfen zusammen"
         },
         {
-          name: "Senioren III-V gemischt",
-          erlaubteKlassen: ["Senioren III männl.", "Senioren III weibl.", "Senioren IV männl.", "Senioren IV weibl.", "Senioren V männl.", "Senioren V weibl."],
-          regel: "Senioren III-V (männlich/weiblich) dürfen zusammen"
+          name: "Senioren III-VI gemischt",
+          erlaubteKlassen: ["Senioren III männl.", "Senioren III weibl.", "Senioren IV männl.", "Senioren IV weibl.", "Senioren V männl.", "Senioren V weibl.", "Senioren VI männl.", "Senioren VI weibl."],
+          regel: "Senioren III-VI (männlich/weiblich) dürfen zusammen"
         }
       ]
     },
