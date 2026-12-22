@@ -219,6 +219,29 @@ export default function KMUebersicht() {
     );
   }
 
+  // Sortierung: Disziplin (SPO-Nummer numerisch, dann Name), danach Schütze (Nachname, Vorname)
+  const vergleicheDisziplin = (a: any, b: any): number => {
+    const na = parseFloat(String(a?.spoNummer ?? ''));
+    const nb = parseFloat(String(b?.spoNummer ?? ''));
+    const aOk = !Number.isNaN(na);
+    const bOk = !Number.isNaN(nb);
+    if (aOk && bOk && na !== nb) return na - nb;
+    if (aOk !== bOk) return aOk ? -1 : 1;
+    return String(a?.name ?? '').localeCompare(String(b?.name ?? ''), 'de');
+  };
+  const disziplinZuMeldung = (m: any) =>
+    data.disziplinen.find((d: any) => d.id === m.disziplinId) ||
+    (m.spoNummer ? data.disziplinen.find((d: any) => d.spoNummer === m.spoNummer) : undefined) ||
+    { spoNummer: m.spoNummer, name: '' };
+  const schuetzeSortKey = (m: any) => {
+    const s: any = data.schuetzen.find((x: any) => x.id === m.schuetzeId);
+    return `${s?.lastName ?? s?.name ?? ''} ${s?.firstName ?? ''}`.trim();
+  };
+  const sortierteMeldungen = [...data.meldungen].sort((a: any, b: any) =>
+    vergleicheDisziplin(disziplinZuMeldung(a), disziplinZuMeldung(b)) ||
+    schuetzeSortKey(a).localeCompare(schuetzeSortKey(b), 'de')
+  );
+
   const stats = {
     totalMeldungen: data.meldungen.length,
     totalSchuetzen: data.schuetzen.length,
@@ -391,6 +414,7 @@ export default function KMUebersicht() {
                   count: data.meldungen.filter((m: any) => m.disziplinId === disziplin.id).length
                 }))
                 .filter((disziplin: any) => disziplin.count > 0)
+                .sort((a: any, b: any) => vergleicheDisziplin(a, b))
                 .map((disziplin: any) => (
                   <div key={disziplin.id} className="flex justify-between">
                     <span className="text-sm">{disziplin.spoNummer} - {disziplin.name}</span>
@@ -417,7 +441,7 @@ export default function KMUebersicht() {
         <CardContent>
           {data.meldungen.length > 0 ? (
             <div className="space-y-3">
-              {data.meldungen.map((meldung: any) => {
+              {sortierteMeldungen.map((meldung: any) => {
                 const schuetze = data.schuetzen.find((s: any) => s.id === meldung.schuetzeId);
                 const disziplin = data.disziplinen.find((d: any) => d.id === meldung.disziplinId);
                 

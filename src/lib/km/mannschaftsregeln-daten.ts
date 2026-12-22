@@ -247,9 +247,14 @@ export const mannschaftsregeln: Record<string, MannschaftsRegelDisziplin> = {
       spoNummer: "2.30",
       mannschaften: [
         {
-          name: "Schützen",
-          erlaubteKlassen: ["Junioren I m", "Junioren II m", "Herren I", "Herren II", "Herren III", "Herren IV", "Damen I", "Damen II", "Damen III", "Damen IV"],
-          regel: "Alle Klassen ohne Unterteilung"
+          name: "Herren I-V",
+          erlaubteKlassen: ["Junioren I m", "Junioren II m", "Herren I", "Herren II", "Herren III", "Herren IV", "Herren V"],
+          regel: "Herren I-V (inkl. Junioren männlich) dürfen zusammen"
+        },
+        {
+          name: "Damen I-V",
+          erlaubteKlassen: ["Damen I", "Damen II", "Damen III", "Damen IV", "Damen V"],
+          regel: "Damen I-V dürfen zusammen"
         }
       ]
     },
@@ -258,14 +263,14 @@ export const mannschaftsregeln: Record<string, MannschaftsRegelDisziplin> = {
       spoNummer: "2.40",
       mannschaften: [
         {
-          name: "Herren",
-          erlaubteKlassen: ["Herren I", "Herren II", "Herren III", "Herren IV"],
-          regel: "Alle Herrenklassen dürfen zusammen"
+          name: "Herren I-V",
+          erlaubteKlassen: ["Herren I", "Herren II", "Herren III", "Herren IV", "Herren V"],
+          regel: "Herren I-V dürfen zusammen"
         },
         {
-          name: "Damen",
-          erlaubteKlassen: ["Damen I", "Damen II", "Damen III", "Damen IV"],
-          regel: "Alle Damenklassen dürfen zusammen"
+          name: "Damen I-V",
+          erlaubteKlassen: ["Damen I", "Damen II", "Damen III", "Damen IV", "Damen V"],
+          regel: "Damen I-V dürfen zusammen"
         },
         {
           name: "Jugend",
@@ -284,9 +289,14 @@ export const mannschaftsregeln: Record<string, MannschaftsRegelDisziplin> = {
       spoNummer: "2.60",
       mannschaften: [
         {
-          name: "Ohne Unterteilung",
-          erlaubteKlassen: ["Herren I", "Herren II", "Herren III", "Herren IV", "Damen I", "Damen II", "Damen III", "Damen IV"],
-          regel: "Alle Wettkampfklassen ohne Unterteilung"
+          name: "Herren I-V",
+          erlaubteKlassen: ["Herren I", "Herren II", "Herren III", "Herren IV", "Herren V"],
+          regel: "Herren I-V dürfen zusammen"
+        },
+        {
+          name: "Damen I-V",
+          erlaubteKlassen: ["Damen I", "Damen II", "Damen III", "Damen IV", "Damen V"],
+          regel: "Damen I-V dürfen zusammen"
         }
       ]
     },
