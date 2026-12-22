@@ -32,7 +32,7 @@ export default function KMAdminMannschaften() {
   const [saisonFehler, setSaisonFehler] = useState<string | null>(null);
   const festHinweisGezeigt = useRef(false);
   const [loading, setLoading] = useState(true);
-  const [filter] = useState({ verein: '', disziplin: '' });
+  const [filter, setFilter] = useState({ verein: '', disziplin: '' });
   const [saisons, setSaisons] = useState<any[]>([]);
   const [selectedSaison, setSelectedSaison] = useState('');
 
@@ -346,9 +346,45 @@ export default function KMAdminMannschaften() {
               </CardHeader>
               <CardContent>
                 {mannschaften.length > 0 && (
-                  <div className="mb-4">
+                  <div className="mb-4 space-y-3">
+                    <div>
+                      <label htmlFor="filter-verein" className="block text-sm font-medium mb-1">Verein</label>
+                      <select
+                        id="filter-verein"
+                        value={filter.verein}
+                        onChange={(e) => setFilter(prev => ({ ...prev, verein: e.target.value }))}
+                        className="w-full md:w-80 p-2 border border-gray-300 rounded text-sm"
+                      >
+                        <option value="">Alle Vereine</option>
+                        {[...clubs]
+                          .sort((x, y) => String(x.name).localeCompare(String(y.name), 'de'))
+                          .map(club => {
+                            const hatMannschaften = mannschaften.some(m => m.vereinId === club.id);
+                            return (
+                              <option
+                                key={club.id}
+                                value={club.id}
+                                className={hatMannschaften ? 'font-bold bg-green-50' : ''}
+                              >
+                                {hatMannschaften ? '✅ ' : ''}{String(club.name || '').replace(/\s+/g, ' ')}
+                              </option>
+                            );
+                          })}
+                      </select>
+                    </div>
                     <p className="text-sm text-gray-600">
-                      {mannschaften.length} Mannschaften für {saisons.find(s => s.id === selectedSaison)?.name || 'diese Saison'}
+                      {filter.verein
+                        ? `${filteredMannschaften.length} von ${mannschaften.length} Mannschaften`
+                        : `${mannschaften.length} Mannschaften`} für {saisons.find(s => s.id === selectedSaison)?.name || 'diese Saison'}
+                      {filter.verein && (
+                        <button
+                          type="button"
+                          className="ml-3 text-blue-600 underline"
+                          onClick={() => setFilter(prev => ({ ...prev, verein: '' }))}
+                        >
+                          Filter zurücksetzen
+                        </button>
+                      )}
                     </p>
                   </div>
                 )}
