@@ -237,11 +237,12 @@ function KMMeldungenContent() {
     })));
     if (fehl.length === 0) {
       const erste = ergebnisse[0]?.eintrag;
+      const gemeldetText = ok === 1 && erste
+        ? `${schuetzeAnzeigeName(erste.schuetzeId)} ist für ${disziplinAnzeigeName(erste.disziplinId)} gemeldet.`
+        : `${anzahlText(ok, 'Meldung ist', 'Meldungen sind')} gespeichert.`;
       toast(erfolg(
         ok === 1 ? 'Meldung gespeichert' : 'Meldungen gespeichert',
-        ok === 1 && erste
-          ? `${schuetzeAnzeigeName(erste.schuetzeId)} ist für ${disziplinAnzeigeName(erste.disziplinId)} gemeldet.`
-          : `${anzahlText(ok, 'Meldung ist', 'Meldungen sind')} gespeichert.`
+        `${gemeldetText} Vergiss die Mannschaften nicht (Menüpunkt „Mannschaften KM“).`
       ));
     } else {
       toast(fehlerMeldung(
@@ -529,7 +530,15 @@ function KMMeldungenContent() {
             </CardHeader>
             <CardContent className="space-y-6">
 
-              
+              <div className="flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+                <p>
+                  <strong>Nach dem Melden nicht die Mannschaften vergessen:</strong> Gemeldete Schützen kommen nicht von selbst in eine Mannschaft. Bilde sie danach unter „Mannschaften KM“, am einfachsten mit „Mannschaften automatisch bilden“.
+                </p>
+                <Link href="/km/mannschaften" className="w-full shrink-0 sm:w-auto">
+                  <Button variant="outline" className="w-full bg-white text-amber-900 hover:bg-amber-100">👥 Zu den Mannschaften</Button>
+                </Link>
+              </div>
+
               {/* Melde-Modus Tabs */}
               <div className="flex gap-2 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg">
                 <button

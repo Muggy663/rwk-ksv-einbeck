@@ -4,6 +4,9 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.3.1_w (23.12.2026)
+- **Hinweis zur Mannschaftsbildung beim Melden**: Im Meldeformular der KM steht oben ein Hinweis, dass gemeldete Schützen nicht von selbst in eine Mannschaft kommen und die Mannschaften danach gebildet werden müssen. Der Button „Zu den Mannschaften“ führt direkt dorthin. Auch die Bestätigung nach dem Speichern einer Meldung erinnert daran
+---
 ## Version 3.5.3_w (23.12.2026)
 - **Schützen per Drag and drop zwischen Mannschaften verschieben**: In den KM-Mannschaften ziehst du einen Schützen auf eine andere Mannschaft desselben Vereins und derselben Disziplin. Auch aus „Noch ohne Mannschaft“ in eine Mannschaft und zurück geht das. Auf dem Handy gibt es neben jedem Schützen ein Auswahlfeld „Verschieben …“
 - **Überfüllte Mannschaften werden rot markiert**: Zieht man einen Schützen in eine volle Mannschaft, hat sie danach 4 statt 3 Schützen. Die Karte zeigt dann eine rote Warnung, damit niemand vergisst, einen Schützen wieder herauszunehmen. Mehr als 4 Schützen sind nicht möglich. Die Mannschaftsregeln (Verein, Meldung, Altersklasse, Meldeschluss) gelten wie beim Bearbeiten, und beide beteiligten Mannschaften werden fest
