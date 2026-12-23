@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type DragEvent } from 'react';
 import { logError } from '@/lib/utils/secure-logger';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { ArrowLeft } from 'lucide-react';
 import { authFetch } from '@/lib/auth/authFetch';
 import { ermittleEinzelklasse, getShooterClubId } from '@/lib/utils/altersklassen';
 import { ermittleKandidaten, MANNSCHAFT_MAX_SCHUETZEN } from '@/lib/km/mannschaft-bearbeiten';
+import { istUeberfuellt } from '@/lib/km/mannschaft-verschieben';
 import { useToast } from '@/hooks/use-toast';
 import { erfolg, fehler, info, anzahlText } from '@/lib/ui/rueckmeldung';
 import { FehlerKarte } from '@/components/ui/fehler-karte';
@@ -209,6 +210,64 @@ export default function KMAdminMannschaften() {
     }
   };
 
+  // ---- Schützen per Drag-and-drop (oder Auswahlfeld) zwischen Mannschaften verschieben ----
+  const [ziehend, setZiehend] = useState<{ schuetzeId: string; vonId: string; vereinId: string; disziplinId: string } | null>(null);
+  const [dropZiel, setDropZiel] = useState<string | null>(null);
+  const [verschiebt, setVerschiebt] = useState(false);
+
+  const darfAblegen = (m: any): boolean =>
+    !!ziehend && !verschiebt && m.id !== ziehend.vonId &&
+    m.vereinId === ziehend.vereinId && m.disziplinId === ziehend.disziplinId;
+
+  const verschiebeSchuetze = async (schuetzeId: string, vonId: string, nachId: string) => {
+    if (verschiebt) return;
+    const s: any = schuetzen.find(x => x.id === schuetzeId);
+    const name = s ? (s.firstName && s.lastName ? `${s.firstName} ${s.lastName}` : s.name || 'Der Schütze') : 'Der Schütze';
+    setVerschiebt(true);
+    try {
+      const response = await authFetch('/api/km/mannschaften/verschieben', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ schuetzeId, vonId, nachId }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast(fehler('Schütze nicht verschoben', result?.error || 'Das Verschieben hat nicht geklappt.', 'Es wurde nichts geändert.'));
+        loadData();
+        return;
+      }
+      setMannschaften(prev => prev.map(m => {
+        if (m.id === vonId && Array.isArray(result.von)) return { ...m, schuetzenIds: result.von, fixiert: true };
+        if (m.id === nachId && Array.isArray(result.nach)) return { ...m, schuetzenIds: result.nach, fixiert: true };
+        return m;
+      }));
+      const warnungen: string[] = Array.isArray(result.warnungen) ? result.warnungen : [];
+      if (Array.isArray(result.nach) && istUeberfuellt(result.nach)) {
+        toast({
+          title: 'Mannschaft überfüllt',
+          description: `${name} ist verschoben. Die Mannschaft hat jetzt ${result.nach.length} statt ${MANNSCHAFT_MAX_SCHUETZEN} Schützen. Bitte ziehe einen Schützen wieder heraus.`,
+          variant: 'destructive',
+        });
+      } else {
+        toast(erfolg('Schütze verschoben', `${name} ist jetzt in der anderen Mannschaft.${warnungen.length > 0 ? ` Hinweis: ${warnungen.join(' ')}` : ''} Die beiden Mannschaften sind jetzt fest.`));
+      }
+    } catch {
+      toast(fehler('Schütze nicht verschoben', 'Keine Verbindung zum Server.', 'Es wurde nichts geändert.'));
+      loadData();
+    } finally {
+      setVerschiebt(false);
+      setZiehend(null);
+      setDropZiel(null);
+    }
+  };
+
+  const startZiehen = (e: DragEvent, schuetzeId: string, m: any) => {
+    if (verschiebt) { e.preventDefault(); return; }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', schuetzeId);
+    setZiehend({ schuetzeId, vonId: m.id, vereinId: m.vereinId, disziplinId: m.disziplinId });
+  };
+
   const toggleFest = async (m: any) => {
     const neu = !m.fixiert;
     const r = await anfrage(`/api/km/mannschaften/${m.id}`, { method: 'PUT', body: JSON.stringify({ fixiert: neu }) });
@@ -406,7 +465,37 @@ export default function KMAdminMannschaften() {
                       ).filter(Boolean);
 
                       return (
-                        <div key={mannschaft.id} className="p-4 border rounded-lg">
+                        <div
+                          key={mannschaft.id}
+                          className={`p-4 border rounded-lg transition-colors ${
+                            istUeberfuellt(mannschaft.schuetzenIds) ? 'border-red-400 ' : ''
+                          }${
+                            darfAblegen(mannschaft)
+                              ? dropZiel === mannschaft.id
+                                ? 'ring-2 ring-blue-500 bg-blue-50'
+                                : 'ring-1 ring-blue-300 border-dashed'
+                              : ''
+                          }`}
+                          onDragOver={(e) => {
+                            if (!darfAblegen(mannschaft)) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dropZiel !== mannschaft.id) setDropZiel(mannschaft.id);
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropZiel === mannschaft.id) setDropZiel(null);
+                          }}
+                          onDrop={(e) => {
+                            if (!ziehend || !darfAblegen(mannschaft)) return;
+                            e.preventDefault();
+                            verschiebeSchuetze(ziehend.schuetzeId, ziehend.vonId, mannschaft.id);
+                          }}
+                        >
+                          {istUeberfuellt(mannschaft.schuetzenIds) && (
+                            <div role="alert" className="mb-3 rounded border border-red-300 bg-red-50 p-2 text-sm font-medium text-red-700">
+                              ⚠ Diese Mannschaft ist überfüllt: {mannschaft.schuetzenIds.length} statt {MANNSCHAFT_MAX_SCHUETZEN} Schützen. Bitte ziehe einen Schützen in eine andere Mannschaft oder entferne ihn, sonst ist die Mannschaft nicht gültig.
+                            </div>
+                          )}
                           <div className="flex justify-between items-start mb-2">
                             <div>
                               <h3 className="font-semibold">
@@ -449,7 +538,13 @@ export default function KMAdminMannschaften() {
                             {mannschaft.schuetzenIds.map((sid: string) => {
                               const schuetze: any = schuetzen.find(s => s.id === sid);
                               return (
-                              <div key={sid} className="flex items-center justify-between p-2 bg-gray-50 rounded">
+                              <div
+                                key={sid}
+                                className={`flex items-center justify-between gap-2 p-2 bg-gray-50 rounded ${schuetze ? 'cursor-grab active:cursor-grabbing' : ''} ${ziehend?.schuetzeId === sid ? 'opacity-50' : ''}`}
+                                draggable={!!schuetze && !verschiebt}
+                                onDragStart={(e) => startZiehen(e, sid, mannschaft)}
+                                onDragEnd={() => { setZiehend(null); setDropZiel(null); }}
+                              >
                                 <div>
                                   {schuetze ? (
                                     <>
@@ -465,6 +560,26 @@ export default function KMAdminMannschaften() {
                                     <span className="text-red-600 text-sm font-medium">Schütze nicht gefunden (ID {sid})</span>
                                   )}
                                 </div>
+                                {schuetze && (() => {
+                                  const ziele = mannschaften.filter(m =>
+                                    m.id !== mannschaft.id && m.vereinId === mannschaft.vereinId && m.disziplinId === mannschaft.disziplinId
+                                  );
+                                  if (ziele.length === 0) return null;
+                                  return (
+                                    <select
+                                      aria-label="Schütze in andere Mannschaft verschieben"
+                                      className="max-w-[9rem] rounded border border-gray-300 bg-white p-1 text-xs"
+                                      value=""
+                                      disabled={verschiebt}
+                                      onChange={(e) => { if (e.target.value) verschiebeSchuetze(sid, mannschaft.id, e.target.value); }}
+                                    >
+                                      <option value="">Verschieben …</option>
+                                      {ziele.map((m, i) => (
+                                        <option key={m.id} value={m.id}>{m.name || `Mannschaft ${i + 1}`} ({m.schuetzenIds.length})</option>
+                                      ))}
+                                    </select>
+                                  );
+                                })()}
                                 {(editingTeam === mannschaft.id || !schuetze || nichtGemeldet(sid, mannschaft.disziplinId)) && (
                                   <Button size="sm" variant="destructive" onClick={() => updateMannschaft(mannschaft.id, mannschaft.schuetzenIds.filter((x: string) => x !== sid))}>
                                     Entfernen

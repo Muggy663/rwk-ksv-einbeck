@@ -4,6 +4,9 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.3.2_w (23.12.2026)
+- **Drag and drop auch für die KM-Orga**: Unter „Mannschaften verwalten“ ziehen KM-Orga und Admin Schützen von einer Mannschaft in eine andere desselben Vereins und derselben Disziplin, auch nach dem Meldeschluss. Daneben gibt es das Auswahlfeld „Verschieben …“. Eine überfüllte Mannschaft (4 statt 3 Schützen) wird rot markiert. Passt die Altersklasse nicht, gibt es für die Orga nur einen Hinweis. Beide beteiligten Mannschaften werden fest
+---
 ## Version 3.5.3.1_w (23.12.2026)
 - **Hinweis zur Mannschaftsbildung beim Melden**: Im Meldeformular der KM steht oben ein Hinweis, dass gemeldete Schützen nicht von selbst in eine Mannschaft kommen und die Mannschaften danach gebildet werden müssen. Der Button „Zu den Mannschaften“ führt direkt dorthin. Auch die Bestätigung nach dem Speichern einer Meldung erinnert daran
 ---
