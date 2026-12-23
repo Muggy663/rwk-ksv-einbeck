@@ -51,6 +51,10 @@ export interface PruefEingabe {
   /** Andere Mannschaften derselben Saison. */
   andereMannschaften: PruefAndereMannschaft[];
   spoNummer?: string;
+  /** Höchstzahl Schützen (Standard: MANNSCHAFT_MAX_SCHUETZEN). Beim Verschieben per Drag-and-drop darf eine Mannschaft kurz überfüllt sein. */
+  maxSchuetzen?: number;
+  /** Mannschaften, die bei "Schütze steht schon in anderer Mannschaft" nicht zählen (Quelle eines Verschiebens). */
+  ignoriereMannschaften?: string[];
 }
 
 export interface PruefErgebnis {
@@ -78,8 +82,9 @@ export function pruefeNeueSchuetzen(e: PruefEingabe): PruefErgebnis {
   // Nur Entfernen (oder unverändert): immer erlaubt.
   if (hinzu.length === 0) return { fehler, warnungen };
 
-  if (e.neueIds.length > MANNSCHAFT_MAX_SCHUETZEN) {
-    fehler.push(`Eine Mannschaft hat höchstens ${MANNSCHAFT_MAX_SCHUETZEN} Schützen.`);
+  const maxSchuetzen = e.maxSchuetzen ?? MANNSCHAFT_MAX_SCHUETZEN;
+  if (e.neueIds.length > maxSchuetzen) {
+    fehler.push(`Eine Mannschaft hat höchstens ${maxSchuetzen} Schützen.`);
   }
   if (new Set(e.neueIds).size !== e.neueIds.length) {
     fehler.push('Ein Schütze kann nur einmal in einer Mannschaft stehen.');
@@ -95,6 +100,7 @@ export function pruefeNeueSchuetzen(e: PruefEingabe): PruefErgebnis {
   const inAndererMannschaft = new Map<string, string>();
   for (const t of e.andereMannschaften) {
     if (t.disziplinId !== e.team.disziplinId || (e.team.id && t.id === e.team.id)) continue;
+    if (e.ignoriereMannschaften?.includes(t.id)) continue;
     for (const id of t.schuetzenIds || []) if (!inAndererMannschaft.has(id)) inAndererMannschaft.set(id, t.name || t.id);
   }
   const klasseVon = (id: string): string => meldungVon.get(id)?.altersklasse || 'Unbekannt';

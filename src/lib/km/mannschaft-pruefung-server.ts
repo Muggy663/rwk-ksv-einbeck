@@ -18,6 +18,8 @@ export async function pruefeSchuetzenListe(p: {
   team: { id?: string; vereinId: string; disziplinId: string; schuetzenIds: string[] };
   neueIds: string[];
   istOrga: boolean;
+  maxSchuetzen?: number;
+  ignoriereMannschaften?: string[];
 }): Promise<SchuetzenPruefung> {
   const hinzu = neuHinzugefuegt(p.team.schuetzenIds, p.neueIds);
   if (hinzu.length === 0) return { ok: true, warnungen: [] };
@@ -48,6 +50,8 @@ export async function pruefeSchuetzenListe(p: {
     meldungen,
     andereMannschaften,
     spoNummer,
+    maxSchuetzen: p.maxSchuetzen,
+    ignoriereMannschaften: p.ignoriereMannschaften,
   });
   if (ergebnis.fehler.length > 0) return { ok: false, status: 400, error: ergebnis.fehler.join(' ') };
   return { ok: true, warnungen: ergebnis.warnungen };

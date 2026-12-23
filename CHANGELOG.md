@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.3_w (23.12.2026)
+- **Schützen per Drag and drop zwischen Mannschaften verschieben**: In den KM-Mannschaften ziehst du einen Schützen auf eine andere Mannschaft desselben Vereins und derselben Disziplin. Auch aus „Noch ohne Mannschaft“ in eine Mannschaft und zurück geht das. Auf dem Handy gibt es neben jedem Schützen ein Auswahlfeld „Verschieben …“
+- **Überfüllte Mannschaften werden rot markiert**: Zieht man einen Schützen in eine volle Mannschaft, hat sie danach 4 statt 3 Schützen. Die Karte zeigt dann eine rote Warnung, damit niemand vergisst, einen Schützen wieder herauszunehmen. Mehr als 4 Schützen sind nicht möglich. Die Mannschaftsregeln (Verein, Meldung, Altersklasse, Meldeschluss) gelten wie beim Bearbeiten, und beide beteiligten Mannschaften werden fest
+- **Vereinsfilter bei „Mannschaften verwalten“ (KM-Orga und Admin)**: Die Mannschaften lassen sich nach Verein filtern. Vereine mit Mannschaften sind wie bei „Alle Meldungen“ mit einem Haken markiert
+---
 ## Version 3.5.2_w (20.12.2026)
 - **KM-Übersicht nach Disziplin sortiert**: Die Meldungen stehen jetzt nach Disziplin geordnet (nach SpO-Nummer, z. B. 1.10, 1.11, 2.10, 12.10), innerhalb einer Disziplin nach Nachname und Vorname. Die Statistik „Meldungen nach Disziplinen" hat dieselbe Reihenfolge
 - **Mannschaften bei Schnellfeuer-, Sport- und Standardpistole**: Olympische Schnellfeuerpistole (2.30), KK-Sportpistole (2.40) und Standardpistole (2.60) bilden jetzt je eine Mannschaftsgruppe „Herren I-V" und „Damen I-V" (vorher ohne Herren V und Damen V, bei 2.30 und 2.60 gemischt). Bereits gebildete Mannschaften dieser Disziplinen sollte der Sportleiter vor Meldeschluss neu generieren
