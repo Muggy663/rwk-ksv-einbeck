@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.3.3_w (26.12.2026)
+- **Registrierung mit Sicherheitsabfrage**: Wer sich neu registriert, setzt jetzt das Häkchen „Ich bin kein Roboter“. Der Server prüft die Abfrage bei Google. Ohne gültige Abfrage gibt es keine Schießnachweis-Rechte und keine Info-Mail, das angelegte Konto wird wieder entfernt. Bestehende Konten und die Anmeldung sind nicht betroffen. Anlass waren drei automatisch angelegte Testkonten, die gelöscht wurden
+- **Schützen anlegen nur mit Berechtigung**: Über die Schnittstelle dürfen nur noch Admin, KM-Orga und Sportleiter Schützen anlegen, Sportleiter nur für den eigenen Verein
+- **Termine aufräumen nur durch den Admin**: Die Schnittstelle, die alte Termine löscht, darf nur noch der Admin auslösen. Das nächtliche Aufräumen läuft unverändert weiter
+---
 ## Version 3.5.3.2_w (23.12.2026)
 - **Drag and drop auch für die KM-Orga**: Unter „Mannschaften verwalten“ ziehen KM-Orga und Admin Schützen von einer Mannschaft in eine andere desselben Vereins und derselben Disziplin, auch nach dem Meldeschluss. Daneben gibt es das Auswahlfeld „Verschieben …“. Eine überfüllte Mannschaft (4 statt 3 Schützen) wird rot markiert. Passt die Altersklasse nicht, gibt es für die Orga nur einen Hinweis. Beide beteiligten Mannschaften werden fest
 ---

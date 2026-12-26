@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { logLoginEvent } from '@/lib/services/login-monitor-service';
 import { rueckkehrAusUrl, bewussteAbmeldungVergessen } from '@/lib/auth/login-redirect';
 import { fehler, grundAus } from '@/lib/ui/rueckmeldung';
+import { RecaptchaKaestchen } from '@/components/auth/RecaptchaKaestchen';
 
 const SECURITY_HINTS = [
   "🔒 Verbindung ist SSL-verschlüsselt",
@@ -58,6 +59,8 @@ export default function UnifiedLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [recaptchaToken, setRecaptchaToken] = useState<string | null>(null);
+  const [captchaZaehler, setCaptchaZaehler] = useState(0);
 
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
@@ -85,6 +88,12 @@ export default function UnifiedLoginPage() {
         description: "Passwort muss mindestens 6 Zeichen lang sein.",
         variant: "destructive"
       });
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!isLogin && !recaptchaToken) {
+      toast(fehler('Sicherheitsabfrage fehlt', 'Bitte setze zuerst das Häkchen bei „Ich bin kein Roboter“.'));
       setIsSubmitting(false);
       return;
     }
@@ -122,13 +131,24 @@ export default function UnifiedLoginPage() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              displayName: displayName || null
+              displayName: displayName || null,
+              recaptchaToken
             })
           });
-          
           if (!response.ok) {
             const antwortText = await response.text();
             logError('API-Fehler:', antwortText);
+            let antwort: any = null;
+            try { antwort = JSON.parse(antwortText); } catch { /* kein JSON */ }
+            if (antwort?.code === 'captcha') {
+              // Sicherheitsabfrage abgelehnt: das gerade angelegte Konto wieder entfernen, damit es nicht ohne Einrichtung übrig bleibt.
+              try { await user.delete(); } catch (loeschFehler) { logError('Konto nach Captcha-Fehler nicht gelöscht:', loeschFehler); }
+              toast(fehler('Registrierung nicht abgeschlossen', antwort.error || 'Die Sicherheitsabfrage wurde abgelehnt.', 'Bitte setze das Häkchen noch einmal und versuche es erneut.'));
+              setRecaptchaToken(null);
+              setCaptchaZaehler(z => z + 1);
+              setIsSubmitting(false);
+              return;
+            }
             toast(fehler('Konto nur teilweise eingerichtet', 'Dein Konto wurde angelegt, aber die Einrichtung deiner Rechte ist fehlgeschlagen.', 'Melde dich bitte an. Wenn etwas fehlt, wende dich an den Support.'));
           } else {
             logDebug('user_permissions erfolgreich erstellt');
@@ -378,6 +398,12 @@ export default function UnifiedLoginPage() {
                 </button>
               </div>
             </div>
+
+            {!isLogin && (
+              <div>
+                <RecaptchaKaestchen onVerify={setRecaptchaToken} zuruecksetzen={captchaZaehler} />
+              </div>
+            )}
 
             <Button 
               type="submit" 

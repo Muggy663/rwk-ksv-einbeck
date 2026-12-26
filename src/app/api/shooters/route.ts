@@ -19,6 +19,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
   }
 
+  // Schützen anlegen dürfen nur Admin, KM-Orga und Sportleiter, Sportleiter nur im eigenen Verein.
+  const perms = await getServerMemberPermissions(user.uid, user.email);
+  if (!perms.canEdit) {
+    secureLogger.warn('Forbidden: POST /api/shooters without edit permission', 'shooters-api');
+    return NextResponse.json({ success: false, error: 'Keine Berechtigung, Schützen anzulegen.' }, { status: 403 });
+  }
+
   try {
     const body = await request.json();
     const firstName = cleanText(body.firstName, 100);
@@ -35,6 +42,11 @@ export async function POST(request: NextRequest) {
         success: false,
         error: 'Alle Pflichtfelder müssen ausgefüllt werden'
       }, { status: 400 });
+    }
+
+    if (!isClubAllowed(perms, clubId)) {
+      secureLogger.warn('Forbidden: shooter creation for foreign club', 'shooters-api');
+      return NextResponse.json({ success: false, error: 'Du darfst nur Schützen für deinen eigenen Verein anlegen.' }, { status: 403 });
     }
 
     // Validiere Geburtsjahr

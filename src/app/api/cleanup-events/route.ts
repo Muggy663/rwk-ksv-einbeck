@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { requireAdmin } from '@/lib/auth/api-auth';
 
 export async function GET(request: NextRequest) {
   try {
-    // Nur für angemeldete Nutzer (verhindert anonymes Auslösen der Löschung).
-    const authUser = await verifyApiAuth(request);
-    if (!authUser) {
-      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    // Nur Admins: Die Route löscht Termine. Andere Nutzer (auch neu registrierte Konten) dürfen sie nicht auslösen.
+    // Das tägliche Aufräumen übernimmt zusätzlich die Cloud Function cleanupEvents.
+    const auth = await requireAdmin(request);
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
     const cutoff = new Date();

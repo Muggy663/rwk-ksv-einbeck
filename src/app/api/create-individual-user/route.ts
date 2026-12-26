@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { pruefeRecaptcha } from '@/lib/auth/recaptcha-server';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,7 +13,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
 
-    const { displayName } = await request.json();
+    const { displayName, recaptchaToken } = await request.json();
     const uid = authUser.uid;
     const email = authUser.email;
 
@@ -27,6 +28,20 @@ export async function POST(request: NextRequest) {
     const existing = await adminDb.collection('user_permissions').doc(uid).get();
     if (existing.exists) {
       return NextResponse.json({ success: true, message: 'Bereits vorhanden' });
+    }
+
+    // Neue Konten brauchen eine gültige Sicherheitsabfrage (Kästchen). Ohne sie gibt es weder
+    // Berechtigungsdokument noch Info-Mail. Bestehende Konten (oben) sind davon nicht betroffen.
+    const captcha = await pruefeRecaptcha(recaptchaToken);
+    if (!captcha.ok) {
+      const text = captcha.grund === 'fehlt'
+        ? 'Bitte bestätige die Sicherheitsabfrage („Ich bin kein Roboter“).'
+        : captcha.grund === 'ungueltig'
+          ? 'Die Sicherheitsabfrage ist abgelaufen oder ungültig. Bitte setze das Häkchen noch einmal.'
+          : captcha.grund === 'domain'
+            ? 'Die Sicherheitsabfrage stammt nicht von dieser Seite.'
+            : 'Die Sicherheitsabfrage konnte nicht geprüft werden. Bitte versuche es später noch einmal.';
+      return NextResponse.json({ error: text, code: 'captcha', grund: captcha.grund }, { status: 400 });
     }
 
     await adminDb.collection('user_permissions').doc(uid).set({
