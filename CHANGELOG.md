@@ -4,6 +4,13 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.5 (27.12.2026)
+- **Startlisten-PDFs einheitlich**: Das PDF beim Erstellen im Startlisten-Tool und das PDF einer gespeicherten Startliste kommen jetzt aus derselben Vorlage und sehen gleich aus (Titelseite, Seitenkopf, Startband mit Uhrzeit, Tabelle)
+- **Startlisten-PDFs immer einzeilig**: Lange Vereinsnamen, Altersklassen oder Namen (z. B. „SSC Avendshausen e.V.“, „Schüler II weiblich“) brechen nicht mehr in eine zweite Zeile um. Die Spalten sind nach den längsten echten Einträgen aufgeteilt, und nur ein zu langer Eintrag wird etwas kleiner geschrieben. Alle Zeilen sind gleich hoch
+- **Gespeicherte Startlisten: zuletzt erstellte oben**: Die Übersicht sortiert nach Erstellungszeitpunkt (Datum und Uhrzeit), die neueste Startliste steht ganz oben. Bisher wurde nach Wettkampfdatum sortiert, bei mehreren Listen für denselben Tag in zufälliger Reihenfolge
+- **Gespeicherte Startlisten auf dem Handy**: Buttons, Änderungswünsche, Vereins-Management und Suche sind für kleine Bildschirme neu angeordnet und gut antippbar. Die Starterliste beim Bearbeiten lässt sich seitlich wischen, statt zusammengequetscht zu werden. Am Computer bleibt alles wie gewohnt
+- **Versionsnummer ohne „_w“**: Die Winter-Edition schaltet sich zum 6. Januar selbst ab, die Versionsnummer trägt den Zusatz deshalb nicht mehr
+---
 ## Version 3.5.4_w (27.12.2026)
 - **KM-Orga: Meldungen nach Disziplin sortiert**: Unter „Alle Meldungen“ stehen die Meldungen jetzt wie in der Übersicht der Sportleiter nach Disziplin (SpO-Nummer, z. B. 1.10, 1.11, 2.10, 12.10) und innerhalb einer Disziplin nach Nachname und Vorname. Die Spalte „Disziplin“ sortiert ebenfalls nach SpO-Nummer
 - **KM-Orga: Übersicht „Meldungen nach Disziplinen“**: Über der Liste steht die Anzahl der Meldungen je Disziplin mit Gesamtzahl. Sie berücksichtigt die Filter, mit gewähltem Verein also nur dessen Meldungen

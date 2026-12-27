@@ -7,7 +7,7 @@ import { collection, query, orderBy, addDoc } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
-import { logInfo, logWarn, logError, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logInfo, logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useToast } from '@/hooks/use-toast';
 import { erfolg, fehler, info, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
@@ -1301,332 +1301,27 @@ export function StartlistenToolV2Content() {
                   className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded font-medium"
                   onClick={async () => {
                     try {
-                      const { default: jsPDF } = await import('jspdf');
-                      const { default: autoTable } = await import('jspdf-autotable');
-                      
-                      // Lade Mannschaften und Disziplinen für E/M Erkennung und SPO-Nummern
+                      // Gemeinsames PDF-Layout für alle Startlisten (src/lib/km/startliste-pdf.ts)
                       const [schuetzenRes, mannschaftenRes, disziplinenRes] = await Promise.all([
                         authFetch('/api/shooters'),
                         fetch('/api/km/mannschaften'),
-                        fetch('/api/km/disziplinen'),
-                        authFetch('/api/km/meldungen')
+                        fetch('/api/km/disziplinen')
                       ]);
-                      
-                      const schuetzenData = schuetzenRes.ok ? (await schuetzenRes.json()).data || [] : [];
-                      const mannschaftenData = mannschaftenRes.ok ? (await mannschaftenRes.json()).data || [] : [];
-                      const disziplinenData = disziplinenRes.ok ? (await disziplinenRes.json()).data || [] : [];
-                      
-                      // Schützen-Map für PDF Export
-                      const schuetzenMapPDF: Record<string, any> = {};
-                      schuetzenData.forEach((data: any) => {
-                        schuetzenMapPDF[data.name] = {
-                          id: data.id,
-                          birthYear: data.birthYear,
-                          gender: data.gender,
-                          mitgliedsnummer: data.mitgliedsnummer
-                        };
-                      });
-                      
-                      const doc = new jsPDF();
-                      const pageWidth = doc.internal.pageSize.width;
-                      const pageHeight = doc.internal.pageSize.height;
-                      
-                      // Erste Seite - Vollständige Titelseite
-                      doc.setFontSize(18);
-                      doc.setFont('helvetica', 'bold');
-                      doc.text('KREISSCHÜTZENVERBAND', pageWidth / 2, 40, { align: 'center' });
-                      doc.text('EINBECK e.V.', pageWidth / 2, 55, { align: 'center' });
-                      
-                      // Logo laden und einfügen
-                      try {
-                        const logoImg = new Image();
-                        logoImg.src = '/images/logo2.png';
-                        await new Promise((resolve) => {
-                          logoImg.onload = resolve;
-                          logoImg.onerror = resolve;
-                        });
-                        doc.addImage(logoImg, 'PNG', pageWidth / 2 - 25, 70, 50, 50);
-                      } catch (error) {
-                        logWarn('Logo konnte nicht geladen werden:', { data: error });
-                      }
-                      
-                      doc.setFontSize(20);
+                      const { erstelleStartlistenPdf } = await import('@/lib/km/startliste-pdf');
                       const currentSaison = saisons.find(s => s.id === selectedSaison);
-                      doc.text(`Kreisverbandsmeisterschaft ${currentSaison?.jahr || 2026}`, pageWidth / 2, 140, { align: 'center' });
-                      
-                      doc.setFontSize(18);
-                      doc.text('Startlisten', pageWidth / 2, 160, { align: 'center' });
-                      
-                      // Disziplinen mit Bullet-Points
-                      doc.setFontSize(16);
-                      doc.setFont('helvetica', 'normal');
-                      // Eine Disziplin pro Zeile, damit nichts über den Seitenrand läuft
-                      const disziplinZeilen: string[] = (selectedDisziplinen && selectedDisziplinen.length > 0)
-                        ? selectedDisziplinen
-                        : ['Alle Disziplinen'];
-                      const zeilenAbstand = disziplinZeilen.length > 8 ? 7 : 9;
-                      doc.setFontSize(disziplinZeilen.length > 8 ? 13 : 16);
-                      disziplinZeilen.forEach((zeile, zeilenIndex) => {
-                        doc.text(zeile, pageWidth / 2, 190 + zeilenIndex * zeilenAbstand, { align: 'center', maxWidth: pageWidth - 30 });
+                      const { doc, fileName } = await erstelleStartlistenPdf({
+                        starter: geminiResult?.startliste || [],
+                        jahr: currentSaison?.jahr ?? new Date().getFullYear(),
+                        datum,
+                        austragungsort,
+                        durchgang,
+                        standardStartzeit: startzeit,
+                        disziplinen: selectedDisziplinen,
+                        meldungen,
+                        schuetzen: schuetzenRes.ok ? (await schuetzenRes.json()).data || [] : [],
+                        mannschaften: mannschaftenRes.ok ? (await mannschaftenRes.json()).data || [] : [],
+                        disziplinenListe: disziplinenRes.ok ? (await disziplinenRes.json()).data || [] : []
                       });
-                      
-                      // Verwende gefilterte Startliste
-                      const gefilterteStartliste = geminiResult?.startliste || [];
-                      
-                      // Gruppiere nur nach Startzeiten
-                      const nachStartzeit = gefilterteStartliste.reduce((acc: Record<string, any[]>, s: any) => {
-                        const zeit = s.startzeit || startzeit || '14:00';
-                        if (!acc[zeit]) acc[zeit] = [];
-                        acc[zeit].push(s);
-                        return acc;
-                      }, {} as Record<string, any[]>);
-                      
-                      const datumFormatted = datum ? new Date(datum).toLocaleDateString('de-DE', {
-                        weekday: 'long',
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric'
-                      }) : 'Datum nicht angegeben';
-                      
-                      let globalStartNummer = 1;
-                      let isFirstStart = true;
-                      let currentY = 35;
-
-                      // --- Gestaltung der Startlisten-Seiten ---
-                      const FARBE_PRIMAER: [number, number, number] = [27, 54, 93];     // dunkles Blau
-                      const FARBE_TEXT: [number, number, number] = [30, 41, 59];
-                      const FARBE_ZEBRA: [number, number, number] = [243, 246, 251];
-                      const FARBE_STAND: [number, number, number] = [226, 234, 247];
-                      const FARBE_LINIE: [number, number, number] = [203, 213, 225];
-                      const austragungsortText = austragungsort || 'ESG Einbeck';
-
-                      // Logo für die Seitenköpfe (aus dem Browser-Cache, wurde für die Titelseite schon geladen)
-                      const kopfLogo = new Image();
-                      kopfLogo.src = '/images/logo2.png';
-                      await new Promise((resolve) => {
-                        kopfLogo.onload = resolve;
-                        kopfLogo.onerror = resolve;
-                      });
-
-                      // Seitenkopf genau einmal pro Seite (auch auf Folgeseiten einer langen Tabelle)
-                      const seitenMitKopf = new Set<number>();
-                      const zeichneSeitenkopf = () => {
-                        const seite = doc.getNumberOfPages();
-                        if (seitenMitKopf.has(seite)) return;
-                        seitenMitKopf.add(seite);
-                        try {
-                          if (kopfLogo.complete && kopfLogo.naturalWidth > 0) {
-                            doc.addImage(kopfLogo, 'PNG', 10, 8, 20, 20);
-                          }
-                        } catch (error) {
-                          logWarn('Logo konnte nicht geladen werden');
-                        }
-                        doc.setTextColor(...FARBE_PRIMAER);
-                        doc.setFontSize(12);
-                        doc.setFont('helvetica', 'bold');
-                        doc.text('KREISSCHÜTZENVERBAND EINBECK e.V.', 34, 16);
-                        doc.setFontSize(9);
-                        doc.setFont('helvetica', 'normal');
-                        doc.setTextColor(100, 116, 139);
-                        doc.text('Kreisschießsportleiterin', 34, 22);
-                        doc.setDrawColor(...FARBE_PRIMAER);
-                        doc.setLineWidth(0.6);
-                        doc.line(10, 30, pageWidth - 10, 30);
-                        doc.setTextColor(0, 0, 0);
-                      };
-
-                      // Farbiges Band mit Start-Nummer, Uhrzeit und Rahmendaten
-                      const zeichneStartBand = (y: number, nummer: number, zeit: string, anzahl: number) => {
-                        doc.setFillColor(...FARBE_PRIMAER);
-                        doc.roundedRect(10, y, pageWidth - 20, 16, 2, 2, 'F');
-                        doc.setTextColor(255, 255, 255);
-                        doc.setFont('helvetica', 'bold');
-                        doc.setFontSize(12);
-                        doc.text(`Start ${nummer}  ·  ${zeit} Uhr`, 14, y + 6.6);
-                        doc.setFont('helvetica', 'normal');
-                        doc.setFontSize(8.5);
-                        doc.text(
-                          `${datumFormatted}  ·  Schützenhaus ${austragungsortText}  ·  Schießzeit pro Durchgang ${durchgang || 50} Minuten`,
-                          14,
-                          y + 12.4
-                        );
-                        doc.setFont('helvetica', 'bold');
-                        doc.setFontSize(10);
-                        doc.text(`${anzahl} Starter`, pageWidth - 14, y + 9.6, { align: 'right' });
-                        doc.setTextColor(0, 0, 0);
-                        doc.setFont('helvetica', 'normal');
-                      };
-
-                      (Object.entries(nachStartzeit) as [string, any[]][])
-                        .sort(([zeitA], [zeitB]) => zeitA.localeCompare(zeitB)) // Sortiere Uhrzeiten korrekt
-                        .forEach(([startzeit, starterGruppe]: [string, any[]], _startzeitIndex: number) => {
-                          if (isFirstStart) {
-                            doc.addPage();
-                            isFirstStart = false;
-                            zeichneSeitenkopf();
-                            currentY = 38;
-                          } else if (currentY > pageHeight - 80) {
-                            doc.addPage();
-                            zeichneSeitenkopf();
-                            currentY = 38;
-                          } else {
-                            currentY += 10; // Abstand zwischen Starts
-                          }
-
-                          zeichneStartBand(currentY, globalStartNummer, startzeit, starterGruppe.length);
-                          currentY += 21;
-
-                          globalStartNummer++;
-                          const sortierteStarter = starterGruppe.sort((a, b) => {
-                            const standA = parseInt(a.stand || '999');
-                            const standB = parseInt(b.stand || '999');
-                            if (standA !== standB) return standA - standB;
-                            return (a.name || a.schuetzeName || '').localeCompare(b.name || b.schuetzeName || '');
-                          });
-
-                          const tableData = sortierteStarter.map((s) => {
-                            // Finde Schütze für echte Mitgliedsnummer
-                            const schuetze = schuetzenMapPDF[s.name || s.schuetzeName];
-                            let mitgliedsNr = '08-000-0000';
-                            if (schuetze?.mitgliedsnummer) {
-                              const mitgliedsNummerStr = schuetze.mitgliedsnummer.toString();
-                              if (mitgliedsNummerStr.length >= 7) {
-                                const teil1 = mitgliedsNummerStr.substring(1, 4).padStart(3, '0');
-                                const teil2 = mitgliedsNummerStr.substring(4).padStart(3, '0');
-                                mitgliedsNr = `08-${teil1}-${teil2}`;
-                              }
-                            }
-                            
-                            const nameParts = (s.name || s.schuetzeName || '').split(' ');
-                            const nachname = nameParts[nameParts.length - 1];
-                            const vorname = nameParts.slice(0, -1).join(' ');
-                            
-                            // E/M: Prüfe ob Schütze in Mannschaft
-                            let istMannschaft = false;
-                            if (schuetze?.id) {
-                              mannschaftenData.forEach((mannschaftData: any) => {
-                                if (mannschaftData.schuetzenIds?.includes(schuetze.id)) {
-                                  istMannschaft = true;
-                                }
-                              });
-                            }
-                            const einzelMannschaft = istMannschaft ? 'M' : 'E';
-                            
-                            // LM: Suche in ursprünglichen Meldungen
-                            const originalMeldung = meldungen.find(m => m.name === (s.name || s.schuetzeName) && m.disziplin === s.disziplin);
-                            const lmTeilnahme = originalMeldung?.lmTeilnahme === true;
-                            
-                            // Altersklasse: bevorzugt die bei der Meldung gespeicherte
-                            // (Single Source of Truth), sonst die in der Startliste
-                            // hinterlegte. Keine erneute Berechnung mit falschem Jahr.
-                            const korrekteAltersklasse =
-                              originalMeldung?.altersklasse || s.altersklasse || 'Unbekannt';
-                            
-                            // Hole SPO-Nummer
-                            const disziplinDoc = disziplinenData.find((d: any) => d.name === s.disziplin);
-                            const spoNummer = disziplinDoc?.spoNummer || '-';
-                            
-                            return [
-                              s.stand || 'N/A',
-                              mitgliedsNr,
-                              nachname,
-                              vorname,
-                              String(s.verein || '').replace(/\s+/g, ' ').trim(),
-                              spoNummer,
-                              korrekteAltersklasse,
-                              einzelMannschaft,
-                              lmTeilnahme ? 'J' : 'N'
-                            ];
-                          });
-
-                          autoTable(doc, {
-                            startY: currentY,
-                            head: [['Stand', 'Mitgl.-Nr.', 'Name', 'Vorname', 'Verein', 'Disz.', 'WKl', 'E/M', 'LM']],
-                            body: tableData,
-                            theme: 'striped',
-                            margin: { left: 10, right: 10, top: 38, bottom: 18 },
-                            styles: {
-                              fontSize: 8.5,
-                              cellPadding: { top: 2.6, bottom: 2.6, left: 2, right: 2 },
-                              textColor: FARBE_TEXT,
-                              valign: 'middle',
-                              halign: 'left',
-                              lineWidth: 0,
-                              overflow: 'linebreak'
-                            },
-                            headStyles: {
-                              fillColor: FARBE_PRIMAER,
-                              textColor: [255, 255, 255],
-                              fontStyle: 'bold',
-                              fontSize: 8.5,
-                              cellPadding: { top: 3, bottom: 3, left: 2, right: 2 }
-                            },
-                            alternateRowStyles: { fillColor: FARBE_ZEBRA },
-                            tableLineColor: FARBE_LINIE,
-                            tableLineWidth: 0.3,
-                            rowPageBreak: 'avoid',
-                            columnStyles: {
-                              0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
-                              1: { cellWidth: 25, halign: 'center' },
-                              2: { cellWidth: 27, fontStyle: 'bold' },
-                              3: { cellWidth: 25 },
-                              4: { cellWidth: 36 },
-                              5: { cellWidth: 14, halign: 'center' },
-                              6: { cellWidth: 28 },
-                              7: { cellWidth: 11, halign: 'center' },
-                              8: { cellWidth: 11, halign: 'center' }
-                            },
-                            didParseCell: (data: any) => {
-                              if (data.section !== 'body') return;
-                              if (data.column.index === 0) {
-                                data.cell.styles.fillColor = FARBE_STAND;
-                                data.cell.styles.textColor = FARBE_PRIMAER;
-                              }
-                              if (data.column.index === 7 && data.cell.raw === 'M') {
-                                data.cell.styles.fontStyle = 'bold';
-                                data.cell.styles.textColor = FARBE_PRIMAER;
-                              }
-                              if (data.column.index === 8) {
-                                if (data.cell.raw === 'J') {
-                                  data.cell.styles.fontStyle = 'bold';
-                                  data.cell.styles.textColor = [22, 128, 61];
-                                } else {
-                                  data.cell.styles.textColor = [148, 163, 184];
-                                }
-                              }
-                            },
-                            didDrawPage: () => {
-                              // Folgeseiten einer langen Tabelle bekommen ebenfalls den Seitenkopf
-                              zeichneSeitenkopf();
-                            }
-                          });
-
-                          currentY = (doc as any).lastAutoTable.finalY;
-                        });
-                      
-                      // Footer auf jeder Seite
-                      const totalPages = doc.getNumberOfPages();
-                      for (let i = 1; i <= totalPages; i++) {
-                        doc.setPage(i);
-                        if (i > 1) {
-                          doc.setDrawColor(203, 213, 225);
-                          doc.setLineWidth(0.3);
-                          doc.line(10, pageHeight - 15, pageWidth - 10, pageHeight - 15);
-                        }
-                        doc.setTextColor(100, 116, 139);
-                        doc.setFontSize(8);
-                        doc.setFont('helvetica', 'normal');
-                        doc.text(
-                          `Erstellt am ${new Date().toLocaleDateString('de-DE')} - RWK Einbeck`,
-                          pageWidth / 2,
-                          pageHeight - 10,
-                          { align: 'center' }
-                        );
-                        doc.text(`Seite ${i} von ${totalPages}`, pageWidth - 20, pageHeight - 10, { align: 'right' });
-                      }
-                      
-                      const veranstaltungsDatum = datum ? new Date(datum).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
-                      const fileName = `Startliste_KM_${veranstaltungsDatum}.pdf`;
                       void speicherePdf(doc, fileName).then(
                         () => toast(erfolg('PDF erstellt', `Die Startliste ist als ${fileName} gespeichert.`)),
                         (err) => toast(fehler('PDF nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))

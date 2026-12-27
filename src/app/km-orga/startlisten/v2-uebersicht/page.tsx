@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { erfolg, fehler as fehlerMeldung, grundAus } from '@/lib/ui/rueckmeldung';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
-import { logWarn, logError } from '@/lib/utils/secure-logger';
+import { logError } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
 import { useAuthContext } from '@/components/auth/AuthContext';
 
@@ -180,11 +180,14 @@ export default function StartlistenV2Uebersicht() {
         return saisonIdsFuerJahr.includes(slSaison) || slSaison === String(selectedSaison);
       });
 
-      setStartlisten(gefilterteStartlisten.sort((a, b) => {
-        const dateA = new Date(a.konfiguration?.datum || a.erstellt?.toDate?.() || a.erstellt);
-        const dateB = new Date(b.konfiguration?.datum || b.erstellt?.toDate?.() || b.erstellt);
-        return dateB.getTime() - dateA.getTime(); // Neuestes Datum zuerst
-      }));
+      // Nach Erstellungszeitpunkt (Datum und Uhrzeit), die zuletzt erstellte Startliste ganz oben.
+      // Ohne Erstellungsdatum zählt das Wettkampfdatum, sonst steht die Liste ganz unten.
+      const erstelltMs = (sl: StartlistenDoc): number => {
+        const roh = sl.erstellt?.toDate?.() || sl.erstellt || sl.konfiguration?.datum;
+        const ms = roh ? new Date(roh).getTime() : NaN;
+        return Number.isNaN(ms) ? 0 : ms;
+      };
+      setStartlisten(gefilterteStartlisten.sort((a, b) => erstelltMs(b) - erstelltMs(a)));
       
       // Lade Meldungen direkt aus Firebase
       const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
@@ -662,14 +665,14 @@ export default function StartlistenV2Uebersicht() {
 
   if (ladeFehler && !loading) {
     return (
-      <div className="container mx-auto p-6">
+      <div className="container mx-auto p-3 sm:p-6">
         <FehlerKarte meldung={ladeFehler} onRetry={() => { setLoading(true); loadData(); }} />
       </div>
     );
   }
   if (loading) {
     return (
-      <div className="container mx-auto p-6">
+      <div className="container mx-auto p-3 sm:p-6">
         <div className="text-center py-8">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto"></div>
           <p className="mt-4 text-gray-600">Lade Startlisten...</p>
@@ -679,12 +682,12 @@ export default function StartlistenV2Uebersicht() {
   }
 
   return (
-    <div className="container mx-auto p-6">
-      <div className="flex items-center gap-4 mb-6">
-        <Link href="/km-orga" className="text-blue-600 hover:text-blue-800">
+    <div className="container mx-auto p-3 sm:p-6">
+      <div className="flex flex-col items-start gap-2 mb-6 sm:flex-row sm:items-center sm:gap-4">
+        <Link href="/km-orga" className="text-blue-600 hover:text-blue-800 whitespace-nowrap">
           ← Zurück
         </Link>
-        <h1 className="text-3xl font-bold text-gray-800">📄 Gespeicherte Startlisten V2</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">📄 Gespeicherte Startlisten V2</h1>
       </div>
 
       {/* Saison-Auswahl - prominent hervorgehoben */}
@@ -718,13 +721,13 @@ export default function StartlistenV2Uebersicht() {
 
       {/* Bedienungsanleitung */}
       <div className="mb-6 bg-gray-50 border border-gray-200 rounded-lg p-4">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-start justify-between gap-3 mb-4">
           <h2 className="text-lg font-semibold text-gray-800 flex items-center gap-2">
             📖 Bedienungsanleitung & Workflow
           </h2>
           <button
             onClick={() => setShowAnleitung(!showAnleitung)}
-            className="text-gray-600 hover:text-gray-800 text-sm"
+            className="text-gray-600 hover:text-gray-800 text-sm shrink-0 whitespace-nowrap py-1"
           >
             {showAnleitung ? 'Ausblenden' : 'Anzeigen'}
           </button>
@@ -792,13 +795,13 @@ export default function StartlistenV2Uebersicht() {
 
       {/* Änderungswünsche Panel */}
       <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-start justify-between gap-3 mb-4">
           <h2 className="text-lg font-semibold text-blue-800 flex items-center gap-2">
             📝 Änderungswünsche Saison {selectedSaison}
           </h2>
           <button
             onClick={() => setShowAenderungen(!showAenderungen)}
-            className="text-blue-600 hover:text-blue-800 text-sm"
+            className="text-blue-600 hover:text-blue-800 text-sm shrink-0 whitespace-nowrap py-1"
           >
             {showAenderungen ? 'Ausblenden' : 'Anzeigen'}
           </button>
@@ -807,7 +810,7 @@ export default function StartlistenV2Uebersicht() {
         {showAenderungen && (
           <div className="space-y-4">
             {/* Neuen Wunsch hinzufügen */}
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
                 value={neuerWunsch}
@@ -818,7 +821,7 @@ export default function StartlistenV2Uebersicht() {
               />
               <button
                 onClick={addAenderungswunsch}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                className="w-full sm:w-auto whitespace-nowrap px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
               >
                 Hinzufügen
               </button>
@@ -832,10 +835,10 @@ export default function StartlistenV2Uebersicht() {
                   wunsch.status === 'bearbeitung' ? 'bg-yellow-50 border-yellow-200' :
                   'bg-white border-gray-200'
                 }`}>
-                  <div className="flex items-start justify-between">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div className="flex-1">
                       <p className="text-sm">{wunsch.text}</p>
-                      <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-gray-500">
                         <span title="Autor des Änderungswunsches">👤 {wunsch.autor}</span>
                         <span title="Erstellungsdatum und -zeit">🕰️ {format(wunsch.timestamp, 'dd.MM.yyyy HH:mm', { locale: de })}</span>
                         <span className={`px-2 py-1 rounded ${
@@ -849,11 +852,11 @@ export default function StartlistenV2Uebersicht() {
                         </span>
                       </div>
                     </div>
-                    <div className="flex gap-1 ml-4">
+                    <div className="flex gap-2 self-end sm:self-auto sm:gap-1 sm:ml-4">
                       {wunsch.status !== 'bearbeitung' && (
                         <button
                           onClick={() => updateAenderungswunschStatus(wunsch.id, 'bearbeitung')}
-                          className="px-2 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+                          className="px-3 py-2 sm:px-2 sm:py-1 text-sm sm:text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
                           title="Als 'In Bearbeitung' markieren"
                         >
                           🔄
@@ -862,7 +865,7 @@ export default function StartlistenV2Uebersicht() {
                       {wunsch.status !== 'erledigt' && (
                         <button
                           onClick={() => updateAenderungswunschStatus(wunsch.id, 'erledigt')}
-                          className="px-2 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700"
+                          className="px-3 py-2 sm:px-2 sm:py-1 text-sm sm:text-xs bg-green-600 text-white rounded hover:bg-green-700"
                           title="Als erledigt markieren"
                         >
                           ✅
@@ -874,7 +877,7 @@ export default function StartlistenV2Uebersicht() {
                             deleteAenderungswunsch(wunsch.id);
                           }
                         }}
-                        className="px-2 py-1 text-xs bg-red-600 text-white rounded hover:bg-red-700"
+                        className="px-3 py-2 sm:px-2 sm:py-1 text-sm sm:text-xs bg-red-600 text-white rounded hover:bg-red-700"
                         title="Änderungswunsch endgültig löschen"
                       >
                         🗑️
@@ -903,10 +906,10 @@ export default function StartlistenV2Uebersicht() {
       ) : (
         <div className="space-y-6">
           {startlisten.map((startliste) => (
-            <div key={startliste.id} className="bg-white rounded-lg shadow-sm p-6 border border-gray-200 hover:shadow-md transition-shadow">
-              <div className="flex justify-between items-start mb-4">
+            <div key={startliste.id} className="bg-white rounded-lg shadow-sm p-4 sm:p-6 border border-gray-200 hover:shadow-md transition-shadow">
+              <div className="flex flex-col gap-3 mb-4 sm:flex-row sm:justify-between sm:items-start">
                 <div>
-                  <h3 className="text-xl font-bold text-gray-900">
+                  <h3 className="text-lg sm:text-xl font-bold text-gray-900">
                     Startliste für den {startliste.konfiguration?.datum ? 
                       new Date(startliste.konfiguration.datum).toLocaleDateString('de-DE') : 
                       new Date(startliste.erstellt?.toDate?.() || startliste.erstellt).toLocaleDateString('de-DE')
@@ -916,18 +919,18 @@ export default function StartlistenV2Uebersicht() {
                     {startliste.startliste?.length || 0} Starter • Saison: {getSaisonName(startliste.saison || '')}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:shrink-0">
                   {editingId === startliste.id ? (
                     <>
                       <button
                         onClick={handleSave}
-                        className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
+                        className="bg-green-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-green-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         💾 Speichern
                       </button>
                       <button
                         onClick={() => setEditingId(null)}
-                        className="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700"
+                        className="bg-gray-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-gray-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         Abbrechen
                       </button>
@@ -936,289 +939,34 @@ export default function StartlistenV2Uebersicht() {
                     <>
                       <button
                         onClick={() => handleEdit(startliste)}
-                        className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
+                        className="bg-blue-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-blue-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         ✏️ Bearbeiten
                       </button>
                       <button
                         onClick={async () => {
                           try {
-                            const { default: jsPDF } = await import('jspdf');
-                            const { default: autoTable } = await import('jspdf-autotable');
-                            
-                            // Lade Mannschaften und Disziplinen für E/M Erkennung und SPO-Nummern
+                            // Gemeinsames PDF-Layout für alle Startlisten (src/lib/km/startliste-pdf.ts)
                             const [schuetzenRes, mannschaftenRes, disziplinenRes] = await Promise.all([
                               authFetch('/api/shooters'),
                               fetch('/api/km/mannschaften'),
                               fetch('/api/km/disziplinen')
                             ]);
-                            
-                            const schuetzenData = schuetzenRes.ok ? (await schuetzenRes.json()).data || [] : [];
-                            const mannschaftenData = mannschaftenRes.ok ? (await mannschaftenRes.json()).data || [] : [];
-                            const disziplinenData = disziplinenRes.ok ? (await disziplinenRes.json()).data || [] : [];
-                            
-                            // Schützen-Map für PDF Export
-                            const schuetzenMapPDF: Record<string, any> = {};
-                            schuetzenData.forEach((data: any) => {
-                              schuetzenMapPDF[data.name] = {
-                                id: data.id,
-                                birthYear: data.birthYear,
-                                gender: data.gender,
-                                mitgliedsnummer: data.mitgliedsnummer
-                              };
-                            });
-                            
-                            const doc = new jsPDF();
-                            const pageWidth = doc.internal.pageSize.width;
-                            const pageHeight = doc.internal.pageSize.height;
-                            
-                            // Logo einmal synchron als Base64 laden (verlässlich, kein onload-Timing-Bug)
-                            let logoBase64 = '';
-                            try {
-                              const response = await fetch('/images/logo2.png');
-                              const blob = await response.blob();
-                              const reader = new FileReader();
-                              logoBase64 = await new Promise<string>((resolve) => {
-                                reader.onload = () => resolve(reader.result as string);
-                                reader.onerror = () => resolve('');
-                                reader.readAsDataURL(blob);
-                              });
-                            } catch (error) {
-                              logWarn('Logo konnte nicht geladen werden:', { data: error });
-                            }
-                            
-                            // Erste Seite - Vollständige Titelseite
-                            doc.setFontSize(18);
-                            doc.setFont('helvetica', 'bold');
-                            doc.text('KREISSCHÜTZENVERBAND', pageWidth / 2, 40, { align: 'center' });
-                            doc.text('EINBECK e.V.', pageWidth / 2, 55, { align: 'center' });
-                            
-                            // Logo einfügen
-                            if (logoBase64) {
-                              try {
-                                doc.addImage(logoBase64, 'PNG', pageWidth / 2 - 25, 70, 50, 50);
-                              } catch (error) {
-                                logWarn('Logo konnte nicht eingefügt werden');
-                              }
-                            }
-                            
-                            doc.setFontSize(20);
+                            const { erstelleStartlistenPdf } = await import('@/lib/km/startliste-pdf');
                             const currentSaison = saisons.find(s => s.id === startliste.saison);
-                            doc.text(`Kreisverbandsmeisterschaft ${currentSaison?.jahr ?? selectedSaison}`, pageWidth / 2, 140, { align: 'center' });
-                            
-                            doc.setFontSize(18);
-                            doc.text('Startlisten', pageWidth / 2, 160, { align: 'center' });
-                            
-                            // Disziplinen mit Bullet-Points
-                            doc.setFontSize(16);
-                            doc.setFont('helvetica', 'normal');
-                            const disziplinText = startliste.konfiguration?.selectedDisziplinen?.join(' • ') || 'Alle Disziplinen';
-                            doc.text(disziplinText, pageWidth / 2, 190, { align: 'center' });
-                            
-                            // Verwende gefilterte Startliste
-                            const gefilterteStartliste = startliste.startliste || [];
-                            
-                            // Gruppiere nur nach Startzeiten
-                            const nachStartzeit = gefilterteStartliste.reduce((acc: Record<string, any[]>, s) => {
-                              const zeit = s.startzeit || startliste.konfiguration?.startzeit || '14:00';
-                              if (!acc[zeit]) acc[zeit] = [];
-                              acc[zeit].push(s);
-                              return acc;
-                            }, {} as Record<string, any[]>);
-                            
-                            const datum = new Date(startliste.konfiguration?.datum || '').toLocaleDateString('de-DE', {
-                              weekday: 'long',
-                              year: 'numeric',
-                              month: 'long',
-                              day: 'numeric'
+                            const { doc, fileName } = await erstelleStartlistenPdf({
+                              starter: startliste.startliste || [],
+                              jahr: currentSaison?.jahr ?? selectedSaison,
+                              datum: startliste.konfiguration?.datum,
+                              austragungsort: startliste.konfiguration?.austragungsort,
+                              durchgang: startliste.konfiguration?.durchgang,
+                              standardStartzeit: startliste.konfiguration?.startzeit,
+                              disziplinen: startliste.konfiguration?.selectedDisziplinen,
+                              meldungen,
+                              schuetzen: schuetzenRes.ok ? (await schuetzenRes.json()).data || [] : [],
+                              mannschaften: mannschaftenRes.ok ? (await mannschaftenRes.json()).data || [] : [],
+                              disziplinenListe: disziplinenRes.ok ? (await disziplinenRes.json()).data || [] : []
                             });
-                            
-                            let globalStartNummer = 1;
-                            let isFirstStart = true;
-                            let currentY = 35;
-                            
-                            Object.entries(nachStartzeit)
-                              .sort(([zeitA], [zeitB]) => zeitA.localeCompare(zeitB)) // Sortiere Uhrzeiten korrekt
-                              .forEach(([startzeit, starterGruppe]: [string, any[]], _startzeitIndex) => {
-                              if (isFirstStart) {
-                                doc.addPage();
-                                isFirstStart = false;
-                              } else {
-                                // Prüfe ob neue Seite nötig ist
-                                if (currentY > pageHeight - 100) {
-                                  doc.addPage();
-                                  currentY = 35;
-                                } else {
-                                  currentY += 20; // Abstand zwischen Starts
-                                }
-                              }
-                                
-                                // Header nur bei neuer Seite
-                                if (currentY < 50) {
-                                  if (logoBase64) {
-                                    try {
-                                      doc.addImage(logoBase64, 'PNG', 15, 10, 20, 20);
-                                    } catch (error) {
-                                      logWarn('Logo konnte nicht eingefügt werden');
-                                    }
-                                  }
-                                  
-                                  doc.setFontSize(12);
-                                  doc.setFont('helvetica', 'bold');
-                                  doc.text('KREISSCHÜTZENVERBAND EINBECK e.V.', 40, 15);
-                                  doc.text('- Kreisschießsportleiterin -', 40, 22);
-                                  
-                                  // Dezente Trennlinie unter dem Kopf
-                                  doc.setFont('helvetica', 'normal');
-                                  doc.setDrawColor(180, 180, 180);
-                                  doc.setLineWidth(0.3);
-                                  doc.line(40, 25, pageWidth - 20, 25);
-                                  currentY = 35;
-                                }
-                                
-                                doc.setFontSize(11);
-                                doc.setFont('helvetica', 'bold');
-                                const austragungsort = startliste.konfiguration?.austragungsort || 'ESG Einbeck';
-                                doc.text(`Start ${globalStartNummer} am: ${datum} um ${startzeit} Uhr im Schützenhaus ${austragungsort}`, 20, currentY);
-                                currentY += 7;
-                                doc.text(`Schießzeit pro Durchgang = ${startliste.konfiguration?.durchgang || 50} Minuten`, 20, currentY);
-                                currentY += 10;
-                                
-                                globalStartNummer++;
-                                const sortierteStarter = starterGruppe.sort((a, b) => {
-                                  const standA = parseInt(a.stand || '999');
-                                  const standB = parseInt(b.stand || '999');
-                                  if (standA !== standB) return standA - standB;
-                                  return a.name.localeCompare(b.name);
-                                });
-                                
-                                const tableData = sortierteStarter.map((s) => {
-                                  // Finde Schütze für echte Mitgliedsnummer
-                                  const schuetze = schuetzenMapPDF[s.name];
-                                  let mitgliedsNr = '08-000-0000';
-                                  if (schuetze?.mitgliedsnummer) {
-                                    const mitgliedsNummerStr = schuetze.mitgliedsnummer.toString();
-                                    if (mitgliedsNummerStr.length >= 7) {
-                                      const teil1 = mitgliedsNummerStr.substring(1, 4).padStart(3, '0');
-                                      const teil2 = mitgliedsNummerStr.substring(4).padStart(3, '0');
-                                      mitgliedsNr = `08-${teil1}-${teil2}`;
-                                    }
-                                  }
-                                  
-                                  const nameParts = s.name.split(' ');
-                                  const nachname = nameParts[nameParts.length - 1];
-                                  const vorname = nameParts.slice(0, -1).join(' ');
-                                  
-                                  // E/M: Prüfe ob Schütze in Mannschaft
-                                  let istMannschaft = false;
-                                  if (schuetze?.id) {
-                                    mannschaftenData.forEach((mannschaftData: any) => {
-                                      if (mannschaftData.schuetzenIds?.includes(schuetze.id)) {
-                                        istMannschaft = true;
-                                      }
-                                    });
-                                  }
-                                  const einzelMannschaft = istMannschaft ? 'M' : 'E';
-                                  
-                                  // LM: Suche in ursprünglichen Meldungen
-                                  const originalMeldung = meldungen.find(m => m.name === s.name && m.disziplin === s.disziplin);
-                                  const lmTeilnahme = originalMeldung?.lmTeilnahme === true;
-                                  
-                                  // Altersklasse: bevorzugt gespeicherte Klasse aus Meldung
-                                  // bzw. Startliste (Single Source of Truth), keine erneute
-                                  // Berechnung mit falschem Jahr.
-                                  const korrekteAltersklasse =
-                                    originalMeldung?.altersklasse || s.altersklasse || 'Unbekannt';
-                                  
-                                  // Hole SPO-Nummer
-                                  const disziplinDoc = disziplinenData.find((d: any) => d.name === s.disziplin);
-                                  const spoNummer = disziplinDoc?.spoNummer || '-';
-                                  
-                                  return [
-                                    String(s.stand || 'N/A').replace(/[<>"'&]/g, ''),
-                                    String(mitgliedsNr).replace(/[<>"'&]/g, ''),
-                                    String(nachname).replace(/[<>"'&]/g, ''),
-                                    String(vorname).replace(/[<>"'&]/g, ''),
-                                    String(s.verein || '').replace(/[<>"'&]/g, ''),
-                                    String(spoNummer).replace(/[<>"'&]/g, ''),
-                                    String(korrekteAltersklasse).replace(/[<>"'&]/g, ''),
-                                    String(einzelMannschaft).replace(/[<>"'&]/g, ''),
-                                    lmTeilnahme ? 'J' : 'N'
-                                  ];
-                                });
-                                
-                                autoTable(doc, {
-                                  startY: currentY,
-                                  head: [['Stand', 'Mitgl.-Nr.', 'Name', 'Vorname', 'Verein', 'Disz.', 'WKl', 'E/M', 'LM']],
-                                  body: tableData,
-                                  theme: 'grid',
-                                  styles: { 
-                                    fontSize: 9,
-                                    cellPadding: 2,
-                                    textColor: [0, 0, 0],
-                                    fillColor: [255, 255, 255],
-                                    valign: 'middle',
-                                    halign: 'center',
-                                    minCellHeight: 10,
-                                    lineWidth: 0.1,
-                                    lineColor: [200, 200, 200]
-                                  },
-                                  headStyles: { 
-                                    fillColor: [235, 235, 235],
-                                    textColor: [0, 0, 0],
-                                    fontStyle: 'bold',
-                                    lineWidth: 0.1,
-                                    lineColor: [200, 200, 200]
-                                  },
-                                  bodyStyles: {
-                                    lineWidth: 0.1,
-                                    lineColor: [200, 200, 200],
-                                    textColor: [0, 0, 0]
-                                  },
-                                  alternateRowStyles: {
-                                    fillColor: [248, 248, 248]
-                                  },
-                                  margin: { left: 10, right: 10 },
-                                  columnStyles: {
-                                    0: { cellWidth: 18 },
-                                    1: { cellWidth: 25 },
-                                    2: { cellWidth: 25 },
-                                    3: { cellWidth: 25 },
-                                    4: { cellWidth: 35 },
-                                    5: { cellWidth: 18 },
-                                    6: { cellWidth: 25 },
-                                    7: { cellWidth: 12 },
-                                    8: { cellWidth: 12 }
-                                  }
-                                });
-                                
-                                currentY = (doc as any).lastAutoTable.finalY;
-                              });
-                            
-                            // Footer auf jeder Seite
-                            const totalPages = doc.getNumberOfPages();
-                            for (let i = 1; i <= totalPages; i++) {
-                              doc.setPage(i);
-                              // Dünne Trennlinie über dem Footer
-                              doc.setDrawColor(200, 200, 200);
-                              doc.setLineWidth(0.2);
-                              doc.line(20, pageHeight - 14, pageWidth - 20, pageHeight - 14);
-                              
-                              doc.setFontSize(8);
-                              doc.setFont('helvetica', 'normal');
-                              doc.setTextColor(120, 120, 120);
-                              doc.text(
-                                `Erstellt am ${new Date().toLocaleDateString('de-DE')} - Kreisschützenverband Einbeck e.V.`,
-                                pageWidth / 2,
-                                pageHeight - 10,
-                                { align: 'center' }
-                              );
-                              doc.text(`Seite ${i} von ${totalPages}`, pageWidth - 20, pageHeight - 10, { align: 'right' });
-                              doc.setTextColor(0, 0, 0);
-                            }
-                            
-                            const sanitizedDatum = String(startliste.konfiguration?.datum || new Date().toISOString().split('T')[0]).replace(/[<>"'&\/\\]/g, '');
-                            const fileName = `Startliste_KM_${sanitizedDatum}.pdf`;
                             void speicherePdf(doc, fileName).then(
                               () => toast(erfolg('PDF erstellt', `Die Startliste ist als ${fileName} gespeichert.`)),
                               (err) => toast(fehlerMeldung('PDF nicht erstellt', grundAus(err), 'Bitte versuche es noch einmal.'))
@@ -1228,7 +976,7 @@ export default function StartlistenV2Uebersicht() {
                             toast(fehlerMeldung('PDF nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
                           }
                         }}
-                        className="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700"
+                        className="bg-red-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-red-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         📝 PDF Drucken
                       </button>
@@ -1283,13 +1031,13 @@ export default function StartlistenV2Uebersicht() {
                             toast(fehlerMeldung('CSV nicht erstellt', grundAus(error), 'Bitte versuche es noch einmal.'));
                           }
                         }}
-                        className="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700"
+                        className="bg-purple-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-purple-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         📊 David21 Import
                       </button>
                       <button
                         onClick={() => handleDelete(startliste.id)}
-                        className="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700"
+                        className="bg-gray-600 text-white px-2 sm:px-4 py-2 rounded hover:bg-gray-700 whitespace-nowrap text-sm sm:text-base"
                       >
                         🗑️ Löschen
                       </button>
@@ -1464,15 +1212,15 @@ export default function StartlistenV2Uebersicht() {
                   
                   {/* Schützen hinzufügen/entfernen */}
                   <div className="bg-green-50 p-4 rounded-lg">
-                    <div className="flex justify-between items-center mb-3">
+                    <div className="flex flex-col gap-3 mb-3 sm:flex-row sm:justify-between sm:items-center">
                       <h4 className="font-medium text-green-900">Schützen verwalten</h4>
-                      <div className="flex gap-2">
+                      <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-end">
                         <button
                           onClick={() => {
                             setSwapMode(!swapMode);
                             setSelectedForSwap([]);
                           }}
-                          className={`px-3 py-1 rounded text-sm transition-colors ${
+                          className={`px-3 py-2 sm:py-1 rounded text-sm transition-colors ${
                             swapMode 
                               ? 'bg-orange-600 text-white hover:bg-orange-700' 
                               : 'bg-orange-100 text-orange-800 hover:bg-orange-200'
@@ -1483,14 +1231,14 @@ export default function StartlistenV2Uebersicht() {
                         {swapMode && selectedForSwap.length === 2 && (
                           <button
                             onClick={swapShooters}
-                            className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                            className="bg-green-600 text-white px-3 py-2 sm:py-1 rounded text-sm hover:bg-green-700"
                           >
                             ✅ Tauschen
                           </button>
                         )}
                         <button
                           onClick={() => setShowAddShooter(!showAddShooter)}
-                          className="bg-green-600 text-white px-3 py-1 rounded text-sm hover:bg-green-700"
+                          className="bg-green-600 text-white px-3 py-2 sm:py-1 rounded text-sm hover:bg-green-700"
                         >
                           + Schütze hinzufügen
                         </button>
@@ -1504,7 +1252,7 @@ export default function StartlistenV2Uebersicht() {
                               });
                             }
                           }}
-                          className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700"
+                          className="bg-blue-600 text-white px-3 py-2 sm:py-1 rounded text-sm hover:bg-blue-700"
                           title="Alle Positionen automatisch neu berechnen"
                         >
                           🔄 Positionen neu berechnen
@@ -1583,11 +1331,11 @@ export default function StartlistenV2Uebersicht() {
                   </div>
                   {/* Vereins-Tools */}
                   <div className="bg-purple-50 p-4 rounded-lg">
-                    <div className="flex justify-between items-center mb-3">
+                    <div className="flex items-start justify-between gap-3 mb-3">
                       <h4 className="font-medium text-purple-900">Vereins-Management</h4>
                       <button
                         onClick={() => setShowVereinsTools(!showVereinsTools)}
-                        className="text-purple-600 hover:text-purple-800 text-sm"
+                        className="text-purple-600 hover:text-purple-800 text-sm shrink-0 whitespace-nowrap py-1"
                       >
                         {showVereinsTools ? 'Ausblenden' : 'Anzeigen'}
                       </button>
@@ -1600,9 +1348,9 @@ export default function StartlistenV2Uebersicht() {
                           <h5 className="font-medium mb-2">📊 Vereins-Übersicht</h5>
                           <div className="text-xs space-y-1 max-h-32 overflow-y-auto">
                             {Object.entries(getVereinsUebersicht()).map(([verein, zeiten]) => (
-                              <div key={verein} className="flex justify-between border-b border-gray-100 dark:border-gray-700 py-1">
+                              <div key={verein} className="flex flex-col gap-1 sm:flex-row sm:justify-between border-b border-gray-100 dark:border-gray-700 py-1">
                                 <span className="font-medium">{verein}:</span>
-                                <span className="flex gap-3">
+                                <span className="flex flex-wrap gap-2 sm:gap-3">
                                   {Object.entries(zeiten as Record<string, number>).map(([zeit, anzahl]) => (
                                     <span key={zeit} className="text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-2 py-1 rounded">
                                       {zeit}h: {anzahl}
@@ -1617,7 +1365,7 @@ export default function StartlistenV2Uebersicht() {
                         {/* Verein vorziehen */}
                         <div className="bg-white p-3 rounded border">
                           <h5 className="font-medium mb-2">⏰ Verein vorziehen</h5>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                             <select
                               value={selectedVerein}
                               onChange={(e) => setSelectedVerein(e.target.value)}
@@ -1648,8 +1396,8 @@ export default function StartlistenV2Uebersicht() {
                   
                   {/* Starter-Suche */}
                   <div className="bg-yellow-50 p-3 rounded-lg border border-yellow-200 mb-4">
-                    <div className="flex items-center gap-2">
-                      <label className="text-sm font-medium text-yellow-900">🔍 Starter suchen:</label>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <label className="text-sm font-medium text-yellow-900 whitespace-nowrap">🔍 Starter suchen:</label>
                       <input
                         type="text"
                         value={starterSuche}
@@ -1682,7 +1430,7 @@ export default function StartlistenV2Uebersicht() {
                           }
                         }}
                         placeholder="Name, Verein oder Disziplin eingeben..."
-                        className="flex-1 px-3 py-1 border rounded text-sm"
+                        className="flex-1 px-3 py-2 sm:py-1 border rounded text-sm"
                       />
                       {starterSuche && (
                         <button
@@ -1696,8 +1444,9 @@ export default function StartlistenV2Uebersicht() {
                   </div>
                   
                   {/* Startliste bearbeiten */}
-                  <div className="space-y-2 max-h-[60vh] overflow-y-auto bg-gray-50 rounded-lg p-3" id="startliste-container">
-                    <div className="grid grid-cols-9 gap-2 p-2 bg-gray-200 dark:bg-gray-700 rounded font-medium text-sm dark:text-white">
+                  <p className="text-xs text-gray-500 md:hidden">↔ Die Starterliste lässt sich seitlich wischen.</p>
+                  <div className="space-y-2 max-h-[60vh] overflow-auto bg-gray-50 rounded-lg p-3" id="startliste-container">
+                    <div className="grid grid-cols-9 gap-2 p-2 bg-gray-200 dark:bg-gray-700 rounded font-medium text-sm dark:text-white min-w-[900px] md:min-w-0">
                       <div className="col-span-2">Name</div>
                       <div>Verein</div>
                       <div>Disziplin</div>
@@ -1838,7 +1587,7 @@ export default function StartlistenV2Uebersicht() {
                               toggleSwapSelection(index);
                             }
                           }}
-                          className={`grid grid-cols-9 gap-2 p-2 rounded border transition-all ${
+                          className={`grid grid-cols-9 gap-2 p-2 rounded border transition-all min-w-[900px] md:min-w-0 ${
                             swapMode 
                               ? selectedForSwap.includes(index)
                                 ? 'bg-orange-100 border-orange-400 cursor-pointer'
@@ -1871,7 +1620,7 @@ export default function StartlistenV2Uebersicht() {
                           onChange={(e) => {
                           updateStarter(index, 'verein', e.target.value);
                         }}
-                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-40"
+                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-full min-w-0"
                         />
                         <input
                           type="text"
@@ -1879,7 +1628,7 @@ export default function StartlistenV2Uebersicht() {
                           onChange={(e) => {
                           updateStarter(index, 'disziplin', e.target.value);
                         }}
-                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-40"
+                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-full min-w-0"
                         />
                         <select
                           value={starter.stand}
@@ -1968,7 +1717,7 @@ export default function StartlistenV2Uebersicht() {
                               startliste: sortierteStartliste
                             });
                           }}
-                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-20"
+                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-full min-w-0"
                         />
                         <input
                           type="number"
@@ -1992,7 +1741,7 @@ export default function StartlistenV2Uebersicht() {
                               startliste: sortierteStartliste
                             });
                           }}
-                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-10 text-center"
+                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-full min-w-0 text-center"
                           min="1"
                           max="99"
                         />
@@ -2002,7 +1751,7 @@ export default function StartlistenV2Uebersicht() {
                           onChange={(e) => {
                             updateStarter(index, 'anmerkung', e.target.value);
                           }}
-                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-24"
+                          className="p-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white w-full min-w-0"
                         />
                         <div className="flex items-center justify-center">
                           <input
