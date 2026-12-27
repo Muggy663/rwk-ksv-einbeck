@@ -4,6 +4,10 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.5.4_w (27.12.2026)
+- **KM-Orga: Meldungen nach Disziplin sortiert**: Unter „Alle Meldungen“ stehen die Meldungen jetzt wie in der Übersicht der Sportleiter nach Disziplin (SpO-Nummer, z. B. 1.10, 1.11, 2.10, 12.10) und innerhalb einer Disziplin nach Nachname und Vorname. Die Spalte „Disziplin“ sortiert ebenfalls nach SpO-Nummer
+- **KM-Orga: Übersicht „Meldungen nach Disziplinen“**: Über der Liste steht die Anzahl der Meldungen je Disziplin mit Gesamtzahl. Sie berücksichtigt die Filter, mit gewähltem Verein also nur dessen Meldungen
+---
 ## Version 3.5.3.3_w (26.12.2026)
 - **Registrierung mit Sicherheitsabfrage**: Wer sich neu registriert, setzt jetzt das Häkchen „Ich bin kein Roboter“. Der Server prüft die Abfrage bei Google. Ohne gültige Abfrage gibt es keine Schießnachweis-Rechte und keine Info-Mail, das angelegte Konto wird wieder entfernt. Bestehende Konten und die Anmeldung sind nicht betroffen. Anlass waren drei automatisch angelegte Testkonten, die gelöscht wurden
 - **Schützen anlegen nur mit Berechtigung**: Über die Schnittstelle dürfen nur noch Admin, KM-Orga und Sportleiter Schützen anlegen, Sportleiter nur für den eigenen Verein

@@ -343,6 +343,21 @@ export default function KMAdminMeldungen() {
     }
   };
 
+  // Disziplin nach SpO-Nummer numerisch (1.10, 1.11, 2.10, 11.11, 12.10), dann nach Name
+  const vergleicheDisziplin = (a: any, b: any): number => {
+    const na = parseFloat(String(a?.spoNummer ?? ''));
+    const nb = parseFloat(String(b?.spoNummer ?? ''));
+    const aOk = !Number.isNaN(na);
+    const bOk = !Number.isNaN(nb);
+    if (aOk && bOk && na !== nb) return na - nb;
+    if (aOk !== bOk) return aOk ? -1 : 1;
+    return String(a?.name ?? '').localeCompare(String(b?.name ?? ''), 'de');
+  };
+  const schuetzeSortKey = (schuetzeId: string) => {
+    const s: any = schuetzen.find(x => x.id === schuetzeId);
+    return `${s?.lastName ?? s?.name ?? ''} ${s?.firstName ?? ''}`.trim();
+  };
+
   const filteredMeldungen = meldungen.filter(meldung => {
     const schuetze = schuetzen.find(s => s.id === meldung.schuetzeId);
     const disziplin = disziplinen.find(d => d.id === meldung.disziplinId);
@@ -365,12 +380,19 @@ export default function KMAdminMeldungen() {
     }
     return true;
   }).sort((a, b) => {
-    if (!sortBy) return 0;
+    // Standard (wie in der Übersicht der Sportleiter): Disziplin nach SpO-Nummer, dann Nachname, Vorname
+    if (!sortBy || sortBy === 'disziplin') {
+      const d = vergleicheDisziplin(
+        disziplinen.find(x => x.id === a.disziplinId) || { spoNummer: a.spoNummer },
+        disziplinen.find(x => x.id === b.disziplinId) || { spoNummer: b.spoNummer }
+      );
+      const richtung = sortBy === 'disziplin' && sortOrder === 'desc' ? -1 : 1;
+      if (d !== 0) return d * richtung;
+      return schuetzeSortKey(a.schuetzeId).localeCompare(schuetzeSortKey(b.schuetzeId), 'de');
+    }
     
     const schuetzeA = schuetzen.find(s => s.id === a.schuetzeId);
     const schuetzeB = schuetzen.find(s => s.id === b.schuetzeId);
-    const disziplinA = disziplinen.find(d => d.id === a.disziplinId);
-    const disziplinB = disziplinen.find(d => d.id === b.disziplinId);
     const vereinIdA = getShooterClubId(schuetzeA);
     const vereinIdB = getShooterClubId(schuetzeB);
     const vereinA = clubs.find(c => c.id === vereinIdA);
@@ -387,10 +409,6 @@ export default function KMAdminMeldungen() {
       case 'verein':
         valueA = vereinA?.name || '';
         valueB = vereinB?.name || '';
-        break;
-      case 'disziplin':
-        valueA = disziplinA?.name || '';
-        valueB = disziplinB?.name || '';
         break;
       case 'lm':
         return sortOrder === 'asc' ? (a.lmTeilnahme ? 1 : -1) : (a.lmTeilnahme ? -1 : 1);
@@ -604,6 +622,39 @@ export default function KMAdminMeldungen() {
           </CardContent>
         </Card>
       )}
+
+      {selectedSaison && filteredMeldungen.length > 0 && (() => {
+        // Übersicht wie bei den Sportleitern: Anzahl je Disziplin (berücksichtigt die Filter)
+        const anzahl = new Map<string, number>();
+        for (const m of filteredMeldungen) anzahl.set(m.disziplinId, (anzahl.get(m.disziplinId) || 0) + 1);
+        const zeilen = [...anzahl.entries()]
+          .map(([id, n]) => ({ id, n, d: disziplinen.find(x => x.id === id) }))
+          .sort((x, y) => vergleicheDisziplin(x.d || {}, y.d || {}));
+        return (
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>
+                Meldungen nach Disziplinen
+                {filter.verein ? ` – ${clubs.find(c => c.id === filter.verein)?.name || ''}` : ''}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {zeilen.map(z => (
+                  <div key={z.id} className="flex justify-between">
+                    <span className="text-sm">{z.d ? `${z.d.spoNummer ? `${z.d.spoNummer} - ` : ''}${z.d.name}` : 'Unbekannte Disziplin'}</span>
+                    <span className="font-medium">{z.n}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between border-t pt-2 font-medium">
+                  <span className="text-sm">Gesamt</span>
+                  <span>{filteredMeldungen.length}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {selectedSaison && (
         <Card>
