@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { chunk } from '@/lib/utils/shooter-cleanup';
 
 export async function POST(request: NextRequest) {
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     if (!authUser) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
-    if (authUser.email !== 'admin@rwk-einbeck.de') {
+    if (authUser.email !== 'admin@rwk-einbeck.de' || !istAdminToken(authUser)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

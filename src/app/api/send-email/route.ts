@@ -4,12 +4,11 @@ import { initializeApp, getApps } from 'firebase/app';
 import { getFirestore, doc, getDoc } from 'firebase/firestore';
 import { secureLogger } from '@/lib/utils/secure-logger';
 import { validateEmail } from '@/lib/utils/input-validator';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
 import { cleanText, escapeHtml, singleLine } from '@/lib/utils/text-clean';
 import { validateFileContent } from '@/lib/utils/file-signature';
 
-const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_MESSAGE_LENGTH = 20000;
 const MAX_RECIPIENTS_USER = 25;
@@ -52,7 +51,7 @@ export async function POST(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ success: false, message: 'Anmeldung erforderlich.' }, { status: 401 });
     }
-    const isAdmin = ADMIN_EMAILS.includes((user.email || '').toLowerCase());
+    const isAdmin = istAdminToken(user);
 
     // Nicht-Admins: höchstens 20 Sendevorgänge pro Stunde.
     if (!isAdmin) {
@@ -113,6 +112,20 @@ export async function POST(request: NextRequest) {
         success: false, 
         message: 'Keine gültigen E-Mail-Adressen gefunden.' 
       }, { status: 400 });
+    }
+
+    // Nicht-Admins (Ergebnis-/Mannschaftsmeldungen) schreiben nur an den RWK-Leiter und an sich selbst.
+    // Sonst ließe sich der Mailversand für beliebige Empfänger (Spam) missbrauchen.
+    if (!isAdmin) {
+      const eigene = (user.email || '').toLowerCase();
+      const fremd = validRecipients.filter((r) => r.email !== REPLY_TO && r.email !== eigene);
+      if (fremd.length > 0) {
+        secureLogger.warn('Non-admin tried to send to foreign recipients', 'send-email-api');
+        return NextResponse.json({
+          success: false,
+          message: 'Du kannst nur an den RWK-Leiter und an dich selbst senden.'
+        }, { status: 403 });
+      }
     }
 
     const maxRecipients = isAdmin ? MAX_RECIPIENTS_ADMIN : MAX_RECIPIENTS_USER;

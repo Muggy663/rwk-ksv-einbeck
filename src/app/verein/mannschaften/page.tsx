@@ -84,6 +84,9 @@ export default function VereinMannschaftenPage() {
   const [allClubShootersForDialog, setAllClubShootersForDialog] = useState<Shooter[]>([]);
   const [allClubShootersForDisplay, setAllClubShootersForDisplay] = useState<Shooter[]>([]);
   const [allTeamsForValidation, setAllTeamsForValidation] = useState<TeamValidationInfo[]>([]);
+  // Doppelstart-Hinweise (RWK-Ordnung §7): eigene Schützen-ID -> Mannschaften anderer Vereine im selben Jahr
+  const [doppelstarts, setDoppelstarts] = useState<Record<string, Array<{ verein: string; mannschaft: string; leagueType: string; sicher: boolean }>>>({});
+  const [doppelstartFehler, setDoppelstartFehler] = useState(false);
 
   const [isLoadingPageData, setIsLoadingPageData] = useState(true);
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
@@ -448,6 +451,23 @@ export default function VereinMannschaftenPage() {
       });
       setAllTeamsForValidation(teamsForValidationData);
 
+      // Doppelstart-Prüfung im Hintergrund (Server, weil fremde Vereine nicht im Browser gelesen werden).
+      // Nur ein Hinweis: Fehler sperren das Formular nicht.
+      setDoppelstartFehler(false);
+      authFetch(`/api/rwk/doppelstart?clubId=${encodeURIComponent(clubIdForDialog)}&jahr=${compYearForDialog}`)
+        .then(async (res) => {
+          const json = await res.json().catch(() => ({}));
+          if (requestId !== dialogRequestIdRef.current) return;
+          if (!res.ok || !json?.success) throw new Error(json?.error || `Status ${res.status}`);
+          setDoppelstarts(json.data || {});
+        })
+        .catch((e) => {
+          if (requestId !== dialogRequestIdRef.current) return;
+          logWarn('Doppelstart-Prüfung nicht möglich:', e instanceof Error ? e.message : String(e));
+          setDoppelstarts({});
+          setDoppelstartFehler(true);
+        });
+
     } catch (error) {
       if (requestId !== dialogRequestIdRef.current) return;
       logError("VMP DIALOG DEBUG: Error fetching dialog data:", error);
@@ -712,6 +732,17 @@ export default function VereinMannschaftenPage() {
             if (conflictFound) {
                  toast({ title: "Regelverstoß Schützenzuordnung", description: `${shooterInfo.name} ist bereits in einem ${categoryOfCurrentTeamForValidation}-Team in ${teamDataToSave.competitionYear} gemeldet.`, variant: "destructive", duration: 10000 });
                  setIsSubmittingForm(false); return;
+            }
+            // Doppelmitglied: dieselbe Person startet in dieser Disziplin schon für einen anderen Verein.
+            // Nur Warnung (RWK-Ordnung §7: dann außer Konkurrenz), gespeichert wird trotzdem.
+            const fremd = (doppelstarts[shooterId] || []).filter(t => !t.leagueType || t.leagueType === categoryOfCurrentTeamForValidation);
+            if (fremd.length > 0) {
+              const wer = shooterInfo.firstName && shooterInfo.lastName ? `${shooterInfo.firstName} ${shooterInfo.lastName}` : shooterInfo.name;
+              toast({
+                title: "Hinweis: möglicher Doppelstart",
+                description: `${wer} steht ${teamDataToSave.competitionYear} in ${categoryOfCurrentTeamForValidation} schon für ${fremd.map(t => `${t.verein} (${t.mannschaft})`).join(', ')}. Nach RWK-Ordnung §7 darf ein Schütze pro Disziplin nur für einen Verein starten, sonst wird er außer Konkurrenz gewertet. Gespeichert wird trotzdem, bitte mit dem RWK-Leiter klären.`,
+                duration: 15000,
+              });
             }
           }
         }
@@ -1679,7 +1710,10 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                 
                 <div className="space-y-2 pt-4 border-t mt-4">
                   <div className="flex justify-between items-center mb-1.5">
-                    <Label className="text-base font-medium">Schützen für diese Mannschaft auswählen ({allClubShootersForDialog.length} gefunden)</Label>
+                    <div className="flex items-center gap-1.5">
+                      <Label className="text-base font-medium">Schützen für diese Mannschaft auswählen ({allClubShootersForDialog.length} gefunden)</Label>
+                      <HelpTooltip text="Hier stehen alle Mitglieder deines Vereins. Ausgegraut ist, wer in diesem Jahr schon in einer Mannschaft deines Vereins mit derselben Disziplin steht. Ein gelber Hinweis ⚠ heißt: Die Person ist auch in einem anderen Verein Mitglied und schießt dort in dieser Disziplin schon. Du kannst sie trotzdem auswählen." />
+                    </div>
                     <span className="text-sm text-muted-foreground">{selectedShooterIdsInForm.length} / {MAX_SHOOTERS_PER_TEAM} ausgewählt</span>
                   </div>
                   
@@ -1712,6 +1746,12 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                     </div>
                   )}
                   
+                  {doppelstartFehler && (
+                    <p className="mb-2 text-xs text-muted-foreground flex items-center gap-1">
+                      Doppelstart-Prüfung gerade nicht möglich, Speichern geht trotzdem.
+                      <HelpTooltip text="Die App prüft im Hintergrund, ob Doppelmitglieder in einem anderen Verein schon in derselben Disziplin starten. Das hat gerade nicht geklappt, zum Beispiel wegen der Verbindung. Öffne die Mannschaft später noch einmal, dann wird erneut geprüft." />
+                    </p>
+                  )}
                   <div className="mb-2">
                     <Input
                       type="search"
@@ -1779,6 +1819,8 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                               if (isDisabledByMax && !isDisabledByDisciplineConflict) disableReason = "(Max. Schützen erreicht)";
                               
                               const finalIsDisabled = isDisabledByMax || isLoadingDialogData || isDisabledByDisciplineConflict;
+                              // Doppelmitglied, das in dieser Disziplin schon für einen anderen Verein startet (nur Hinweis)
+                              const fremdeStarts = (doppelstarts[shooter.id] || []).filter(t => !teamLeagueData?.type || !t.leagueType || t.leagueType === teamLeagueData.type);
                               return (
                                 <div key={shooter.id} className="flex items-center space-x-3 p-1.5 hover:bg-muted/50 rounded-md">
                                   <Checkbox
@@ -1794,7 +1836,26 @@ Angelegt von: ${user?.displayName || user?.email || 'Unbekannt'}`);
                                       {isSelected && ' ✓'}
                                     </div>
                                     <span className='text-xs text-muted-foreground block'>(Schnitt Vorjahr: folgt)</span>
-                                    {finalIsDisabled && disableReason && <span className="text-xs text-destructive ml-1">{disableReason}</span>}
+                                    {finalIsDisabled && disableReason && (
+                                      <span className="text-xs text-destructive ml-1 inline-flex items-center gap-1">
+                                        {disableReason}
+                                        <HelpTooltip
+                                          iconClassName="h-3.5 w-3.5"
+                                          text={isDisabledByDisciplineConflict
+                                            ? 'Ein Schütze darf pro Jahr und Disziplin nur in einer Mannschaft deines Vereins stehen. Nimm ihn erst aus der anderen Mannschaft heraus, wenn er wechseln soll.'
+                                            : `Eine Mannschaft hat höchstens ${MAX_SHOOTERS_PER_TEAM} Schützen. Entferne oben erst einen Schützen, um einen anderen auszuwählen.`}
+                                        />
+                                      </span>
+                                    )}
+                                    {fremdeStarts.length > 0 && (
+                                      <span className="text-xs text-amber-700 dark:text-amber-400 mt-0.5 flex items-start gap-1">
+                                        <span>⚠ {fremdeStarts[0].sicher ? 'Startet' : 'Startet vermutlich'} schon für {fremdeStarts.map(t => `${t.verein} (${t.mannschaft})`).join(', ')}</span>
+                                        <HelpTooltip
+                                          iconClassName="h-3.5 w-3.5 text-amber-700 dark:text-amber-400"
+                                          text={`Diese Person ist auch in einem anderen Verein Mitglied und steht dort in diesem Jahr schon in einer ${teamLeagueData?.type || ''}-Mannschaft. Nach RWK-Ordnung §7 darf ein Schütze pro Disziplin nur für einen Verein starten, ein Doppelstart wird außer Konkurrenz gewertet. ${fremdeStarts[0].sicher ? 'Erkannt über die Mitglieds- bzw. Verbandsnummer.' : 'Erkannt über gleichen Namen und Jahrgang. Es kann auch eine andere Person sein.'} Du kannst trotzdem speichern, kläre es bitte mit dem RWK-Leiter.`}
+                                        />
+                                      </span>
+                                    )}
                                   </Label>
                                 </div>
                               );

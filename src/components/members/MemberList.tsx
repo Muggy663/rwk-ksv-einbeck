@@ -47,7 +47,7 @@ import {
 import type { MemberPermissions } from '@/lib/permissions/memberPermissions';
 import type { KmAltersklasse } from '@/lib/utils/altersklassen';
 import { aktivesSaisonJahr, berechneKmAltersklassen } from '@/lib/members/km-altersklasse';
-import { istGueltigesGeburtsjahr, geburtsjahrHinweis } from '@/lib/members/stammdaten';
+import { istGueltigesGeburtsjahr, geburtsjahrHinweis, mitgliedsnummerAnzeige, mitgliedsnummerSpeichern } from '@/lib/members/stammdaten';
 
 interface MemberListProps {
   permissions: MemberPermissions;
@@ -66,6 +66,8 @@ interface Member {
   birthYear?: number;
   clubId?: string;
   mitgliedsnummer?: string;
+  /** Verbandsnummer vom Erstverein, nur bei Doppelmitgliedern */
+  verbandsnummer?: string;
   email?: string;
   telefon?: string;
   mobil?: string;
@@ -88,6 +90,7 @@ const EMPTY_FORM = {
   birthYear: '',
   clubId: '',
   mitgliedsnummer: '',
+  verbandsnummer: '',
   email: '',
   telefon: '',
   mobil: '',
@@ -260,7 +263,7 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
     const term = searchTerm.trim().toLowerCase();
     const filtered = members.filter((m) => {
       if (!term) return true;
-      const hay = `${m.name || ''} ${m.firstName || ''} ${m.lastName || ''} ${m.mitgliedsnummer || ''}`.toLowerCase();
+      const hay = `${m.name || ''} ${m.firstName || ''} ${m.lastName || ''} ${m.mitgliedsnummer || ''} ${mitgliedsnummerAnzeige(m.mitgliedsnummer)} ${m.verbandsnummer || ''} ${mitgliedsnummerAnzeige(m.verbandsnummer)}`.toLowerCase();
       return hay.includes(term);
     });
 
@@ -325,7 +328,8 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       gender: (m.gender as any) || 'male',
       birthYear: m.birthYear ? String(m.birthYear) : '',
       clubId: m.clubId || '',
-      mitgliedsnummer: m.mitgliedsnummer || '',
+      mitgliedsnummer: mitgliedsnummerAnzeige(m.mitgliedsnummer),
+      verbandsnummer: mitgliedsnummerAnzeige(m.verbandsnummer),
       email: m.email || '',
       telefon: m.telefon || m.phone || '',
       mobil: m.mobil || '',
@@ -360,7 +364,8 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
         gender: form.gender,
         birthYear: form.birthYear === '' ? null : Number(form.birthYear),
         clubId: form.clubId,
-        mitgliedsnummer: form.mitgliedsnummer.trim(),
+        mitgliedsnummer: mitgliedsnummerSpeichern(form.mitgliedsnummer),
+        verbandsnummer: mitgliedsnummerSpeichern(form.verbandsnummer),
         email: form.email.trim(),
         telefon: form.telefon.trim(),
         mobil: form.mobil.trim(),
@@ -515,7 +520,16 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                   return (
                     <tr key={m.id} className="border-t hover:bg-muted/30">
                       <td className="px-3 py-2 font-medium">{m.name || `${m.firstName || ''} ${m.lastName || ''}`.trim()}</td>
-                      {showMitgliedsnummer && <td className="px-3 py-2">{m.mitgliedsnummer || '—'}</td>}
+                      {showMitgliedsnummer && (
+                        <td className="px-3 py-2">
+                          {mitgliedsnummerAnzeige(m.mitgliedsnummer) || '—'}
+                          {m.verbandsnummer && (
+                            <div className="text-xs text-muted-foreground" title="Verbandsnummer vom Erstverein (Doppelmitglied)">
+                              Verband: {mitgliedsnummerAnzeige(m.verbandsnummer)}
+                            </div>
+                          )}
+                        </td>
+                      )}
                       <td className="px-3 py-2">{m.birthYear || '—'}</td>
                       <td className="px-3 py-2">{m.gender === 'male' ? 'm' : m.gender === 'female' ? 'w' : '—'}</td>
                       <td className="px-3 py-2">{clubName(m.clubId)}</td>
@@ -585,7 +599,10 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                       {showMitgliedsnummer && (
                         <div className="col-span-2">
                           <span className="text-muted-foreground">Mitgl.-Nr.: </span>
-                          {m.mitgliedsnummer || '—'}
+                          {mitgliedsnummerAnzeige(m.mitgliedsnummer) || '—'}
+                          {m.verbandsnummer && (
+                            <span className="text-muted-foreground"> · Verband: {mitgliedsnummerAnzeige(m.verbandsnummer)}</span>
+                          )}
                         </div>
                       )}
                       <div className="col-span-2">
@@ -685,6 +702,16 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                 id="mitgliedsnummer"
                 value={form.mitgliedsnummer}
                 onChange={(e) => setForm({ ...form, mitgliedsnummer: e.target.value })}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="verbandsnummer">Verbandsnummer (nur bei Doppelmitgliedern)</Label>
+              <Input
+                id="verbandsnummer"
+                value={form.verbandsnummer}
+                placeholder="Nummer vom Erstverein, sonst leer lassen"
+                onChange={(e) => setForm({ ...form, verbandsnummer: e.target.value })}
               />
             </div>
 

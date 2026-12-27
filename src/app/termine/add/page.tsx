@@ -99,7 +99,7 @@ function AddTerminForm() {
             .filter(doc => {
               const data = doc.data();
               return !data.name.toLowerCase().includes('development') && 
-                     !data.name.toLowerCase().includes('test');
+                     !/\btest\b/i.test(data.name); // nur echte Test-Einträge, nicht Namen, die 'test' enthalten
             })
             .map(doc => {
               const data = doc.data();

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
-import { requireKMOrga } from '@/lib/auth/api-auth';
+import { requireKMOrga, requireKMAuth } from '@/lib/auth/api-auth';
 
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
+    // Startlisten enthalten Namen und Vereine: nur für angemeldete Nutzer mit KM-Rolle
+    const auth = await requireKMAuth(request);
+    if (!auth.ok) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     const snapshot = await adminDb.collection('km_startlisten_v2').orderBy('createdAt', 'desc').get();
     const startlisten = snapshot.docs.map(doc => ({
       id: doc.id,

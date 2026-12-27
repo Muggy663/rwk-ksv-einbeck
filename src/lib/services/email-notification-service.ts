@@ -88,8 +88,10 @@ Rundenwettkampfleiter KSVE Einbeck`);
     const recipients: Array<{name: string, email: string}> = [
       { name: 'RWK-Leiter', email: 'rwk-leiter-ksve@gmx.de' }
     ];
-    if (data.userName && data.userName.includes('@') && data.userName !== 'admin@rwk-einbeck.de') {
-      recipients.push({ name: data.userName, email: data.userName });
+    // Kopie an die eigene Konto-Adresse (der Server erlaubt nur RWK-Leiter und die eigene Adresse)
+    const eigeneAdresse = auth.currentUser?.email || '';
+    if (eigeneAdresse && eigeneAdresse !== 'admin@rwk-einbeck.de' && eigeneAdresse.toLowerCase() !== 'rwk-leiter-ksve@gmx.de') {
+      recipients.push({ name: data.userName || eigeneAdresse, email: eigeneAdresse });
     }
     emailFormData.append('recipients', JSON.stringify(recipients));
 

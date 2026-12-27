@@ -35,18 +35,18 @@ async function bereitstellen(blob: Blob, filename: string, mimeType: string): Pr
     typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 
   if (isNativeApp) {
+    // Die App-WebView kann weder <a download> noch data:-Adressen speichern (das Share-Plugin
+    // nimmt nur echte Dateien). Daher: Datei kurz auf dem Server ablegen und im Browser öffnen,
+    // Chrome speichert sie dann wie jeden Download. Funktioniert ohne neue App-Version.
     try {
-      const { Share } = await import('@capacitor/share');
-      const base64 = await blobToBase64(blob);
-      await Share.share({
-        title: filename,
-        url: `data:${mimeType};base64,${base64}`,
-        dialogTitle: filename,
-      });
-      return 'shared';
+      await appDownloadUeberBrowser(blob, filename, mimeType);
+      return 'downloaded';
     } catch (error) {
-      logError('Teilen in der App fehlgeschlagen, versuche Download-Fallback:', error);
-      // Fällt unten auf den Web-Weg zurück.
+      if (error instanceof GroesseFehler) throw error;
+      logError('Speichern in der App fehlgeschlagen:', error);
+      // Kein stiller Ersatz-Download: <a download> speichert in der App-WebView nichts,
+      // eine Erfolgsmeldung wäre falsch. Lieber ehrlich melden.
+      throw new Error('Die Datei konnte in der App nicht gespeichert werden. Bitte prüfe die Internetverbindung oder öffne rwk-einbeck.de im Browser.');
     }
   }
   return webBereitstellen(blob, filename, mimeType);
@@ -143,13 +143,26 @@ function teilenPerKnopf(datei: File): Promise<'shared' | 'downloaded'> {
   });
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve((reader.result as string).split(',')[1] || '');
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
+/** Fehler mit fertiger Meldung für den Nutzer (Datei zu groß) */
+class GroesseFehler extends Error {}
+
+/** Android-/iOS-App: Datei über /api/datei-ablage bereitstellen und im System-Browser herunterladen. */
+async function appDownloadUeberBrowser(blob: Blob, filename: string, mimeType: string): Promise<void> {
+  if (blob.size > 4 * 1024 * 1024) {
+    throw new GroesseFehler(`Die Datei ist zu groß für die App (${(blob.size / 1024 / 1024).toFixed(1)} MB, höchstens 4 MB). Bitte öffne rwk-einbeck.de im Browser und lade sie dort herunter.`);
+  }
+  const { authFetch } = await import('@/lib/auth/authFetch');
+  const res = await authFetch('/api/datei-ablage', {
+    method: 'POST',
+    headers: { 'Content-Type': mimeType || 'application/octet-stream', 'x-dateiname': encodeURIComponent(filename) },
+    body: blob,
   });
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 413) throw new GroesseFehler(`${json?.error || 'Die Datei ist zu groß.'} Bitte öffne rwk-einbeck.de im Browser und lade sie dort herunter.`);
+  if (!res.ok || !json?.url) throw new Error(json?.error || `Status ${res.status}`);
+  const url = new URL(json.url, window.location.origin).toString();
+  const { Browser } = await import('@capacitor/browser');
+  await Browser.open({ url });
 }
 
 /** iPhone/iPad, vom Homescreen gestartet (nicht im Safari-Tab). */

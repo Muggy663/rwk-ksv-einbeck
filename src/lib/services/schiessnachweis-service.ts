@@ -512,6 +512,14 @@ export class SchießnachweisService {
     for (const k of kandidaten) {
       // Eigene JSON-Sicherung: gleiche Kennung = derselbe Eintrag
       if (typeof k.__id === 'string' && vorhandeneIds.has(k.__id)) { doppelt++; continue; }
+      // Mit Kennung (eigene JSON-Sicherung) entscheidet nur die Kennung: zwei gleiche Trainings am selben
+      // Tag sind zwei echte Einträge und dürfen nicht als "doppelt" verloren gehen.
+      if (typeof k.__id === 'string' && /^[\w-]{6,80}$/.test(k.__id)) {
+        vorhandeneIds.add(k.__id);
+        vorhanden.add(this.doppelSchluessel(k as any));
+        neu.push(k);
+        continue;
+      }
       const schluessel = this.doppelSchluessel(k as any);
       if (vorhanden.has(schluessel)) { doppelt++; continue; }
       vorhanden.add(schluessel); // auch Doppel innerhalb der Datei

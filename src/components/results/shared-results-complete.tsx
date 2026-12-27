@@ -561,7 +561,11 @@ export default function SharedResultsPage({
     let neuGezaehlt = 0;
     let duplikateGezaehlt = 0;
     setPendingScores(prev => {
+      // Derselbe Schütze darf auch innerhalb EINES Handzettels nur einmal übernommen werden
+      const schonGesehen = new Set<string>();
       const filteredResults = ocrResults.filter(result => {
+        if (schonGesehen.has(result.shooterId)) return false;
+        schonGesehen.add(result.shooterId);
         const existsInDB = existingScoresForTeamAndRound.some(existing =>
           existing.shooterId === result.shooterId && existing.durchgang === parsedRound
         );
@@ -590,7 +594,8 @@ export default function SharedResultsPage({
         ...meldendeTeam(),
         shooterId: result.shooterId,
         shooterName: result.shooterName,
-        shooterGender: 'unknown',
+        // Geschlecht aus den Stammdaten (sonst fehlt der Schütze in der Damen-/Herren-Statistik)
+        shooterGender: allShootersFromDB.find(sh => sh.id === result.shooterId)?.gender || 'unknown',
         durchgang: parsedRound,
         totalRinge: result.score,
         scoreInputType: (existingScoresForTeamAndRound.length > 0 ? 'post' : 'regular'),

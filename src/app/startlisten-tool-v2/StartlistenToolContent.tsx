@@ -1304,7 +1304,8 @@ export function StartlistenToolV2Content() {
                       // Gemeinsames PDF-Layout für alle Startlisten (src/lib/km/startliste-pdf.ts)
                       const [schuetzenRes, mannschaftenRes, disziplinenRes] = await Promise.all([
                         authFetch('/api/shooters'),
-                        fetch('/api/km/mannschaften'),
+                        // Nur Mannschaften dieser Saison, sonst zählt eine alte Mannschaft als "M"
+                        authFetch(`/api/km/mannschaften?saison=${encodeURIComponent(String(selectedSaison || ''))}`),
                         fetch('/api/km/disziplinen')
                       ]);
                       const { erstelleStartlistenPdf } = await import('@/lib/km/startliste-pdf');

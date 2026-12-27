@@ -124,16 +124,18 @@ export default function KMAdminMeldungen() {
       setAltersklassenListe(akData.data || []);
 
       // Lade Schützen direkt aus Firebase (Server, mit Wiederholung)
-      const { collection, query, orderBy } = await import('firebase/firestore');
+      const { collection } = await import('firebase/firestore');
       const { db } = await import('@/lib/firebase/config');
       const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
 
-      const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
+      // Ohne orderBy('lastName'): sonst fehlen Schützen ohne Nachnamen-Feld komplett
+      const shootersSnapshot = await getDocsRobust(collection(db, 'shooters'));
       const allSchuetzen = shootersSnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       }));
 
+      allSchuetzen.sort((x: any, y: any) => String(x.lastName ?? x.name ?? '').localeCompare(String(y.lastName ?? y.name ?? ''), 'de'));
       setSchuetzen(allSchuetzen);
       setMeldungen((await meldungenRes.json()).data || []);
       setDisziplinen((await disziplinenRes.json()).data || []);
@@ -411,7 +413,12 @@ export default function KMAdminMeldungen() {
         valueB = vereinB?.name || '';
         break;
       case 'lm':
-        return sortOrder === 'asc' ? (a.lmTeilnahme ? 1 : -1) : (a.lmTeilnahme ? -1 : 1);
+      {
+        // Gültiger Vergleich (gleiche Werte = 0), bei Gleichstand nach Name
+        const lm = Number(!!a.lmTeilnahme) - Number(!!b.lmTeilnahme);
+        if (lm !== 0) return sortOrder === 'asc' ? lm : -lm;
+        return schuetzeSortKey(a.schuetzeId).localeCompare(schuetzeSortKey(b.schuetzeId), 'de');
+      }
       default:
         return 0;
     }

@@ -64,7 +64,37 @@ describe('leseMitcomZeilen', () => {
     expect(d[2].fehler).toContain('2040');
     expect(d[3].fehler).toBe('Der Nachname fehlt.');
     expect(d[4].ueberspringenGrund).toBeTruthy();
-    expect(d[5].ueberspringenGrund).toContain('anderen Verein');
+    // Doppelmitglied mit Nummer des Erstvereins: wird importiert, nicht übersprungen
+    expect(d[5].ueberspringenGrund).toBeUndefined();
+    expect(d[5].mitgliedsnummer).toBe('80990001');
+  });
+  it('nimmt die Vereins-Mitgliedsnummer statt der Verbandsnummer des Erstvereins', () => {
+    const k = ['Nachname', 'Vorname', 'Verbandsnummer', 'DSA-Mitglied-Nr.', 'Mitgliedsnummer', 'Geburtsdatum', 'Status'];
+    const r = leseMitcomZeilen(
+      [k, ['Doppel', 'Dora', '080010019', '', 80170118, '01.01.1970', 'Aktiv'], ['Normal', 'Nils', '080170006', '', 80170006, '01.01.1980', 'Aktiv']],
+      { vereinsnummer: '017', jetzt }
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.datensaetze[0]).toMatchObject({ mitgliedsnummer: '80170118', verbandsnummer: '80010019' });
+    expect(r.datensaetze[1].mitgliedsnummer).toBe('80170006');
+    expect(r.datensaetze[1].verbandsnummer).toBeUndefined();
+    // Bestehender Eintrag mit der alten (Verbands-)Nummer wird sicher wiedererkannt
+    const z = ordneZu(r.datensaetze, [{ id: 'alt', firstName: 'Dora', lastName: 'Doppel', mitgliedsnummer: '80010019', birthYear: 1970, isActive: true }]);
+    expect(z[0].zielId).toBe('alt');
+    expect(z[0].aenderungen.find((a) => a.feld === 'mitgliedsnummer')).toMatchObject({ alt: '80010019', neu: '80170118' });
+    // Beide Nummern bleiben erhalten: die Verbandsnummer wird zusätzlich gespeichert
+    expect(z[0].aenderungen.find((a) => a.feld === 'verbandsnummer')).toMatchObject({ alt: '', neu: '80010019', art: 'fuellen' });
+  });
+  it('lehnt die Liste eines anderen Vereins ab', () => {
+    const zeile = (n: string, nr: string) => [n, 'Vor', nr, '01.01.1980', 'm', 'Aktiv', '', ''];
+    const r = leseMitcomZeilen(
+      [kopf, zeile('A', '080010001'), zeile('B', '080010002'), zeile('C', '080010003'), zeile('D', '080170004')],
+      { vereinsnummer: '017', jetzt }
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.fehler).toContain('anderen Verein');
   });
   it('Fehler bei fehlenden Spalten', () => {
     const r = leseMitcomZeilen([['A', 'B'], ['x', 'y']]);

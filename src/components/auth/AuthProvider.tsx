@@ -128,7 +128,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     };
   }, [user, checkInactivity]);
 
+  // Laufende Abfrage-Nummer: Antworten einer älteren Abfrage (z. B. nach Abmelden oder Kontowechsel)
+  // dürfen die Rechte des jetzt angemeldeten Kontos nicht überschreiben.
+  const rechteAbfrageRef = useRef(0);
+
   const fetchUserAppPermissions = useCallback(async (firebaseUser: FirebaseUser | null) => {
+    const abfrage = ++rechteAbfrageRef.current;
+    const veraltet = () => abfrage !== rechteAbfrageRef.current;
     if (firebaseUser) {
       if (firebaseUser.email === ADMIN_EMAIL) {
         // Super-Admin: Erstelle virtuelle Permissions
@@ -156,6 +162,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         // Direkt vom Server mit Wiederholung: Aus dem Cache käme bei schlechtem Netz evtl. ein
         // veralteter oder gar kein Stand, und "keine Berechtigung" wäre die falsche Meldung.
         const docSnap = await mitWiederholung(() => getDocFromServer(permDocRef), { versuche: 3, wartezeitenMs: [1500, 4000], zeitlimitMs: 10000 });
+        if (veraltet()) return;
         if (docSnap.exists()) {
           const permissionData = docSnap.data() as UserPermission;
 
@@ -183,6 +190,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           setAppPermissionsError("Keine Berechtigungen für diesen Benutzer in Firestore gefunden.");
         }
       } catch (err) {
+        if (veraltet()) return;
         logError("AuthProvider DEBUG: Error fetching user permissions:", err);
         if (istWiederholbar(err)) {
           setAppPermissionsNetworkError(true);
@@ -191,7 +199,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           setAppPermissionsError("Fehler beim Laden der Benutzerberechtigungen.");
         }
       } finally {
-        setLoadingAppPermissions(false);
+        if (!veraltet()) setLoadingAppPermissions(false);
       }
     } else {
       // User is null (logged out)

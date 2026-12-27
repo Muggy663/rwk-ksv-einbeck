@@ -168,7 +168,9 @@ function PDFExportPageInhalt() {
     let liste = imZeitraum;
     if (aktiveDisziplin !== "alle") liste = liste.filter(e => e.disziplin === aktiveDisziplin);
     if (filterTyp !== "alle") liste = liste.filter(e => e.typ === filterTyp);
-    return [...liste].sort((a, b) => a.datum.getTime() - b.datum.getTime());
+    const angelegt = (e: { createdAt?: unknown }) => { const c: any = e.createdAt; const d = c instanceof Date ? c : typeof c?.toDate === 'function' ? c.toDate() : new Date(c ?? ''); return Number.isNaN(d.getTime()) ? 0 : d.getTime(); };
+    // Gleicher Tag: in der Reihenfolge des Anlegens
+    return [...liste].sort((a, b) => a.datum.getTime() - b.datum.getTime() || angelegt(a) - angelegt(b));
   }, [imZeitraum, aktiveDisziplin, filterTyp]);
 
   const kennzahlen = useMemo(() => ({

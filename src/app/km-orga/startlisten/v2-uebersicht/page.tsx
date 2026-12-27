@@ -190,7 +190,7 @@ export default function StartlistenV2Uebersicht() {
       setStartlisten(gefilterteStartlisten.sort((a, b) => erstelltMs(b) - erstelltMs(a)));
       
       // Lade Meldungen direkt aus Firebase
-      const shootersSnapshot = await getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc')));
+      const shootersSnapshot = await getDocsRobust(collection(db, 'shooters')); // ohne orderBy: sonst fehlen Schützen ohne Nachnamen
       const schuetzenMap: Record<string, any> = {};
       shootersSnapshot.docs.forEach(doc => {
         schuetzenMap[doc.id] = { id: doc.id, ...doc.data() };
@@ -258,6 +258,7 @@ export default function StartlistenV2Uebersicht() {
           
           return {
             id: data.id,
+            schuetzeId: data.schuetzeId,
             name: schuetze?.name || `${schuetze?.firstName || ''} ${schuetze?.lastName || ''}`.trim() || 'Unbekannt',
             verein: clubsMap[vereinId] || 'Unbekannt',
             disziplin: disziplinenMap[data.disziplinId]?.name || 'Unbekannt',
@@ -949,7 +950,8 @@ export default function StartlistenV2Uebersicht() {
                             // Gemeinsames PDF-Layout für alle Startlisten (src/lib/km/startliste-pdf.ts)
                             const [schuetzenRes, mannschaftenRes, disziplinenRes] = await Promise.all([
                               authFetch('/api/shooters'),
-                              fetch('/api/km/mannschaften'),
+                              // Nur Mannschaften dieser Saison, sonst zählt eine alte Mannschaft als "M"
+                              authFetch(`/api/km/mannschaften?saison=${encodeURIComponent(String(startliste.saison || ''))}`),
                               fetch('/api/km/disziplinen')
                             ]);
                             const { erstelleStartlistenPdf } = await import('@/lib/km/startliste-pdf');

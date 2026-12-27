@@ -80,10 +80,19 @@ export async function POST(request: NextRequest) {
     // Von Hand geändert: beide Mannschaften werden fest (wie beim Bearbeiten).
     const jetzt = new Date();
     const aenderung = (ids: string[]) => ({ schuetzenIds: ids, fixiert: true, manuellGeaendert: true, updatedAt: jetzt });
+    // Nur schreiben, wenn beide Mannschaften seit dem Lesen unverändert sind. Sonst könnte ein gleichzeitiges
+    // Verschieben (zweites Gerät) überschrieben werden und ein Schütze verloren gehen.
     const batch = adminDb.batch();
-    if (vonRef && neu.von) batch.update(vonRef, aenderung(neu.von));
-    if (nachRef && neu.nach) batch.update(nachRef, aenderung(neu.nach));
-    await batch.commit();
+    if (vonRef && neu.von) batch.update(vonRef, aenderung(neu.von), { lastUpdateTime: vonSnap!.updateTime! });
+    if (nachRef && neu.nach) batch.update(nachRef, aenderung(neu.nach), { lastUpdateTime: nachSnap!.updateTime! });
+    try {
+      await batch.commit();
+    } catch (e: any) {
+      if (e?.code === 9 || e?.code === 'failed-precondition' || /FAILED_PRECONDITION/i.test(String(e?.message))) {
+        return fehler('Die Mannschaft wurde gerade von jemand anderem geändert. Bitte lade die Seite neu und verschiebe noch einmal.', 409);
+      }
+      throw e;
+    }
 
     return NextResponse.json({ success: true, von: neu.von, nach: neu.nach, warnungen });
   } catch (error) {

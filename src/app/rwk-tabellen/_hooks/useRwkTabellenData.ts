@@ -11,6 +11,7 @@ import { collection, getDocsFromServer, query, where, orderBy, limit, documentId
 import { getSeasonSpecificScoresCollection } from '@/lib/utils/collection-names';
 import { SubstitutionService } from '@/lib/services/substitution-service';
 import { TeamCalculationService } from '@/lib/services/team-calculation-service';
+import { deduplicateScores } from '@/lib/utils/score-deduplication';
 import { uiDisciplineFilterOptions, getUIDisciplineValueFromSpecificType } from '@/types/rwk';
 import type {
   Season, League, Club, Shooter, ScoreEntry, CompetitionDisplayConfig,
@@ -681,8 +682,10 @@ export function useRwkTabellenData() {
         }
       }
       
-      // Jetzt füge Ergebnisse hinzu
-      for (const score of allScores) {
+      // Jetzt füge Ergebnisse hinzu. Doppelte Ergebnisse (gleicher Schütze, gleicher Durchgang) wie in der
+      // Mannschaftstabelle bereinigen: Original vor Ersatz-Kopie, sonst das neueste.
+      const einzelScores = deduplicateScores(allScores, { preferOriginalOverCopy: true, useLatestTimestamp: true, groupBy: 'shooter-round-year-type' });
+      for (const score of einzelScores) {
         if (!score.shooterId) continue;
         let currentShooterData = shootersMap.get(score.shooterId);
         if (!currentShooterData) {
@@ -738,7 +741,7 @@ export function useRwkTabellenData() {
       }
       // Ersatzschütze übernimmt die bisherigen Ergebnisse des ersetzten Schützen
       // (RWK-Ordnung §12); Details und Tests: _lib/substitution-inheritance.ts
-      applySubstitutionInheritance(shootersMap, substitutionsMap.values(), allScores, numRoundsForCompetition);
+      applySubstitutionInheritance(shootersMap, substitutionsMap.values(), einzelScores, numRoundsForCompetition);
 
       shootersMap.forEach((shooterData, shooterId) => {
         let currentTotal = 0; let roundsShotCount = 0;

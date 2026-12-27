@@ -84,7 +84,7 @@ export default function StartlistenPage() {
       if (!editId) return;
       
       try {
-        const response = await fetch('/api/km/startlisten');
+        const response = await authFetch('/api/km/startlisten');
         if (response.ok) {
           const data = await response.json();
           const existingConfig = data.data?.find((c: any) => c.id === editId);

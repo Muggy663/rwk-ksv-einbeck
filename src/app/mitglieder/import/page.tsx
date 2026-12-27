@@ -22,6 +22,7 @@ import { collection, doc, getDocFromServer, query, where } from 'firebase/firest
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { inBloecke } from '@/lib/utils/batch-chunks';
 import { holeAuthToken } from '@/lib/members/client-token';
+import { mitgliedsnummerAnzeige } from '@/lib/members/stammdaten';
 import {
   leseMitcomZeilen,
   ordneZu,
@@ -83,7 +84,7 @@ const geschlechtText = (g: string) => (g === 'male' ? 'männlich' : g === 'femal
 function mitgliedText(b: BestehendesMitglied): string {
   const teile = [`${b.firstName || ''} ${b.lastName || ''}`.trim() || b.id];
   if (b.birthYear) teile.push(`Jg. ${b.birthYear}`);
-  if (b.mitgliedsnummer) teile.push(`Nr. ${b.mitgliedsnummer}`);
+  if (b.mitgliedsnummer) teile.push(`Nr. ${mitgliedsnummerAnzeige(b.mitgliedsnummer)}`);
   if (b.isActive === false) teile.push('gelöscht');
   return teile.join(' · ');
 }
@@ -270,6 +271,7 @@ export default function MitgliederImportPage() {
             firstName: x.firstName,
             lastName: x.lastName,
             mitgliedsnummer: x.mitgliedsnummer ? String(x.mitgliedsnummer) : undefined,
+            verbandsnummer: x.verbandsnummer ? String(x.verbandsnummer) : undefined,
             birthYear: x.birthYear,
             gender: x.gender,
             email: x.email,
@@ -625,7 +627,7 @@ export default function MitgliederImportPage() {
                           {z.status === 'neu' && (
                             <p className="text-muted-foreground">
                               Wird neu angelegt: Jg. {d.geburtsjahr ?? '—'} · {geschlechtText(d.geschlecht)}
-                              {d.mitgliedsnummer ? ` · Nr. ${d.mitgliedsnummer}` : ''}
+                              {d.mitgliedsnummer ? ` · Nr. ${mitgliedsnummerAnzeige(d.mitgliedsnummer)}` : ''}
                             </p>
                           )}
 

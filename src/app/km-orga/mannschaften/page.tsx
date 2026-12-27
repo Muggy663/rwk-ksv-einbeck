@@ -120,7 +120,7 @@ export default function KMAdminMannschaften() {
       const { getDocsRobust } = await import('@/lib/firebase/get-docs-robust');
       
       const [mannschaftenRes, shootersSnapshot, disziplinenRes, clubsRes, meldungenRes, altersklassenRes] = await Promise.all([
-        fetch(`/api/km/mannschaften?saison=${selectedSaison}`),
+        authFetch(`/api/km/mannschaften?saison=${selectedSaison}`),
         getDocsRobust(query(collection(db, 'shooters'), orderBy('lastName', 'asc'))),
         fetch('/api/km/disziplinen'),
         fetch('/api/clubs'),

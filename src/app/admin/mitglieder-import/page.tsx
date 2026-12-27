@@ -19,6 +19,7 @@ import { AdminLadeFehler, ladeFehlerText } from '../_components/admin-lade-fehle
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { inBloecke } from '@/lib/utils/batch-chunks';
 import { buildShooterIndex, matchMember } from '@/lib/utils/mitglieder-import-match';
+import { falscheVereinsdatei } from '@/lib/members/import-vergleich';
 import type { Club } from '@/types/rwk';
 import * as XLSX from 'xlsx';
 
@@ -51,7 +52,8 @@ function normalizeGender(geschlecht: string | null | undefined): 'male' | 'femal
 interface ParsedMember {
   nachname: string;
   vorname: string;
-  verbandsnummer: string;
+  verbandsnummer: string; // gespeicherte Mitgliedsnummer (Nummer im eigenen Verein)
+  erstvereinNr?: string; // Verbandsnummer vom Erstverein, nur bei Doppelmitgliedern
   geburtsjahr: number | null;
   geschlecht: 'male' | 'female' | 'unknown';
   status: string;
@@ -181,6 +183,8 @@ export default function AdminMitgliederImportPage() {
       const idxNachname = colIndex('Nachname');
       const idxVorname = colIndex('Vorname');
       const idxVerbandsnummer = colIndex('Verbandsnummer');
+      // Vereins-Mitgliedsnummer: genau diese Spalte (nicht "DSA-Mitglied-Nr.")
+      const idxMitgliedsnummer = headerRow.findIndex(h => h !== null && h !== undefined && String(h).trim().toLowerCase() === 'mitgliedsnummer');
       const idxGeburtsdatum = colIndex('Geburtsdatum');
       const idxGeschlecht = colIndex('Geschlecht');
       const idxStatus = colIndex('Status');
@@ -221,29 +225,20 @@ export default function AdminMitgliederImportPage() {
 
         const verbandsnummer = idxVerbandsnummer >= 0 ? (row[idxVerbandsnummer] || '').toString().trim() : '';
         // Führende 0 entfernen — KM-Seite erwartet Format ohne führende 0 (z.B. "80170131" statt "080170131")
-        const mitgliedsnummer = verbandsnummer.startsWith('0') ? verbandsnummer.slice(1) : verbandsnummer;
+        const verbandOhneNull = verbandsnummer.startsWith('0') ? verbandsnummer.slice(1) : verbandsnummer;
+        // Doppelmitglieder: Verbandsnummer stammt vom Erstverein, "Mitgliedsnummer" ist die Nummer im eigenen Verein
+        const eigeneNr = idxMitgliedsnummer >= 0 ? String(row[idxMitgliedsnummer] ?? '').trim() : '';
+        const mitgliedsnummer = (eigeneNr.startsWith('0') ? eigeneNr.slice(1) : eigeneNr) || verbandOhneNull;
         const geburtsjahr = idxGeburtsdatum >= 0 ? excelDateToYear(row[idxGeburtsdatum]) : null;
         const geschlecht = normalizeGender(idxGeschlecht >= 0 ? row[idxGeschlecht] : null);
         const status = idxStatus >= 0 ? (row[idxStatus] || '').toString().trim() : 'Aktiv';
         const email = idxEmailPrivat >= 0 ? (row[idxEmailPrivat] || '').toString().trim() : '';
         const telefon = idxTelefonPrivat >= 0 ? (row[idxTelefonPrivat] || '').toString().trim() : '';
 
-        // Vereinsnummer-Prüfung: Mitgliedsnummer muss zur Vereinsnummer des gewählten Vereins passen
-        // Format: "80170131" → Stellen 1-3 = "017" = Vereinsnummer
-        // Nur prüfen wenn Vereinsnummer bekannt und Mitgliedsnummer lang genug
-        if (vereinsnummer && mitgliedsnummer && mitgliedsnummer.length >= 7) {
-          const nummerVereinsnummer = mitgliedsnummer.slice(0, 3);
-          if (nummerVereinsnummer !== vereinsnummer) {
-            members.push({
-              nachname, vorname, verbandsnummer: mitgliedsnummer, geburtsjahr, geschlecht,
-              status, email, telefon,
-              matchType: 'neu', action: 'skip', skipReason: `Anderer Verein (${nummerVereinsnummer} ≠ ${vereinsnummer})`
-            });
-            continue;
-          }
-        }
+        // Fremde Vereinsnummer = Doppelmitglied (Nummer vom Erstverein), wird normal importiert.
+        // Ob die Datei zum Verein passt, prüft falscheVereinsdatei() unten für die ganze Datei.
 
-        const match = matchMember({ vorname, nachname, mitgliedsnummer, geburtsjahr }, shooterIndex);
+        const match = matchMember({ vorname, nachname, mitgliedsnummer, geburtsjahr, weitereNummern: [verbandOhneNull] }, shooterIndex);
         const matchedShooterId = match.matchedShooterId;
         const matchType: ParsedMember['matchType'] = match.matchType;
 
@@ -265,11 +260,17 @@ export default function AdminMitgliederImportPage() {
 
         members.push({
           nachname, vorname, verbandsnummer: mitgliedsnummer, geburtsjahr, geschlecht,
+          ...(verbandOhneNull && verbandOhneNull !== mitgliedsnummer ? { erstvereinNr: verbandOhneNull } : {}),
           status, email, telefon,
           matchedShooterId, matchType, action, skipReason
         });
       }
 
+      const falscheDatei = falscheVereinsdatei(members.map(m => m.verbandsnummer || ''), vereinsnummer);
+      if (falscheDatei) {
+        toast({ title: 'Falsche Vereinsliste', description: falscheDatei, variant: 'destructive' });
+        return;
+      }
       setParsedMembers(members);
       setStep('preview');
     } catch (err) {
@@ -326,6 +327,7 @@ export default function AdminMitgliederImportPage() {
           if (member.geschlecht !== 'unknown') updatePayload.gender = member.geschlecht;
           if (member.geburtsjahr) updatePayload.birthYear = member.geburtsjahr;
           if (member.verbandsnummer) updatePayload.mitgliedsnummer = member.verbandsnummer;
+          if (member.erstvereinNr) updatePayload.verbandsnummer = member.erstvereinNr;
           if (member.email) updatePayload.email = member.email;
           if (member.telefon) updatePayload.telefon = member.telefon; // einheitliches Feld (wie API)
           updatePayload.firstName = member.vorname;
@@ -347,6 +349,7 @@ export default function AdminMitgliederImportPage() {
           };
           if (member.geburtsjahr) shooterData.birthYear = member.geburtsjahr;
           if (member.verbandsnummer) shooterData.mitgliedsnummer = member.verbandsnummer;
+          if (member.erstvereinNr) shooterData.verbandsnummer = member.erstvereinNr;
           if (member.email) shooterData.email = member.email;
           if (member.telefon) shooterData.telefon = member.telefon;
           // Mit Verbandsnummer: feste ID (Wiederholung überschreibt dasselbe Dokument statt ein Duplikat anzulegen)
@@ -527,7 +530,7 @@ export default function AdminMitgliederImportPage() {
                         {toCreate} werden neu angelegt
                       </Badge>
                       <Badge variant="outline" className="bg-gray-50 text-gray-600 border-gray-200">
-                        {toSkip - toUnclear} übersprungen (inaktiv/anderer Verein)
+                        {toSkip - toUnclear} übersprungen (inaktiv/unklar)
                       </Badge>
                       {toUnclear > 0 && (
                         <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">

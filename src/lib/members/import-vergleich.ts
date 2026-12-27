@@ -6,7 +6,7 @@ import { istGueltigesGeburtsjahr, geburtsjahrHinweis, normalisiereName } from '@
 
 export type Geschlecht = 'male' | 'female' | 'unknown';
 
-export type FeldName = 'firstName' | 'lastName' | 'birthYear' | 'gender' | 'mitgliedsnummer' | 'email' | 'telefon';
+export type FeldName = 'firstName' | 'lastName' | 'birthYear' | 'gender' | 'mitgliedsnummer' | 'verbandsnummer' | 'email' | 'telefon';
 
 export const FELD_LABELS: Record<FeldName, string> = {
   firstName: 'Vorname',
@@ -14,11 +14,12 @@ export const FELD_LABELS: Record<FeldName, string> = {
   birthYear: 'Geburtsjahr',
   gender: 'Geschlecht',
   mitgliedsnummer: 'Mitgliedsnummer',
+  verbandsnummer: 'Verbandsnummer',
   email: 'E-Mail',
   telefon: 'Telefon',
 };
 
-export const FELD_REIHENFOLGE: FeldName[] = ['firstName', 'lastName', 'birthYear', 'gender', 'mitgliedsnummer', 'email', 'telefon'];
+export const FELD_REIHENFOLGE: FeldName[] = ['firstName', 'lastName', 'birthYear', 'gender', 'mitgliedsnummer', 'verbandsnummer', 'email', 'telefon'];
 
 /** Eine Zeile aus der Mitcom-Datei, bereits bereinigt. */
 export interface ImportDatensatz {
@@ -26,7 +27,10 @@ export interface ImportDatensatz {
   zeile: number;
   vorname: string;
   nachname: string;
+  /** Vereins-Mitgliedsnummer (Mitcom-Spalte "Mitgliedsnummer"), ohne führende 0 */
   mitgliedsnummer: string;
+  /** Verbandsnummer der Person (vom Erstverein), nur zum Wiedererkennen bestehender Einträge */
+  verbandsnummer?: string;
   geburtsjahr: number | null;
   geschlecht: Geschlecht;
   email: string;
@@ -42,6 +46,7 @@ export interface BestehendesMitglied {
   firstName?: string;
   lastName?: string;
   mitgliedsnummer?: string;
+  verbandsnummer?: string;
   birthYear?: number | string | null;
   gender?: string;
   email?: string;
@@ -118,6 +123,21 @@ export function parseGeburtsjahr(value: unknown, jetzt: Date = new Date()): Gebu
   return { jahr };
 }
 
+/**
+ * Prüft, ob eine Mitcom-Datei zum gewählten Verein gehört. Die Stellen 2 bis 4 der Nummer (80170131 -> 017)
+ * sind die Vereinsnummer des Erstvereins. Doppelmitglieder haben eine fremde Nummer, das ist normal.
+ * Hat aber nicht einmal die Hälfte der Nummern die eigene Vereinsnummer, ist es die Liste eines anderen Vereins.
+ * Rückgabe: Fehlertext oder null.
+ */
+export function falscheVereinsdatei(nummern: string[], vereinsnummer?: string): string | null {
+  if (!vereinsnummer) return null;
+  const lang = nummern.filter((n) => n && n.length >= 7);
+  if (lang.length < 3) return null;
+  const eigene = lang.filter((n) => n.slice(1, 4) === vereinsnummer).length;
+  if (eigene * 2 >= lang.length) return null;
+  return `Diese Datei gehört offenbar zu einem anderen Verein: nur ${eigene} von ${lang.length} Mitgliedsnummern haben die Vereinsnummer ${vereinsnummer}. Bitte die Mitcom-Liste des richtigen Vereins nehmen.`;
+}
+
 export interface LeseOptionen {
   /** Vereinsnummer des Zielvereins (z. B. "017"); leer = Prüfung auf fremde Vereine aus */
   vereinsnummer?: string;
@@ -160,6 +180,8 @@ export function leseMitcomZeilen(rows: any[][], opt: LeseOptionen = {}): LeseErg
     nachname: finde(kopf, 'Nachname'),
     vorname: finde(kopf, 'Vorname'),
     verband: finde(kopf, 'Verbandsnummer'),
+    // Vereins-Mitgliedsnummer: genau diese Spalte (nicht "DSA-Mitglied-Nr.")
+    mitglied: kopf.findIndex((h) => h !== null && h !== undefined && String(h).trim().toLowerCase() === 'mitgliedsnummer'),
     geburt: finde(kopf, 'Geburtsdatum'),
     geschlecht: finde(kopf, 'Geschlecht'),
     status: finde(kopf, 'Status'),
@@ -175,7 +197,10 @@ export function leseMitcomZeilen(rows: any[][], opt: LeseOptionen = {}): LeseErg
     const nachname = normalisiereName(zelle(row, idx.nachname));
     const vorname = normalisiereName(zelle(row, idx.vorname));
     if (nachname === 'Nachname' && vorname === 'Vorname') continue; // wiederholte Kopfzeile
-    const mitgliedsnummer = normalisiereMitgliedsnummer(zelle(row, idx.verband));
+    // Doppelmitglieder: Die Verbandsnummer stammt vom Erstverein (z. B. 080010019), die Spalte
+    // "Mitgliedsnummer" enthält die Nummer im eigenen Verein (80170118). Die eigene Nummer gilt.
+    const verbandsnummer = normalisiereMitgliedsnummer(zelle(row, idx.verband));
+    const mitgliedsnummer = normalisiereMitgliedsnummer(zelle(row, idx.mitglied)) || verbandsnummer;
     const status = idx.status >= 0 ? zelle(row, idx.status) : 'Aktiv';
 
     const d: ImportDatensatz = {
@@ -183,6 +208,7 @@ export function leseMitcomZeilen(rows: any[][], opt: LeseOptionen = {}): LeseErg
       vorname,
       nachname,
       mitgliedsnummer,
+      ...(verbandsnummer && verbandsnummer !== mitgliedsnummer ? { verbandsnummer } : {}),
       geburtsjahr: null,
       geschlecht: normalisiereGeschlecht(idx.geschlecht >= 0 ? row[idx.geschlecht] : null),
       email: zelle(row, idx.email),
@@ -195,16 +221,9 @@ export function leseMitcomZeilen(rows: any[][], opt: LeseOptionen = {}): LeseErg
       continue;
     }
 
-    // Bewusst nicht importierte Zeilen
-    if (opt.vereinsnummer && mitgliedsnummer && mitgliedsnummer.length >= 7) {
-      // Format ohne führende 0: z. B. 80170131, Stellen 2 bis 4 (017) sind die Vereinsnummer
-      const nr = mitgliedsnummer.slice(1, 4);
-      if (nr !== opt.vereinsnummer) {
-        d.ueberspringenGrund = `Gehört zu einem anderen Verein (Nummer ${nr} statt ${opt.vereinsnummer}).`;
-        datensaetze.push(d);
-        continue;
-      }
-    }
+    // Eine fremde Vereinsnummer ist KEIN Grund zum Überspringen: Die Verbandsnummer gehört zur Person und
+    // stammt vom Erstverein. Doppelmitglieder stehen deshalb mit der Nummer z. B. aus Avendshausen (001)
+    // in der Einbecker Liste. Ob die Datei zum Verein passt, wird unten für die ganze Datei geprüft.
     if (status.toLowerCase() !== 'aktiv') {
       d.ueberspringenGrund = 'In Mitcom nicht aktiv.';
       datensaetze.push(d);
@@ -218,6 +237,8 @@ export function leseMitcomZeilen(rows: any[][], opt: LeseOptionen = {}): LeseErg
   }
 
   if (datensaetze.length === 0) return { ok: false, fehler: 'In der Datei wurden keine Mitglieder gefunden.' };
+  const falsch = falscheVereinsdatei(datensaetze.map((x) => x.mitgliedsnummer), opt.vereinsnummer);
+  if (falsch) return { ok: false, fehler: falsch };
   return { ok: true, datensaetze };
 }
 
@@ -257,6 +278,9 @@ export function berechneAenderungen(d: ImportDatensatz, b: BestehendesMitglied):
 
   const altNr = normalisiereMitgliedsnummer(b.mitgliedsnummer);
   add('mitgliedsnummer', altNr, d.mitgliedsnummer, altNr === d.mitgliedsnummer);
+  // Verbandsnummer nur bei Doppelmitgliedern (weicht von der Vereinsnummer ab)
+  const altVerband = normalisiereMitgliedsnummer(b.verbandsnummer);
+  add('verbandsnummer', altVerband, d.verbandsnummer || '', altVerband === (d.verbandsnummer || ''));
 
   const altMail = (b.email || '').trim();
   add('email', altMail, d.email, altMail.toLowerCase() === d.email.toLowerCase());
@@ -291,7 +315,7 @@ export function ordneZu(datensaetze: ImportDatensatz[], bestehende: BestehendesM
     if (d.ueberspringenGrund) return { ...basis, status: 'uebersprungen', grund: d.ueberspringenGrund };
 
     const match = matchMember(
-      { vorname: d.vorname, nachname: d.nachname, mitgliedsnummer: d.mitgliedsnummer, geburtsjahr: d.geburtsjahr },
+      { vorname: d.vorname, nachname: d.nachname, mitgliedsnummer: d.mitgliedsnummer, geburtsjahr: d.geburtsjahr, weitereNummern: d.verbandsnummer ? [d.verbandsnummer] : [] },
       index
     );
 
@@ -424,6 +448,7 @@ export function erstelleSchreibplan(
       };
       if (d.geburtsjahr !== null) daten.birthYear = d.geburtsjahr;
       if (d.mitgliedsnummer) daten.mitgliedsnummer = d.mitgliedsnummer;
+      if (d.verbandsnummer) daten.verbandsnummer = d.verbandsnummer;
       if (d.email) daten.email = d.email;
       if (d.telefon) daten.telefon = d.telefon;
       plan.neu.push({ zeilenIndex: z.index, name, felder: [], reaktiviert: false, daten });
@@ -459,6 +484,7 @@ export function erstelleSchreibplan(
     if (hat('birthYear')) daten.birthYear = d.geburtsjahr;
     if (hat('gender')) daten.gender = d.geschlecht;
     if (hat('mitgliedsnummer')) daten.mitgliedsnummer = d.mitgliedsnummer;
+    if (hat('verbandsnummer')) daten.verbandsnummer = d.verbandsnummer;
     if (hat('email')) daten.email = d.email;
     if (hat('telefon')) daten.telefon = d.telefon;
     if (reaktiviert) daten.reaktivieren = true;

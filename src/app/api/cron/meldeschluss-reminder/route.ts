@@ -13,6 +13,7 @@ import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { parseMeldeschluss, meldeschlussKalendertag, kalendertagBerlin } from '@/lib/utils/km-meldeschluss';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
+import { raeumeDateiAblageAuf } from '@/lib/datei-ablage/gemeinsam';
 
 // Fenster: an welchen Tagen vor dem Meldeschluss erinnert wird.
 // 7 Tage ist das Ziel; 5–8 Tage als Puffer, falls der Cron einen Tag ausfällt.
@@ -268,6 +269,11 @@ async function oeffneFaelligeRwkFenster(
       // Vergleich als Kalendertag (Europe/Berlin), wie beim Meldeschluss.
       const startTag = meldeschlussKalendertag(s.meldestart);
       if (!startTag || kalendertagBerlin(jetzt) < startTag) continue;
+      // Bereits (automatisch oder manuell) abgeschlossene Fenster nicht wieder öffnen,
+      // sonst entsteht ein täglicher Öffnen/Schließen-Kreislauf mit Massenmails.
+      if (s.meldungenGeschlossen === true) continue;
+      const schlussTag = meldeschlussKalendertag(s.meldeschluss);
+      if (schlussTag && kalendertagBerlin(jetzt) > schlussTag) continue;
 
       // Status auf "Anmeldung möglich" setzen -> Meldefenster offen.
       // Ein evtl. vorhandenes "Meldungen abgeschlossen"-Flag wieder entfernen.
@@ -457,6 +463,14 @@ export async function GET(request: NextRequest) {
 
   // Aufgabe 2b: abgelaufene RWK-Meldefenster automatisch SCHLIESSEN (Meldeschluss vorbei)
   const geschlosseneFenster = await schliesseAbgelaufeneRwkFenster(jetzt, resend);
+
+  // Aufgabe 3: abgelaufene App-Downloads (Datei-Ablage) löschen
+  try {
+    const geloescht = await raeumeDateiAblageAuf(adminDb, jetzt.getTime(), 200);
+    if (geloescht > 0) logInfo(`Cron: ${geloescht} abgelaufene App-Downloads gelöscht`);
+  } catch (e) {
+    logError('Cron: Datei-Ablage aufräumen fehlgeschlagen', e);
+  }
 
   try {
     const faellige = await ladeFaelligeSaisons(jetzt);

@@ -4,11 +4,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logInfo, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { ermittleEinzelklasse, type KmAltersklasse } from '@/lib/utils/altersklassen';
 import { meldungenCollectionFuerSaison, type KmSaison } from '@/lib/km/saison';
 
-const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 
 
 export async function POST(request: NextRequest) {
@@ -19,7 +18,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
     }
     const email = (user.email || '').toLowerCase();
-    if (!ADMIN_EMAILS.includes(email)) {
+    if (!istAdminToken(user)) {
       return NextResponse.json({ success: false, error: 'Nur Administratoren dürfen diese Migration ausführen' }, { status: 403 });
     }
 

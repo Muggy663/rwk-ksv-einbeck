@@ -109,6 +109,8 @@ export default function UnifiedLoginPage() {
           const permDoc = await getDoc(doc(db, 'user_permissions', user.uid));
           const isAdminVerified = permDoc.exists() && permDoc.data()?.emailVerifiedByAdmin === true;
           if (!isAdminVerified) {
+            // Nicht angemeldet lassen: sonst wäre die Sitzung trotz unbestätigter Adresse aktiv
+            await auth.signOut().catch(() => undefined);
             setShowResendVerification(true);
             setLoginError("📧 E-Mail-Adresse noch nicht bestätigt. Bitte prüfe deinen Posteingang (auch Spam).");
             setIsSubmitting(false);
@@ -262,6 +264,7 @@ export default function UnifiedLoginPage() {
     try {
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       await sendEmailVerification(userCredential.user);
+      await auth.signOut().catch(() => undefined);
       toast({
         title: "📧 Bestätigungs-E-Mail gesendet",
         description: "Bitte auch im Spam-Ordner nachschauen!",

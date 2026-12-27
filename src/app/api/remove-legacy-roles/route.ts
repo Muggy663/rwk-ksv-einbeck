@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { istAdminToken } from '@/lib/auth/api-auth';
 import { logError, logDebug } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { getAuth } from 'firebase-admin/auth';
@@ -15,7 +16,7 @@ export async function POST(request: NextRequest) {
     const token = authHeader.split('Bearer ')[1];
     const decodedToken = await getAuth().verifyIdToken(token);
     
-    if (decodedToken.email !== 'admin@rwk-einbeck.de') {
+    if (decodedToken.email !== 'admin@rwk-einbeck.de' || !istAdminToken(decodedToken)) {
       return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
     }
 

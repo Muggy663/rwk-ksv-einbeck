@@ -217,6 +217,9 @@ export async function POST(request: NextRequest) {
   };
   if (birthYear !== undefined) newMember.birthYear = birthYear;
   if (mitgliedsnummer) newMember.mitgliedsnummer = mitgliedsnummer;
+  // Verbandsnummer vom Erstverein (nur bei Doppelmitgliedern)
+  const verbandsnummer = str(body.verbandsnummer);
+  if (verbandsnummer) newMember.verbandsnummer = verbandsnummer;
 
   try {
     const ref = await adminDb.collection(SHOOTERS).add(newMember);

@@ -34,20 +34,32 @@ export function useWinterzeit(): { phase: WinterPhase | null; tag: Kalendertag |
 
   useEffect(() => {
     // Erst nach dem Laden im Browser bestimmen (kein Unterschied zwischen Server- und Browser-Darstellung)
-    const heute = tagInDeutschland();
-    const vorschau = vorschauLesen();
-    const echt = winterPhase(heute);
-    const gewaehlt = vorschau === 'aus' ? null : (vorschau ?? echt);
-    // Vorschau einer anderen Phase: passendes Beispieldatum, damit der Countdown stimmig ist
-    const jahr = heute.monat === 1 ? heute.jahr - 1 : heute.jahr;
-    const beispiel: Record<WinterPhase, Kalendertag> = {
-      advent: { jahr, monat: 12, tag: 10 },
-      weihnachten: { jahr, monat: 12, tag: 24 },
-      silvester: { jahr, monat: 12, tag: 29 },
-      neujahr: { jahr: jahr + 1, monat: 1, tag: 1 },
+    let letzterTag = '';
+    const bestimmen = () => {
+      const heute = tagInDeutschland();
+      const schluessel = `${heute.jahr}-${heute.monat}-${heute.tag}`;
+      if (schluessel === letzterTag) return; // nur bei Tageswechsel neu setzen
+      letzterTag = schluessel;
+      const vorschau = vorschauLesen();
+      const echt = winterPhase(heute);
+      const gewaehlt = vorschau === 'aus' ? null : (vorschau ?? echt);
+      // Vorschau einer anderen Phase: passendes Beispieldatum, damit der Countdown stimmig ist
+      const jahr = heute.monat === 1 ? heute.jahr - 1 : heute.jahr;
+      const beispiel: Record<WinterPhase, Kalendertag> = {
+        advent: { jahr, monat: 12, tag: 10 },
+        weihnachten: { jahr, monat: 12, tag: 24 },
+        silvester: { jahr, monat: 12, tag: 29 },
+        neujahr: { jahr: jahr + 1, monat: 1, tag: 1 },
+      };
+      setTag(gewaehlt && gewaehlt !== echt ? beispiel[gewaehlt] : heute);
+      setPhase(gewaehlt);
     };
-    setTag(gewaehlt && gewaehlt !== echt ? beispiel[gewaehlt] : heute);
-    setPhase(gewaehlt);
+    bestimmen();
+    // Seite bleibt oft lange offen (z. B. über Mitternacht an Silvester): jede Minute und beim
+    // Zurückkehren in den Tab prüfen, ob ein neuer Tag und damit evtl. eine neue Phase begonnen hat
+    const takt = setInterval(bestimmen, 60_000);
+    const beiSichtbar = () => { if (document.visibilityState === 'visible') bestimmen(); };
+    document.addEventListener('visibilitychange', beiSichtbar);
     setSchneeAn(speicherLesen(SCHNEE_KEY) !== 'aus');
     const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     setRuhig(!!mq?.matches);
@@ -56,6 +68,8 @@ export function useWinterzeit(): { phase: WinterPhase | null; tag: Kalendertag |
     const beiSchalter = (e: Event) => setSchneeAn((e as CustomEvent<boolean>).detail);
     window.addEventListener(EREIGNIS, beiSchalter);
     return () => {
+      clearInterval(takt);
+      document.removeEventListener('visibilitychange', beiSichtbar);
       mq?.removeEventListener?.('change', beiBewegung);
       window.removeEventListener(EREIGNIS, beiSchalter);
     };

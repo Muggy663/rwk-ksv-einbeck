@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logWarn } from '@/lib/utils/secure-logger';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { setDownloadCount } from '@/lib/services/download-counter';
 
 export async function POST(request: NextRequest) {
@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
   }
 
-  if (user.email !== 'admin@rwk-einbeck.de') {
+  if (user.email !== 'admin@rwk-einbeck.de' || !istAdminToken(user)) {
     logWarn(`Forbidden access attempt to set-download-count by ${user.email}`, 'download-count-api');
     return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
   }

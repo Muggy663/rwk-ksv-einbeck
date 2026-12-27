@@ -7,6 +7,7 @@ import { getServerMemberPermissions } from '@/app/api/members/route';
 import { isClubAllowed } from '@/lib/permissions/memberPermissions';
 import { deriveUserClubIds } from '@/lib/clubs/userClubs';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
+import { istGueltigesGeburtsjahr } from '@/lib/members/stammdaten';
 
 // Erlaubt: Admin, KM-Orga, Sportleiter/Vorstand des Vereins des Schützen sowie
 // 'vereinsvertreter' für den eigenen Verein. Ohne user_permissions-Dokument: 403.
@@ -92,12 +93,29 @@ export async function PATCH(
     const body = await request.json();
     const { firstName, lastName, birthYear, gender, mitgliedsnummer, clubId, kmClubId } = body;
 
+    // Eingaben prüfen: nur erwartete Typen und Längen, sonst 400 statt kaputter Daten
+    const ungueltig = (feld: string) => NextResponse.json({ success: false, error: `Ungültiger Wert für ${feld}` }, { status: 400 });
     const updateData: any = {};
-    if (firstName !== undefined) updateData.firstName = firstName;
-    if (lastName !== undefined) updateData.lastName = lastName;
-    if (birthYear !== undefined) updateData.birthYear = birthYear;
-    if (gender !== undefined) updateData.gender = gender;
-    if (mitgliedsnummer !== undefined) updateData.mitgliedsnummer = mitgliedsnummer;
+    if (firstName !== undefined) {
+      if (typeof firstName !== 'string' || !firstName.trim() || firstName.length > 100) return ungueltig('Vorname');
+      updateData.firstName = firstName.trim();
+    }
+    if (lastName !== undefined) {
+      if (typeof lastName !== 'string' || !lastName.trim() || lastName.length > 100) return ungueltig('Nachname');
+      updateData.lastName = lastName.trim();
+    }
+    if (birthYear !== undefined) {
+      if (birthYear !== null && !istGueltigesGeburtsjahr(Number(birthYear))) return ungueltig('Geburtsjahr');
+      updateData.birthYear = birthYear === null ? null : Number(birthYear);
+    }
+    if (gender !== undefined) {
+      if (!['male', 'female', 'unknown'].includes(gender)) return ungueltig('Geschlecht');
+      updateData.gender = gender;
+    }
+    if (mitgliedsnummer !== undefined) {
+      if (mitgliedsnummer !== null && (typeof mitgliedsnummer !== 'string' || mitgliedsnummer.length > 20)) return ungueltig('Mitgliedsnummer');
+      updateData.mitgliedsnummer = mitgliedsnummer === null ? null : mitgliedsnummer.trim();
+    }
     // Vereinszuordnung nur noch über clubId (kmClubId als Legacy-Fallback im Request).
     const clubIdValue = clubId ?? kmClubId;
     if (clubIdValue !== undefined) {

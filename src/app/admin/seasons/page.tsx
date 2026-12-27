@@ -155,8 +155,13 @@ export default function AdminSeasonsPage() {
       // "Meldungen abgeschlossen"-Kennzeichen: nur solange Status "Vorbereitung" ist
       // UND es zuvor gesetzt wurde. Beim Öffnen (Anmeldung möglich) / Laufend / Abgeschlossen
       // wird es zurückgesetzt.
+      // Ein in der Zukunft liegender Meldestart bedeutet eine neue geplante Öffnung:
+      // dann das Kennzeichen zurücksetzen, damit der Cron das Fenster wieder öffnen darf.
       meldungenGeschlossen:
-        currentSeason.status === 'Vorbereitung' ? ((currentSeason as any).meldungenGeschlossen || false) : false,
+        currentSeason.status === 'Vorbereitung' &&
+        !(currentSeason.meldestart && currentSeason.meldestart > new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }))
+          ? ((currentSeason as any).meldungenGeschlossen || false)
+          : false,
     } as any;
 
     setIsLoading(true);

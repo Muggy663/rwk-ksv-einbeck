@@ -5,11 +5,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { setClubRole, type ClubRole } from '@/lib/auth/set-club-role';
 
 // Admin-E-Mails (gleiche wie in requireKMAuth). Rechtevergabe nur hier erlaubt.
-const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 
 export async function POST(request: NextRequest) {
   try {
@@ -18,7 +17,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Anmeldung erforderlich' }, { status: 401 });
     }
     const adminEmail = (authUser.email || '').toLowerCase();
-    if (!ADMIN_EMAILS.includes(adminEmail)) {
+    if (!istAdminToken(authUser)) {
       return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
     }
 

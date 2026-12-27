@@ -169,6 +169,8 @@ export function getGenderBadgeClass(gender: Gender | string | undefined): string
  * Priorisierung: clubId > kmClubId (rwkClubId existiert nicht mehr)
  */
 export function getShooterClubId(shooter: Shooter | any): string | undefined {
+  // Fehlender Schütze (z. B. gelöscht): kein Absturz, sondern kein Verein
+  if (!shooter) return undefined;
   // Hauptfeld: clubId (für RWK)
   if (shooter.clubId && typeof shooter.clubId === 'string' && shooter.clubId.trim() !== '') {
     return shooter.clubId;

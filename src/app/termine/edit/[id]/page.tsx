@@ -56,7 +56,8 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
 
           if (data.date?.toDate) {
             const eventDate = data.date.toDate();
-            setDate(eventDate.toISOString().split('T')[0]);
+            // Lokales Kalenderdatum (nicht UTC), sonst rutscht der Termin um einen Tag zurück
+            setDate(`${eventDate.getFullYear()}-${String(eventDate.getMonth() + 1).padStart(2, '0')}-${String(eventDate.getDate()).padStart(2, '0')}`);
           }
 
           setTime(data.time || '');
@@ -69,7 +70,7 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
           const clubLocations = clubsSnapshot.docs
             .filter(d => {
               const cd = d.data();
-              return !cd.name.toLowerCase().includes('development') && !cd.name.toLowerCase().includes('test');
+              return !cd.name.toLowerCase().includes('development') && !/\btest\b/i.test(cd.name);
             })
             .map(d => {
               const cd = d.data();
@@ -119,7 +120,8 @@ export default function EditEventPage({ params }: { params: Promise<{ id: string
     try {
       await updateDoc(doc(db, 'events', id), {
         title,
-        date: Timestamp.fromDate(new Date(date)),
+        // Lokale Mitternacht wie beim Anlegen (new Date('yyyy-mm-dd') wäre UTC)
+        date: Timestamp.fromDate((() => { const [y, m, t] = date.split('-').map(Number); return new Date(y, m - 1, t); })()),
         time,
         location: finalLocation,
         description,

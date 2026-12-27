@@ -25,6 +25,7 @@ const EDITABLE_STRING_FIELDS = [
   'lastName',
   'clubId',
   'mitgliedsnummer',
+  'verbandsnummer',
   'email',
   'telefon',
   'mobil',

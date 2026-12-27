@@ -61,6 +61,8 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
     const mannschaftsTeams = teamsSnapshot.docs.filter(doc => {
       const team = doc.data();
       const shooterCount = team.shooterIds?.length || 0;
+      if (team.outOfCompetition === true) return false; // außer Konkurrenz: wie in der Tabelle ohne Platz
+      if (String(team.name || '').toLowerCase().includes('einzel')) return false; // Einzelmeldung
       return shooterCount >= 3; // Nur echte Mannschaften (mind. 3 Schützen)
     });
     
@@ -142,7 +144,13 @@ export async function calculateLeagueStandings(leagueId: string, competitionYear
     }
 
     // Nach Gesamtergebnis sortieren (höchste zuerst)
-    standings.sort((a, b) => b.totalScore - a.totalScore);
+    // Gleichstand wie in der Tabelle: Schnitt, dann Vereins- und Mannschaftsname
+    standings.sort((a, b) =>
+      b.totalScore - a.totalScore ||
+      b.averageScore - a.averageScore ||
+      a.clubName.localeCompare(b.clubName) ||
+      String(a.teamName || '').localeCompare(String(b.teamName || ''))
+    );
     
     // Positionen setzen
     standings.forEach((team, index) => {

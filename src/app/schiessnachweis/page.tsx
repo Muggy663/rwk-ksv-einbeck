@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { AusstehendHinweis } from '@/components/schiessnachweis/AusstehendHinweis';
 import { AnmeldungErforderlich } from '@/components/schiessnachweis/AnmeldungErforderlich';
@@ -35,7 +35,9 @@ function LetzteEinträgeCard({ ladeNr }: { ladeNr: number }) {
       try {
         const data = await SchießnachweisService.getEinträge();
         const zeit = (e: SchießEintrag) => gueltigesDatum(e.datum)?.getTime() ?? gueltigesDatum(e.createdAt)?.getTime() ?? 0;
-        const sortiert = [...data].sort((a, b) => zeit(b) - zeit(a));
+        const angelegt = (e: SchießEintrag) => gueltigesDatum(e.createdAt)?.getTime() ?? 0;
+        // Gleicher Tag: zuletzt angelegter Eintrag zuerst (sonst zufällige Reihenfolge)
+        const sortiert = [...data].sort((a, b) => zeit(b) - zeit(a) || angelegt(b) - angelegt(a));
         if (aktiv) setEinträge(sortiert.slice(0, 3));
       } catch (error) {
         logError('Fehler beim Laden der letzten Einträge:', error);

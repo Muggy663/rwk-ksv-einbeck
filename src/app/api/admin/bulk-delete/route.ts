@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logWarn } from '@/lib/utils/secure-logger';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { adminDb } from '@/lib/firebase/admin';
 
 // Diese Route war ein einmaliger Datenbereinigungsfix.
@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Nur SuperAdmin darf diese Route nutzen
-  if (user.email !== 'admin@rwk-einbeck.de') {
+  if (user.email !== 'admin@rwk-einbeck.de' || !istAdminToken(user)) {
     logWarn(`Forbidden access attempt to bulk-delete by ${user.email}`, 'bulk-delete-api');
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

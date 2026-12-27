@@ -219,13 +219,13 @@ Format: [{"shooterName": "Max Mustermann", "teamName": "Team A", "score": 285, "
       
       // Validiere und begrenze Ergebnisse
       const validResults = Array.isArray(parsedResults) 
-        ? parsedResults.slice(0, 25).filter(result => 
+        ? parsedResults.filter(result => 
             result && 
             typeof result.shooterName === 'string' && 
             result.shooterName.trim().length > 0 &&
             typeof result.score === 'number' &&
             result.score >= 0 && result.score <= 400
-          )
+          ).slice(0, 60) // erst gültige Zeilen, dann begrenzen (ein Handzettel kann über 25 Zeilen haben)
         : [];
       
       return NextResponse.json({ 

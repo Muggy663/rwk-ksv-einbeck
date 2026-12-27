@@ -2,7 +2,23 @@ import { admin } from '@/lib/firebase/admin';
 import { secureLogger } from '@/lib/utils/secure-logger';
 import { istKMOrga, istKMSportleiter, kmVereineFuerNutzer } from '@/lib/km/meldung-rechte';
 
-export async function verifyApiAuth(request: Request) {
+/**
+ * Admin = Admin-E-Mail UND die zugehörige Konto-UID. Die E-Mail allein reicht nicht,
+ * weil sie nicht bestätigt ist (email_verified=false) und ein neu angelegtes Konto
+ * mit derselben Adresse sonst Admin wäre.
+ */
+const ADMIN_KONTEN: Record<string, string> = {
+  'admin@rwk-einbeck.de': 'nr4qSNvqUoZvtD9tUSPhhiQmMWj2',
+  'stephanie.buenger@gmx.de': '9Hq5Jjcf1YPjIXUV1eXXoTS1s8D3',
+};
+
+export function istAdminToken(user: { uid?: string; email?: string | null } | null | undefined): boolean {
+  if (!user?.uid) return false;
+  const email = (user.email || '').toLowerCase();
+  return ADMIN_KONTEN[email] === user.uid;
+}
+
+export async function verifyApiAuth(request: Request, checkRevoked = false) {
   const authHeader = request.headers.get('authorization');
   
   if (!authHeader?.startsWith('Bearer ')) {
@@ -11,7 +27,7 @@ export async function verifyApiAuth(request: Request) {
   
   try {
     const token = authHeader.replace('Bearer ', '');
-    const decodedToken = await admin.auth().verifyIdToken(token);
+    const decodedToken = await admin.auth().verifyIdToken(token, checkRevoked);
     return decodedToken;
   } catch (error) {
     secureLogger.error('Token verification failed', error instanceof Error ? error : undefined, 'api-auth');
@@ -72,9 +88,8 @@ export async function requireKMAuth(request: Request): Promise<KMAuthResult> {
     return { ok: false, status: 401, error: 'Authentication required' };
   }
 
-  const email = (user.email || '').toLowerCase();
   // Admin und KM-Orga sind immer erlaubt.
-  if (email === 'admin@rwk-einbeck.de' || email === 'stephanie.buenger@gmx.de') {
+  if (istAdminToken(user)) {
     return { ok: true, uid: user.uid, email: user.email ?? null, isOrga: true, istSportleiter: false, clubIds: [] };
   }
 
@@ -139,8 +154,6 @@ export async function requireKMOrga(request: Request): Promise<KMAuthResult> {
   }
   return auth;
 }
-// Admin-E-Mails mit Vollzugriff auf die Nutzer-Verwaltungs-Routen.
-const ADMIN_EMAILS = ['admin@rwk-einbeck.de', 'stephanie.buenger@gmx.de'];
 
 export type AdminAuthResult =
   | { ok: true; uid: string; email: string }
@@ -152,12 +165,13 @@ export type AdminAuthResult =
  * Routen können Konten/Rechte verändern.
  */
 export async function requireAdmin(request: Request): Promise<AdminAuthResult> {
-  const user = await verifyApiAuth(request);
+  // Gesperrte/abgemeldete Sitzungen (widerrufene Tokens) werden hier abgelehnt
+  const user = await verifyApiAuth(request, true);
   if (!user) {
     return { ok: false, status: 401, error: 'Authentication required' };
   }
   const email = (user.email || '').toLowerCase();
-  if (!ADMIN_EMAILS.includes(email)) {
+  if (!istAdminToken(user)) {
     return { ok: false, status: 403, error: 'Forbidden – nur für Administratoren' };
   }
   return { ok: true, uid: user.uid, email };
@@ -175,8 +189,7 @@ export async function getOptionalAccess(request: Request): Promise<{
 }> {
   const user = await verifyApiAuth(request);
   if (!user) return { uid: null, isAdmin: false, isAuthorized: false };
-  const email = (user.email || '').toLowerCase();
-  let isAdmin = ADMIN_EMAILS.includes(email);
+  let isAdmin = istAdminToken(user);
   let isAuthorized = isAdmin;
   try {
     const snap = await admin.firestore().collection('user_permissions').doc(user.uid).get();

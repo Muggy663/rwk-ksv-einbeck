@@ -1,6 +1,7 @@
 // src/components/layout/SiteFooter.tsx
 import Link from 'next/link';
 import { APP_VERSION } from '@/lib/version';
+import { CopyrightJahr } from './CopyrightJahr';
 
 export function SiteFooter() {
   const currentYear = new Date().getFullYear();
@@ -10,7 +11,7 @@ export function SiteFooter() {
       <div className="container flex flex-col items-center justify-between gap-4 md:flex-row md:items-start md:py-8">
         <div className="text-center md:text-left">
           <p className="text-sm leading-loose text-muted-foreground">
-            © 2025{currentYear > 2025 ? `-${currentYear}` : ''} Marcel Bünger für den KSV Einbeck. Alle Rechte vorbehalten.
+            © <CopyrightJahr serverJahr={currentYear} /> Marcel Bünger für den KSV Einbeck. Alle Rechte vorbehalten.
           </p>
           <p className="text-xs text-muted-foreground mt-3">
             Für beste Kompatibilität empfehlen wir Chrome, Firefox, Edge oder Safari (iOS)

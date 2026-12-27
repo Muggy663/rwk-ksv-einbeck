@@ -3,6 +3,7 @@
 // Der Nutzer kann NUR einen Antrag für sich selbst (seine eigene uid) stellen.
 import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
+import { escapeHtml } from '@/lib/utils/text-clean';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
@@ -85,11 +86,11 @@ export async function POST(request: NextRequest) {
         subject: '🏆 Neuer Vereinszugang-Antrag',
         html: `
           <h2>Neuer Antrag auf Vereinszugang</h2>
-          <p><strong>Name:</strong> ${displayName || 'Nicht angegeben'}</p>
-          <p><strong>E-Mail:</strong> ${email}</p>
-          <p><strong>Verein:</strong> ${clubName}</p>
+          <p><strong>Name:</strong> ${escapeHtml(displayName || 'Nicht angegeben')}</p>
+          <p><strong>E-Mail:</strong> ${escapeHtml(email)}</p>
+          <p><strong>Verein:</strong> ${escapeHtml(clubName)}</p>
           <p><strong>Gewünschte Rolle:</strong> ${requestedClubRole === 'SPORTLEITER' ? 'Sportleiter' : 'Mannschaftsführer'}</p>
-          <p><strong>Begründung:</strong> ${message || '—'}</p>
+          <p><strong>Begründung:</strong> ${escapeHtml(message || '—')}</p>
           <hr>
           <p><small>Bearbeiten unter /admin/access-requests</small></p>
         `,

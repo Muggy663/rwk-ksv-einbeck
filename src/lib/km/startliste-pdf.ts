@@ -12,6 +12,7 @@ export interface StartlistenStarter {
   altersklasse?: string;
   stand?: string | number;
   startzeit?: string;
+  schuetzeId?: string;
   [key: string]: unknown;
 }
 
@@ -27,8 +28,8 @@ export interface StartlistenPdfEingabe {
   /** Startzeit für Starter ohne eigene Startzeit */
   standardStartzeit?: string;
   disziplinen?: string[];
-  meldungen: Array<{ name?: string; disziplin?: string; lmTeilnahme?: boolean; altersklasse?: string }>;
-  schuetzen: Array<{ id: string; name?: string; mitgliedsnummer?: string | number }>;
+  meldungen: Array<{ schuetzeId?: string; name?: string; disziplin?: string; lmTeilnahme?: boolean; altersklasse?: string }>;
+  schuetzen: Array<{ id: string; name?: string; firstName?: string; lastName?: string; mitgliedsnummer?: string | number }>;
   mannschaften: Array<{ schuetzenIds?: string[] }>;
   disziplinenListe: Array<{ name?: string; spoNummer?: string }>;
 }
@@ -44,6 +45,18 @@ export function formatiereMitgliedsnummer(nr: string | number | undefined | null
   const s = nr === undefined || nr === null ? '' : String(nr);
   if (s.length < 7) return '08-000-0000';
   return `08-${s.substring(1, 4).padStart(3, '0')}-${s.substring(4).padStart(3, '0')}`;
+}
+
+/** Stand als Zahl zum Sortieren; fehlend oder ungültig ("N/A") kommt ans Ende. */
+export function standZahl(stand: unknown): number {
+  const n = parseInt(String(stand ?? ''), 10);
+  return Number.isFinite(n) ? n : 9999;
+}
+
+/** Startzeit "H:MM" oder "HH:MM" in Minuten, damit 9:30 vor 14:00 kommt (Textvergleich sortiert falsch). */
+export function startzeitMinuten(zeit: string): number {
+  const m = String(zeit || '').match(/^(\d{1,2})[:.](\d{2})/);
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : Number.MAX_SAFE_INTEGER;
 }
 
 /** Dateiname mit Wettkampfdatum, ohne Sonderzeichen. */
@@ -80,8 +93,19 @@ export async function erstelleStartlistenPdf(e: StartlistenPdfEingabe): Promise<
   };
 
   const nameVon = (s: StartlistenStarter) => String(s.name || s.schuetzeName || '');
-  const schuetzeNachName: Record<string, { id: string; mitgliedsnummer?: string | number }> = {};
-  for (const s of e.schuetzen) if (s.name) schuetzeNachName[s.name] = s;
+  type Schuetze = StartlistenPdfEingabe['schuetzen'][number];
+  const schuetzeNachId = new Map<string, Schuetze>();
+  const schuetzeNachName: Record<string, Schuetze> = {};
+  for (const s of e.schuetzen) {
+    if (s.id) schuetzeNachId.set(s.id, s);
+    const voll = s.name || `${s.firstName || ''} ${s.lastName || ''}`.trim();
+    if (voll && !schuetzeNachName[voll]) schuetzeNachName[voll] = s;
+  }
+  // Über die Schützen-ID zuordnen (eindeutig auch bei gleichen Namen), nur ohne ID über den Namen
+  const schuetzeFuer = (s: StartlistenStarter): Schuetze | undefined =>
+    (s.schuetzeId ? schuetzeNachId.get(s.schuetzeId) : undefined) || schuetzeNachName[nameVon(s)];
+  const mannschaftsIds = new Set<string>();
+  for (const m of e.mannschaften) for (const id of m.schuetzenIds || []) mannschaftsIds.add(id);
 
   // ---------- Titelseite ----------
   doc.setTextColor(0, 0, 0);
@@ -152,7 +176,7 @@ export async function erstelleStartlistenPdf(e: StartlistenPdfEingabe): Promise<
   let startNummer = 1;
   let ersterStart = true;
   let y = 38;
-  for (const [zeit, gruppe] of Object.entries(nachStartzeit).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [zeit, gruppe] of Object.entries(nachStartzeit).sort(([a], [b]) => startzeitMinuten(a) - startzeitMinuten(b) || a.localeCompare(b))) {
     if (ersterStart) { doc.addPage(); ersterStart = false; zeichneSeitenkopf(); y = 38; }
     else if (y > pageHeight - 80) { doc.addPage(); zeichneSeitenkopf(); y = 38; }
     else y += 10;
@@ -161,18 +185,23 @@ export async function erstelleStartlistenPdf(e: StartlistenPdfEingabe): Promise<
     startNummer++;
 
     const sortiert = [...gruppe].sort((a, b) => {
-      const sa = parseInt(String(a.stand ?? '999')), sb = parseInt(String(b.stand ?? '999'));
+      const sa = standZahl(a.stand), sb = standZahl(b.stand);
       if (sa !== sb) return sa - sb;
       return nameVon(a).localeCompare(nameVon(b));
     });
     const zeilen = sortiert.map((s) => {
       const name = nameVon(s);
-      const schuetze = schuetzeNachName[name];
+      const schuetze = schuetzeFuer(s);
+      // Vor- und Nachname aus den Stammdaten (Doppelnamen bleiben richtig), sonst aus dem Namen
       const teile = name.split(' ');
-      const nachname = teile[teile.length - 1];
-      const vorname = teile.slice(0, -1).join(' ');
-      const istMannschaft = !!schuetze?.id && e.mannschaften.some(m => m.schuetzenIds?.includes(schuetze.id));
-      const meldung = e.meldungen.find(m => m.name === name && m.disziplin === s.disziplin);
+      const nachname = schuetze?.lastName || teile[teile.length - 1];
+      const vorname = schuetze?.lastName ? (schuetze.firstName || '') : teile.slice(0, -1).join(' ');
+      const id = schuetze?.id || s.schuetzeId;
+      const istMannschaft = !!id && mannschaftsIds.has(id);
+      const meldung =
+        (id ? e.meldungen.find(m => m.schuetzeId === id && m.disziplin === s.disziplin) : undefined) ||
+        e.meldungen.find(m => !m.schuetzeId && m.name === name && m.disziplin === s.disziplin) ||
+        (!id ? e.meldungen.find(m => m.name === name && m.disziplin === s.disziplin) : undefined);
       // Altersklasse aus der Meldung (Single Source of Truth), sonst aus der Startliste
       const klasse = meldung?.altersklasse || s.altersklasse || 'Unbekannt';
       const spo = e.disziplinenListe.find(d => d.name === s.disziplin)?.spoNummer || '-';

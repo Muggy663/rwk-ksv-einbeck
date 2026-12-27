@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logError, logWarn, logDebug } from '@/lib/utils/secure-logger';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 
@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
   }
 
-  if (user.email !== 'admin@rwk-einbeck.de') {
+  if (user.email !== 'admin@rwk-einbeck.de' || !istAdminToken(user)) {
     logWarn(`Forbidden access attempt to assign-roles by ${user.email}`, 'assign-roles-api');
     return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
   }

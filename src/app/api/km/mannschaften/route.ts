@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireKMSchreibzugriff } from '@/lib/auth/api-auth';
+import { requireKMSchreibzugriff, requireKMAuth } from '@/lib/auth/api-auth';
 import { ladeSaison } from '@/lib/km/saison-server';
 import { KmSaisonFehler, pruefeMannschaftenAenderbar } from '@/lib/km/saison';
 import { pruefeSchuetzenListe } from '@/lib/km/mannschaft-pruefung-server';
@@ -12,6 +12,9 @@ const KM_MANNSCHAFTEN_COLLECTION = 'km_mannschaften';
 
 export async function GET(request: NextRequest) {
   try {
+    // Nur angemeldete Nutzer mit KM-Rolle (enthält Schützen-IDs und Vereinszuordnung)
+    const auth = await requireKMAuth(request);
+    if (!auth.ok) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
     const saison = request.nextUrl.searchParams.get('saison');
     
     let query: FirebaseFirestore.Query = adminDb.collection(KM_MANNSCHAFTEN_COLLECTION);

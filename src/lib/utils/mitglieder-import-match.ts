@@ -55,10 +55,14 @@ export function buildShooterIndex(shooters: ImportShooterRef[]): ShooterIndex {
 }
 
 export function matchMember(
-  member: { vorname: string; nachname: string; mitgliedsnummer: string; geburtsjahr: number | null },
+  member: { vorname: string; nachname: string; mitgliedsnummer: string; geburtsjahr: number | null; weitereNummern?: string[] },
   index: ShooterIndex
 ): MatchResult {
   const nr = (member.mitgliedsnummer || '').trim();
+  // Weitere Nummern derselben Person (Mitcom-Verbandsnummer): früher wurde die gespeichert,
+  // daher gilt ein Treffer darüber ebenfalls als sicher.
+  const weitere = (member.weitereNummern || []).map((x) => (x || '').trim()).filter((x) => x && x !== nr);
+  const eigeneNummern = new Set([nr, ...weitere].filter(Boolean));
   if (nr) {
     const alle = index.alleMitMitgliedsnummer.get(nr) ?? [];
     if (alle.length > 1) {
@@ -71,12 +75,16 @@ export function matchMember(
     const hit = index.byMitgliedsnummer.get(nr);
     if (hit) return { matchType: 'mitgliedsnummer', matchedShooterId: hit.id };
   }
+  for (const w of weitere) {
+    const alle = index.alleMitMitgliedsnummer.get(w) ?? [];
+    if (alle.length === 1) return { matchType: 'mitgliedsnummer', matchedShooterId: alle[0].id };
+  }
 
   const kandidaten = index.byName.get(nameKey(member.vorname, member.nachname)) ?? [];
   if (kandidaten.length === 0) return { matchType: 'neu' };
 
   // Kandidaten mit abweichender Verbandsnummer sind eine andere Person
-  const moegliche = kandidaten.filter(k => !k.mitgliedsnummer || !nr || k.mitgliedsnummer.trim() === nr);
+  const moegliche = kandidaten.filter(k => !k.mitgliedsnummer || !nr || eigeneNummern.has(k.mitgliedsnummer.trim()));
   if (moegliche.length === 0) {
     return { matchType: 'unklar', hinweis: 'Gleicher Name, aber andere Verbandsnummer', kandidatenIds: kandidaten.map(k => k.id) };
   }

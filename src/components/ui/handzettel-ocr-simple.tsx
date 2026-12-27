@@ -382,8 +382,8 @@ export function HandzettelOCR({
   const processGeminiResults = async (geminiResults: any[]): Promise<OCRMatchResult[]> => {
     const matches: OCRMatchResult[] = []
     
-    // Begrenze Gemini-Ergebnisse auf maximal 25 pro Durchgang
-    const limitedResults = geminiResults.slice(0, 25)
+    // Begrenze Gemini-Ergebnisse auf maximal 60 pro Handzettel (vorher 25: lange Zettel wurden abgeschnitten)
+    const limitedResults = geminiResults.slice(0, 60)
     logDebug(`🔄 Gemini lieferte ${geminiResults.length} Ergebnisse, verwende ${limitedResults.length}`)
     
     // Sammle alle Schützen-IDs aus Teams

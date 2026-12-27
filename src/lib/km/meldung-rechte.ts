@@ -1,5 +1,6 @@
 import { istMeldeschlussAbgelaufen, type SaisonLike, meldeschlussIstVollstaendig } from '@/lib/utils/km-meldeschluss';
 import { deriveUserClubIds } from '@/lib/clubs/userClubs';
+import { typKuerzel } from '@/lib/km/saison';
 import { istDisziplinFuerTyp, parseSpoNummer, type KMSaisonTyp } from '@/lib/utils/km-disziplin-filter';
 
 /**
@@ -110,7 +111,8 @@ export function pruefeMeldungsZugriff(p: MeldungsPruefung): ZugriffsErgebnis {
         error: 'Der Meldeschluss ist abgelaufen. Änderungen sind nur noch über die KM-Orga möglich.',
       };
     }
-    const typ = String(p.saison.disziplinTyp || '').toUpperCase();
+    // Gleiche Ableitung wie bei der Collection (auch "Luftdruck", "kk" usw.), sonst würde die Prüfung still entfallen
+    const typ = (typKuerzel(p.saison.disziplinTyp) || '').toUpperCase();
     if (p.disziplin && (typ === 'KK' || typ === 'LD' || typ === 'KKP') && parseSpoNummer(p.disziplin.spoNummer)) {
       if (!istDisziplinFuerTyp(p.disziplin.spoNummer, typ as KMSaisonTyp)) {
         return { ok: false, status: 400, error: 'Diese Disziplin gehört nicht zur gewählten Saison.' };

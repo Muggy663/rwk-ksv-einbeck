@@ -1,5 +1,6 @@
 import { resendSenden } from '@/lib/email/resend-senden';
 import { NextRequest, NextResponse } from 'next/server';
+import { escapeHtml } from '@/lib/utils/text-clean';
 import { logError } from '@/lib/utils/secure-logger';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
@@ -70,8 +71,8 @@ export async function POST(request: NextRequest) {
         subject: '🎯 Neue Schießnachweis-Registrierung',
         html: `
           <h2>Neue Benutzer-Registrierung</h2>
-          <p><strong>E-Mail:</strong> ${email}</p>
-          <p><strong>Name:</strong> ${displayName || 'Nicht angegeben'}</p>
+          <p><strong>E-Mail:</strong> ${escapeHtml(email)}</p>
+          <p><strong>Name:</strong> ${escapeHtml(displayName || 'Nicht angegeben')}</p>
           <p><strong>User ID:</strong> ${uid}</p>
           <p><strong>Zeitpunkt:</strong> ${new Date().toLocaleString('de-DE')}</p>
           <p><strong>Berechtigung:</strong> Schießnachweis + Social Training</p>

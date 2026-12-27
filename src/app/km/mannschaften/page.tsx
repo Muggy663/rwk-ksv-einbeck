@@ -141,7 +141,7 @@ function KMMannschaftenContent() {
     setLadeFehler([]);
     const saison = encodeURIComponent(selectedSaison);
     const aufgaben: Array<{ label: string; lauf: Promise<any[]> }> = [
-      { label: 'Mannschaften', lauf: ladeListe(`/api/km/mannschaften?saison=${saison}`, false) },
+      { label: 'Mannschaften', lauf: ladeListe(`/api/km/mannschaften?saison=${saison}`, true) },
       { label: 'Schützen', lauf: ladeListe('/api/shooters', true) },
       { label: 'Meldungen', lauf: ladeListe(`/api/km/meldungen?saison=${saison}`, true) },
       { label: 'Disziplinen', lauf: ladeListe(`/api/km/disziplinen?saisonId=${saison}`, false) },

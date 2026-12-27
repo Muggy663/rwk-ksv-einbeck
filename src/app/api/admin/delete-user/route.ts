@@ -6,7 +6,7 @@
 //  - Firebase-Authentication-Account (damit kein Wieder-Login/Neu-Anlage)
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb, adminAuth } from '@/lib/firebase/admin';
-import { verifyApiAuth } from '@/lib/auth/api-auth';
+import { verifyApiAuth, istAdminToken } from '@/lib/auth/api-auth';
 import { logError, logInfo } from '@/lib/utils/secure-logger';
 
 const ADMIN_EMAIL = 'admin@rwk-einbeck.de';
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
-  if ((user.email || '').toLowerCase() !== ADMIN_EMAIL) {
+  if ((user.email || '').toLowerCase() !== ADMIN_EMAIL || !istAdminToken(user)) {
     logError(`Unerlaubter delete-user-Versuch durch ${user.email}`);
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -31,8 +31,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Ungültiger Request-Body' }, { status: 400 });
   }
 
-  if (!uid) {
+  if (!uid || typeof uid !== 'string') {
     return NextResponse.json({ error: 'uid ist erforderlich' }, { status: 400 });
+  }
+
+  // Admin-Konten (und das eigene Konto) dürfen hier nicht gelöscht werden: sonst sperrt man sich aus.
+  try {
+    const ziel = await adminAuth.getUser(uid);
+    if (uid === user.uid || istAdminToken({ uid: ziel.uid, email: ziel.email })) {
+      return NextResponse.json({ error: 'Admin-Konten können nicht gelöscht werden.' }, { status: 403 });
+    }
+  } catch (e: any) {
+    if (e?.errorInfo?.code !== 'auth/user-not-found' && e?.code !== 'auth/user-not-found') {
+      logError(`delete-user: Zielkonto (${uid}) nicht prüfbar`, e);
+      return NextResponse.json({ error: 'Zielkonto konnte nicht geprüft werden.' }, { status: 500 });
+    }
   }
 
   const entfernt: string[] = [];

@@ -125,6 +125,7 @@ export async function deleteEvent(id: string): Promise<boolean> {
 // iCal-Textfelder escapen (Backslash, Semikolon, Komma, Zeilenumbruch).
 function escapeICalText(text: string): string {
   return (text || '')
+    .replace(/\r\n?/g, '\n')
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
@@ -148,13 +149,21 @@ function buildVEvent(event: Event): string {
   // Floating local time (ohne Z / TZID) – wird vom Kalender als lokale Zeit gelesen.
   const dtStart = format(startLocal, "yyyyMMdd'T'HHmmss");
   const dtEnd = format(endLocal, "yyyyMMdd'T'HHmmss");
-  const now = format(new Date(), "yyyyMMdd'T'HHmmss'Z'");
+  // DTSTAMP muss echte UTC-Zeit sein (format() liefert Ortszeit, das angehängte Z wäre falsch)
+  const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 
   const title = escapeICalText(event.title || 'Unbenannter Termin');
   const location = escapeICalText(event.location || '');
   const description = escapeICalText(event.description || '');
+  // Feste UID je Termin: Kalender erkennen den Termin beim erneuten Import wieder statt ihn zu verdoppeln
+  const uid = `${(event as { id?: string }).id || dtStart + '-' + title.slice(0, 40).replace(/[^\w-]/g, '')}@rwk-einbeck.de`;
 
-  return `BEGIN:VEVENT\nSUMMARY:${title}\nDTSTART:${dtStart}\nDTEND:${dtEnd}\nLOCATION:${location}\nDESCRIPTION:${description}\nSTATUS:CONFIRMED\nSEQUENCE:0\nDTSTAMP:${now}\nCREATED:${now}\nEND:VEVENT`;
+  // iCalendar (RFC 5545) verlangt CRLF als Zeilenende
+  return [
+    'BEGIN:VEVENT', `UID:${uid}`, `SUMMARY:${title}`, `DTSTART:${dtStart}`, `DTEND:${dtEnd}`,
+    `LOCATION:${location}`, `DESCRIPTION:${description}`, 'STATUS:CONFIRMED', 'SEQUENCE:0',
+    `DTSTAMP:${now}`, `CREATED:${now}`, 'END:VEVENT',
+  ].join('\r\n');
 }
 
 export function generateICalEvent(event: Event): string {
@@ -162,7 +171,7 @@ export function generateICalEvent(event: Event): string {
     if (!event.date) {
       throw new Error('Ungültiges Datum für iCal-Export');
     }
-    return `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//RWK Einbeck App//DE\nCALSCALE:GREGORIAN\n${buildVEvent(event)}\nEND:VCALENDAR`;
+    return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//RWK Einbeck App//DE\r\nCALSCALE:GREGORIAN\r\n${buildVEvent(event)}\r\nEND:VCALENDAR\r\n`;
   } catch (error) {
     logError('Fehler beim Generieren des iCal-Events:', error);
     throw error;
@@ -171,20 +180,20 @@ export function generateICalEvent(event: Event): string {
 
 export function generateICalFile(events: Event[]): string {
   try {
-    let icalContent = `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//RWK Einbeck App//DE\nCALSCALE:GREGORIAN\n`;
+    let icalContent = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//RWK Einbeck App//DE\r\nCALSCALE:GREGORIAN\r\n`;
 
     const validEvents = events.filter(event => event && event.date);
 
     for (const event of validEvents) {
       try {
-        icalContent += buildVEvent(event) + '\n';
+        icalContent += buildVEvent(event) + '\r\n';
       } catch (error) {
         logError('Fehler beim Verarbeiten eines Events für iCal:', error);
         continue;
       }
     }
 
-    icalContent += 'END:VCALENDAR';
+    icalContent += 'END:VCALENDAR\r\n';
     return icalContent;
   } catch (error) {
     logError('Fehler beim Generieren der iCal-Datei:', error);
