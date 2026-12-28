@@ -98,6 +98,7 @@ export interface Shooter {
   // KM-spezifische Felder
   mitgliedsnummer?: string; // Mitgliedsnummer im eigenen Verein (Mitcom-Spalte "Mitgliedsnummer", ohne führende 0)
   verbandsnummer?: string; // Verbandsnummer vom Erstverein, nur bei Doppelmitgliedern (ohne führende 0)
+  hinweis?: string; // Anmerkung zum Mitglied (z. B. "nicht in der Mitcom-Liste"), in der Mitgliederliste sichtbar
   sondergenehmigung?: boolean; // Für Schützen unter 12 Jahren
   kmClubId?: string; // Legacy (Altdaten) — wird nicht mehr geschrieben
   kmStartrechte?: Record<string, string>; // Startrechte je Disziplin/Bereich für KM

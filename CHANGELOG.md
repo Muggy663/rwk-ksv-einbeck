@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.6.1 (27.12.2026)
+- **Mitglieder: Anmerkung**: Unter dem Namen kann ein Hinweis stehen (gelb, mit ⚠), am PC und auf dem Handy. Beim Bearbeiten gibt es dafür das Feld „Anmerkung“. Nach dem Abgleich mit der Mitcom-Kreisliste steht dort z. B. „Nicht in der Mitcom-Kreisliste … Bitte prüfen“ bei Mitgliedern, die nicht mehr in der Liste stehen, aber im RWK eingetragen sind
+- **Mitglieder: mehr Erklärungen**: Hilfe-Symbole (?) an Anmerkung und Verbandsnummer
+- **Abgleich mit der Mitcom-Kreisliste (alle 16 Vereine)**: Mitglieds- und Verbandsnummern ergänzt bzw. korrigiert, fehlende Mitglieder angelegt, Namen und Geschlecht nach Mitcom berichtigt, doppelte Einträge zusammengefasst. Wer nicht mehr in der Liste steht und nirgends eingetragen ist, wurde ausgeblendet (wie „Löschen“, wiederherstellbar). KM-Meldungen und Mannschaften blieben unverändert
+---
 ## Version 3.6.0 (27.12.2026)
 Fehlerbehebungen nach einer unabhängigen Prüfung des ganzen Projekts.
 - **Android-App: Exporte speichern wieder**: PDF, Excel und CSV werden in der App kurz auf dem Server abgelegt und im Browser heruntergeladen, Chrome speichert sie im Download-Ordner. Bisher meldete die App „gespeichert“, obwohl nichts gespeichert wurde. Eine neue App-Version ist dafür nicht nötig. Der Download-Link gilt 15 Minuten

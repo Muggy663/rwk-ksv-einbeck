@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import { HelpTooltip } from '@/components/ui/help-tooltip';
 import {
   Dialog,
   DialogContent,
@@ -68,6 +69,8 @@ interface Member {
   mitgliedsnummer?: string;
   /** Verbandsnummer vom Erstverein, nur bei Doppelmitgliedern */
   verbandsnummer?: string;
+  /** Anmerkung, sichtbar in der Liste (z. B. "nicht in der Mitcom-Liste") */
+  hinweis?: string;
   email?: string;
   telefon?: string;
   mobil?: string;
@@ -91,6 +94,7 @@ const EMPTY_FORM = {
   clubId: '',
   mitgliedsnummer: '',
   verbandsnummer: '',
+  hinweis: '',
   email: '',
   telefon: '',
   mobil: '',
@@ -330,6 +334,7 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
       clubId: m.clubId || '',
       mitgliedsnummer: mitgliedsnummerAnzeige(m.mitgliedsnummer),
       verbandsnummer: mitgliedsnummerAnzeige(m.verbandsnummer),
+      hinweis: m.hinweis || '',
       email: m.email || '',
       telefon: m.telefon || m.phone || '',
       mobil: m.mobil || '',
@@ -366,6 +371,7 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
         clubId: form.clubId,
         mitgliedsnummer: mitgliedsnummerSpeichern(form.mitgliedsnummer),
         verbandsnummer: mitgliedsnummerSpeichern(form.verbandsnummer),
+        hinweis: form.hinweis.trim().slice(0, 300),
         email: form.email.trim(),
         telefon: form.telefon.trim(),
         mobil: form.mobil.trim(),
@@ -519,7 +525,15 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                   const ak = ageClasses(m);
                   return (
                     <tr key={m.id} className="border-t hover:bg-muted/30">
-                      <td className="px-3 py-2 font-medium">{m.name || `${m.firstName || ''} ${m.lastName || ''}`.trim()}</td>
+                      <td className="px-3 py-2 font-medium">
+                        {m.name || `${m.firstName || ''} ${m.lastName || ''}`.trim()}
+                        {m.hinweis && (
+                          <div className="text-xs font-normal text-amber-700 dark:text-amber-400 flex items-start gap-1 mt-0.5">
+                            <span>⚠ {m.hinweis}</span>
+                            <HelpTooltip iconClassName="h-3.5 w-3.5 text-amber-700 dark:text-amber-400" text="Anmerkung zu diesem Mitglied. Du kannst sie über „Bearbeiten“ ändern oder löschen, zum Beispiel wenn geklärt ist, warum das Mitglied nicht in der Mitcom-Liste steht." />
+                          </div>
+                        )}
+                      </td>
                       {showMitgliedsnummer && (
                         <td className="px-3 py-2">
                           {mitgliedsnummerAnzeige(m.mitgliedsnummer) || '—'}
@@ -575,6 +589,9 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
                           {m.name || `${m.firstName || ''} ${m.lastName || ''}`.trim()}
                         </div>
                         <div className="text-sm text-muted-foreground">{clubName(m.clubId)}</div>
+                        {m.hinweis && (
+                          <div className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">⚠ {m.hinweis}</div>
+                        )}
                       </div>
                       {canEdit && (
                         <div className="flex shrink-0 gap-1">
@@ -706,12 +723,29 @@ export function MemberList({ permissions, activeClubId, defaultClubId }: MemberL
             </div>
 
             <div className="space-y-1">
-              <Label htmlFor="verbandsnummer">Verbandsnummer (nur bei Doppelmitgliedern)</Label>
+              <Label htmlFor="verbandsnummer" className="inline-flex items-center gap-1">
+                Verbandsnummer (nur bei Doppelmitgliedern)
+                <HelpTooltip text="Wer in zwei Vereinen Mitglied ist, hat in Mitcom zwei Nummern: die Verbandsnummer vom Erstverein und die Mitgliedsnummer im eigenen Verein. Oben steht immer die Nummer deines Vereins, hier die vom Erstverein. Bei allen anderen bleibt das Feld leer." />
+              </Label>
               <Input
                 id="verbandsnummer"
                 value={form.verbandsnummer}
                 placeholder="Nummer vom Erstverein, sonst leer lassen"
                 onChange={(e) => setForm({ ...form, verbandsnummer: e.target.value })}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="hinweis" className="inline-flex items-center gap-1">
+                Anmerkung
+                <HelpTooltip text="Freier Hinweis zum Mitglied, er steht in der Liste unter dem Namen. Zum Beispiel: gekündigt zum 31.12., Startrecht für anderen Verein. Leer lassen, wenn es nichts zu vermerken gibt." />
+              </Label>
+              <Input
+                id="hinweis"
+                value={form.hinweis}
+                maxLength={300}
+                placeholder="optional"
+                onChange={(e) => setForm({ ...form, hinweis: e.target.value })}
               />
             </div>
 
