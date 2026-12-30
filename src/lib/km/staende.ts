@@ -5,20 +5,34 @@
 /** Stände, die zur Auswahl angeboten werden: 1 bis 15 und die Sonderstände 101/102 */
 export const ALLE_STAENDE: number[] = [...Array.from({ length: 15 }, (_, i) => i + 1), 101, 102];
 
-/** Höchste Standnummer, die im Von/Bis-Feld eingegeben werden darf */
-export const MAX_STAND_EINGABE = 40;
+/** Normale Stände laufen bis 40, dazu kommen die Sonderstände 101 und 102 */
+export const MAX_NORMALSTAND = 40;
+/** Höchste Standnummer, die im Von/Bis-Feld eingegeben werden darf (102 = letzter Sonderstand) */
+export const MAX_STAND_EINGABE = 102;
+/** Alle Stände, die es gibt und die ein Bereich enthalten kann: 1 bis 40 sowie 101 und 102 */
+const GUELTIGE_STAENDE: number[] = [...Array.from({ length: MAX_NORMALSTAND }, (_, i) => i + 1), 101, 102];
 
 /** Angebotene Stände plus bereits gewählte (z. B. aus einer älteren Startliste mit Stand 16), sortiert, ohne Doppelte. */
 export function auswahlListe(gewaehlt: number[]): number[] {
   return [...new Set([...ALLE_STAENDE, ...gewaehlt.filter((s) => Number.isFinite(s) && s > 0)])].sort((a, b) => a - b);
 }
 
-/** Alle Stände von `von` bis `bis` (beide eingeschlossen). Vertauschte Grenzen werden getauscht, Werte auf 1..MAX begrenzt. */
+/**
+ * Alle vorhandenen Stände von `von` bis `bis` (beide eingeschlossen). Vertauschte Grenzen werden getauscht.
+ * Es zählen nur echte Stände: 1 bis 40 und die Sonderstände 101/102. 4 bis 9 ergibt 4 bis 9, 1 bis 102 ergibt
+ * 1 bis 40 plus 101 und 102, 101 bis 102 nur die beiden Sonderstände (die Nummern 41 bis 100 gibt es nicht).
+ */
 export function standBereich(von: number, bis: number): number[] {
   const a = Math.max(1, Math.min(MAX_STAND_EINGABE, Math.trunc(Number(von) || 0)));
   const b = Math.max(1, Math.min(MAX_STAND_EINGABE, Math.trunc(Number(bis) || 0)));
   const [lo, hi] = a <= b ? [a, b] : [b, a];
-  return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+  return GUELTIGE_STAENDE.filter((s) => s >= lo && s <= hi);
+}
+
+/** Bereich plus (optional) die Sonderstände 101 und 102, z. B. 4 bis 9 und 101, 102 für Lichtpunkt und Luftpistole. */
+export function standBereichMitSonder(von: number, bis: number, mitSonder: boolean): number[] {
+  const liste = standBereich(von, bis);
+  return mitSonder ? [...new Set([...liste, 101, 102])].sort((a, b) => a - b) : liste;
 }
 
 /** Der Stand nach `stand` in der gewählten Liste, oder undefined, wenn es keinen mehr gibt. */

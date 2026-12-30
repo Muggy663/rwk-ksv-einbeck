@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ALLE_STAENDE, auswahlListe, naechsterStand, pruefeStandBelegung, schiebeKette, standBereich, standeKurztext } from './staende';
+import { ALLE_STAENDE, auswahlListe, naechsterStand, pruefeStandBelegung, schiebeKette, standBereich, standBereichMitSonder, standeKurztext } from './staende';
 import { recalculateAllPositions } from '@/app/km-orga/startlisten/_lib/startlisten-positionen';
 
 describe('Stände', () => {
@@ -15,7 +15,29 @@ describe('Stände', () => {
   it('Bereich mit vertauschten oder unsinnigen Grenzen', () => {
     expect(standBereich(9, 4)).toEqual([4, 5, 6, 7, 8, 9]);
     expect(standBereich(0, 2)).toEqual([1, 2]);
-    expect(standBereich(1, 500)).toHaveLength(40);
+    expect(standBereich(1, 40)).toHaveLength(40);
+  });
+  it('Sonderstände 101 und 102 sind im Bereich enthalten, wenn er sie umfasst', () => {
+    expect(standBereich(1, 102)).toHaveLength(42);
+    expect(standBereich(1, 102).slice(-3)).toEqual([40, 101, 102]);
+    expect(standBereich(1, 40)).not.toContain(101);
+    expect(standBereich(101, 102)).toEqual([101, 102]);
+    expect(standBereich(100, 101)).toEqual([101]);
+    expect(standBereich(38, 101)).toEqual([38, 39, 40, 101]);
+    expect(standBereich(1, 500)).toHaveLength(42);
+  });
+  it('Lichtpunkt und Luftpistole: Stand 4 bis 9 plus 101 und 102', () => {
+    expect(standBereichMitSonder(4, 9, true)).toEqual([4, 5, 6, 7, 8, 9, 101, 102]);
+    expect(standBereichMitSonder(4, 9, false)).toEqual([4, 5, 6, 7, 8, 9]);
+    expect(standBereichMitSonder(1, 102, true)).toHaveLength(42); // keine Doppelten
+    expect(standeKurztext([4, 5, 6, 7, 8, 9, 101, 102])).toBe('4-9, 101, 102');
+  });
+  it('Verteilung mit Sonderständen: erst 4 bis 9, dann 101 und 102, dann nächster Durchgang', () => {
+    const liste = Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) as any[];
+    const r = recalculateAllPositions(liste, { staende: [4, 5, 6, 7, 8, 9, 101, 102], durchgang: 50, wechsel: 10, startzeit: '14:00' } as any);
+    expect(r.slice(0, 8).map((s) => s.stand)).toEqual(['4', '5', '6', '7', '8', '9', '101', '102']);
+    expect(r[8].stand).toBe('4');
+    expect(r[8].durchgang).toBe(2);
   });
   it('alte Startlisten mit Stand 16 bleiben auswählbar', () => {
     expect(auswahlListe([1, 16])).toContain(16);

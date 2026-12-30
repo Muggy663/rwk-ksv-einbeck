@@ -4,6 +4,10 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.6.3 (27.12.2026)
+- **Startlisten: Sonderstände 101 und 102 bei der Bereichswahl**: Neben „Von … bis …“ gibt es das Häkchen „101 und 102 dazu“. Für Lichtpunkt und Luftpistole genügt „von 4 bis 9“ plus dieses Häkchen, dann sind Stand 4 bis 9, 101 und 102 gewählt. Verteilt wird erst 4 bis 9, dann 101 und 102, danach beginnt der nächste Durchgang wieder bei Stand 4
+- **Startlisten: Bereich bis 102**: Das Feld „bis“ nimmt Werte bis 102 an. „1 bis 102“ ergibt Stand 1 bis 40 plus 101 und 102, die Nummern 41 bis 100 gibt es nicht. Die Kurzform über der Auswahl zeigt es an, z. B. „Stände (8): 4-9, 101, 102“
+---
 ## Version 3.6.2 (27.12.2026)
 - **Startlisten: Stände 1 bis 15**: Im Startlisten-Tool und beim Bearbeiten gespeicherter Startlisten gibt es die Stände 1 bis 15 (und 101/102) zum Anhaken, bisher nur 1 bis 9. Für Vereine mit mehr Ständen, z. B. Blasrohr in Dörrigsen mit 11
 - **Startlisten: Schnellwahl und freier Start**: Mit „Von … bis …“ markierst du einen ganzen Bereich auf einmal (bis Stand 40), dazu „Alle 1-15“ und „Keine“. Die Stände müssen nicht bei 1 beginnen: Schießt ihr Luftpistole an Stand 4 bis 9, wähle nur 4 bis 9, die Starter werden ab Stand 4 verteilt. Eine Kurzform („Stände (6): 4-9“) und ein Hilfe-Symbol (?) erklären es
