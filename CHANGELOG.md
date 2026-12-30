@@ -4,6 +4,9 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.6.3.1 (27.12.2026)
+- **Startlisten: Standauswahl übersichtlicher**: Die Häkchen sind die Auswahl, genau diese Stände bekommt die Startliste. Die Bereichswahl heißt jetzt „Schnellwahl (setzt die Häkchen oben)“, ist abgesetzt und die Knöpfe heißen „Häkchen setzen“, „Alle 1-15“ und „Alle abwählen“. So ist klar, dass es keine zweite Einstellung ist. Der Hilfetext erklärt es
+---
 ## Version 3.6.3 (27.12.2026)
 - **Startlisten: Sonderstände 101 und 102 bei der Bereichswahl**: Neben „Von … bis …“ gibt es das Häkchen „101 und 102 dazu“. Für Lichtpunkt und Luftpistole genügt „von 4 bis 9“ plus dieses Häkchen, dann sind Stand 4 bis 9, 101 und 102 gewählt. Verteilt wird erst 4 bis 9, dann 101 und 102, danach beginnt der nächste Durchgang wieder bei Stand 4
 - **Startlisten: Bereich bis 102**: Das Feld „bis“ nimmt Werte bis 102 an. „1 bis 102“ ergibt Stand 1 bis 40 plus 101 und 102, die Nummern 41 bis 100 gibt es nicht. Die Kurzform über der Auswahl zeigt es an, z. B. „Stände (8): 4-9, 101, 102“

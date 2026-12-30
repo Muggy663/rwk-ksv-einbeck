@@ -1,5 +1,6 @@
 "use client";
-// Auswahl der Schießstände für Startlisten: Häkchen für 1 bis 15 (und 101/102) plus Schnellwahl "von bis".
+// Auswahl der Schießstände für Startlisten. Maßgeblich sind die Häkchen: genau diese Stände bekommt die Startliste.
+// Die "Schnellwahl" setzt nur die Häkchen für einen Bereich (z. B. 4 bis 9) und ist keine zweite Einstellung.
 // Die Stände müssen nicht bei 1 beginnen (z. B. Luftpistole ab Stand 4).
 import { useState } from 'react';
 import { HelpTooltip } from '@/components/ui/help-tooltip';
@@ -20,14 +21,15 @@ export function StaendeAuswahl({ value, onChange, titel = 'Stände', labelClassN
   const [mitSonder, setMitSonder] = useState(false);
   const liste = auswahlListe(value);
   const setze = (neu: number[]) => onChange([...new Set(neu)].sort((a, b) => a - b));
+  const knopf = 'px-2 py-1 border rounded bg-white hover:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-700';
 
   return (
     <div>
       <label className={`${labelClassName} flex items-center gap-1`}>
         {titel} ({value.length}){value.length > 0 ? `: ${standeKurztext(value)}` : ''}
-        <HelpTooltip text="Hier stehen die Stände, die für diese Startliste zur Verfügung stehen. Es müssen nicht alle sein und es muss nicht bei Stand 1 losgehen: Schießt ihr z. B. Luftpistole an Stand 4 bis 9, hake nur 4 bis 9 an. Mit „Von … bis …“ markierst du einen ganzen Bereich auf einmal (ersetzt die bisherige Auswahl). Setzt du bei „101 und 102 dazu“ ein Häkchen, kommen die Sonderstände 101 und 102 zum Bereich dazu (z. B. Lichtpunkt und Luftpistole: von 4 bis 9 und 101, 102). Die Starter werden in dieser Reihenfolge verteilt: erst 4 bis 9, dann 101 und 102. Die Starter werden der Reihe nach auf die angehakten Stände verteilt." />
+        <HelpTooltip text="Angehakt sind die Stände, die für diese Startliste zur Verfügung stehen. Genau diese Stände bekommt die Startliste, die Starter werden der Reihe nach darauf verteilt. Es müssen nicht alle sein und es muss nicht bei Stand 1 losgehen: Schießt ihr z. B. Luftpistole an Stand 4 bis 9 und 101, 102, hake nur diese an. Die Schnellwahl darunter spart nur das einzelne Anhaken: Sie setzt die Häkchen für einen Bereich, du kannst danach einzelne Häkchen von Hand ändern." />
       </label>
-      <div className="flex flex-wrap gap-1 mb-1.5">
+      <div className="flex flex-wrap gap-1 mb-2">
         {liste.map((stand) => (
           <label key={stand} className="flex items-center gap-1 text-xs">
             <input
@@ -40,8 +42,9 @@ export function StaendeAuswahl({ value, onChange, titel = 'Stände', labelClassN
           </label>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <span>Von</span>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs border border-dashed rounded p-1.5 bg-gray-50 dark:bg-gray-900/40">
+        <span className="font-medium">Schnellwahl (setzt die Häkchen oben):</span>
+        <span>von</span>
         <input
           type="number" min={1} max={MAX_STAND_EINGABE} value={von} onChange={(e) => setVon(e.target.value)}
           className="w-14 p-1 border rounded" aria-label="Erster Stand"
@@ -51,18 +54,19 @@ export function StaendeAuswahl({ value, onChange, titel = 'Stände', labelClassN
           type="number" min={1} max={MAX_STAND_EINGABE} value={bis} onChange={(e) => setBis(e.target.value)}
           className="w-14 p-1 border rounded" aria-label="Letzter Stand"
         />
-        <button type="button" className="px-2 py-1 border rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setze(standBereichMitSonder(Number(von), Number(bis), mitSonder))}>
-          Bereich wählen
-        </button>
-        <label className="flex items-center gap-1 ml-1">
+        <label className="flex items-center gap-1">
           <input type="checkbox" checked={mitSonder} onChange={(e) => setMitSonder(e.target.checked)} className="w-3 h-3" />
           101 und 102 dazu
         </label>
-        <button type="button" className="px-2 py-1 border rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setze(standBereichMitSonder(1, 15, mitSonder))}>
+        <button type="button" className={knopf} onClick={() => setze(standBereichMitSonder(Number(von), Number(bis), mitSonder))}>
+          Häkchen setzen
+        </button>
+        <span className="text-gray-400">|</span>
+        <button type="button" className={knopf} onClick={() => setze(standBereichMitSonder(1, 15, mitSonder))}>
           Alle 1-15
         </button>
-        <button type="button" className="px-2 py-1 border rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => onChange([])}>
-          Keine
+        <button type="button" className={knopf} onClick={() => onChange([])}>
+          Alle abwählen
         </button>
       </div>
     </div>
