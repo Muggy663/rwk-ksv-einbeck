@@ -7,8 +7,11 @@ import { collection, query, orderBy, addDoc } from 'firebase/firestore';
 import { getDocsRobust } from '@/lib/firebase/get-docs-robust';
 import { db } from '@/lib/firebase/config';
 import { getShooterClubId } from '@/lib/utils/altersklassen';
-import { logInfo, logError, getErrorMessage } from '@/lib/utils/secure-logger';
+import { logInfo, logError, logWarn, getErrorMessage } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
+import { StaendeAuswahl } from '@/components/km/StaendeAuswahl';
+import { pruefeStandBelegung } from '@/lib/km/staende';
+import { recalculateAllPositions } from '@/app/km-orga/startlisten/_lib/startlisten-positionen';
 import { useToast } from '@/hooks/use-toast';
 import { erfolg, fehler, info, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
 
@@ -245,10 +248,22 @@ export function StartlistenToolV2Content() {
             };
           });
           
+          // Sicherheitsnetz: Die KI hält sich nicht immer an die gewählten Stände (z. B. ab Stand 4).
+          // Passt die Belegung nicht, wird sie in derselben Reihenfolge streng nach den gewählten Ständen neu verteilt.
+          const standProblem = pruefeStandBelegung(mappedStartliste, staende);
+          const startlisteFinal = standProblem
+            ? recalculateAllPositions(mappedStartliste, { staende, durchgang, wechsel, startzeit })
+            : mappedStartliste;
+          if (standProblem) {
+            logWarn('Startliste: Standbelegung der KI korrigiert:', standProblem);
+            setGeminiResult({ ...result.data, startliste: startlisteFinal });
+            toast(info('Stände neu verteilt', `Die KI hat die gewählten Stände nicht eingehalten (${standProblem}). Die Starter sind jetzt in gleicher Reihenfolge auf die gewählten Stände verteilt.`));
+          }
+
           const startlisteData = {
             configId: configId || `auto_${Date.now()}`,
             saison: selectedSaison || null,
-            startliste: mappedStartliste,
+            startliste: startlisteFinal,
             konfiguration: {
               staende: staende || [],
               startzeit: startzeit || '14:00',
@@ -264,7 +279,7 @@ export function StartlistenToolV2Content() {
           
           const docRef = await addDoc(collection(db, 'km_startlisten_v2'), startlisteData);
           logInfo('✅ Gemini Startliste V2 gespeichert:', { data: docRef.id });
-          toast(erfolg('Startliste erzeugt', `${anzahlText(mappedStartliste.length, 'Starter', 'Starter')} sind eingeteilt und die Startliste ist gespeichert.`));
+          toast(erfolg('Startliste erzeugt', `${anzahlText(startlisteFinal.length, 'Starter', 'Starter')} sind eingeteilt und die Startliste ist gespeichert.`));
         } else {
           toast(fehler('Startliste nicht erzeugt', 'Die KI hat keine Startliste geliefert.', 'Bitte versuche es noch einmal.'));
         }
@@ -371,26 +386,7 @@ export function StartlistenToolV2Content() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Stände ({staende.length})</label>
-                  <div className="flex flex-wrap gap-1">
-                    {[1,2,3,4,5,6,7,8,9,101,102].map(stand => (
-                      <label key={stand} className="flex items-center gap-1 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={staende.includes(stand)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setStaende([...staende, stand].sort((a,b) => a-b));
-                            } else {
-                              setStaende(staende.filter(s => s !== stand));
-                            }
-                          }}
-                          className="w-3 h-3"
-                        />
-                        {stand}
-                      </label>
-                    ))}
-                  </div>
+                  <StaendeAuswahl value={staende} onChange={setStaende} />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Start</label>
@@ -900,7 +896,7 @@ export function StartlistenToolV2Content() {
                                     }
                                     
                                     const finalerStand = freierStand || neuerStand;
-                                    const neuerDurchgang = Math.floor((parseInt(finalerStand) - 1) / staende.length) + 1;
+                                    const neuerDurchgang = starter.durchgang ?? 1; // Durchgang hängt an der Startzeit, nicht an der Standnummer
                                     
                                     const updatedStartliste = geminiResult.startliste.map((s: any) => 
                                       s === starter ? {...s, stand: finalerStand, durchgang: neuerDurchgang} : s
@@ -917,7 +913,7 @@ export function StartlistenToolV2Content() {
                                 }
                                 
                                 // Kein Konflikt - normale Verarbeitung
-                                const neuerDurchgang = Math.floor((parseInt(neuerStand) - 1) / staende.length) + 1;
+                                const neuerDurchgang = starter.durchgang ?? 1; // Durchgang hängt an der Startzeit, nicht an der Standnummer
                                 const updatedStartliste = geminiResult.startliste.map((s: any) => 
                                   s === starter ? {...s, stand: neuerStand, durchgang: neuerDurchgang} : s
                                 );

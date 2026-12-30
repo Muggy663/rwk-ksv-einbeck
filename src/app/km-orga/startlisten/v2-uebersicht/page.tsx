@@ -16,6 +16,8 @@ import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 import { logError } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
+import { StaendeAuswahl } from '@/components/km/StaendeAuswahl';
+import { schiebeKette } from '@/lib/km/staende';
 import { useAuthContext } from '@/components/auth/AuthContext';
 
 interface Aenderungswunsch {
@@ -570,13 +572,13 @@ export default function StartlistenV2Uebersicht() {
     }
 
     // Berechne neue Durchgänge und Stände für die neue Startzeit
-    const maxStaende = editData.konfiguration?.staende?.length || 9;
+    const staendeListe = editData.konfiguration?.staende?.length ? editData.konfiguration.staende : [1, 2, 3, 4, 5, 6, 7, 8, 9];
     const durchgangMin = editData.konfiguration?.durchgang || 50;
     const wechselMin = editData.konfiguration?.wechsel || 10;
     
     // Finde freie Plätze ab der neuen Startzeit
     let neuerDurchgang = 1;
-    let neuerStand = 1;
+    let standIndex = 0; // Position in der gewählten Standliste (muss nicht bei Stand 1 beginnen)
     
     vereinsSchuetzen.forEach((schuetze) => {
       // Finde den Schützen in der Startliste
@@ -591,14 +593,14 @@ export default function StartlistenV2Uebersicht() {
         newStartliste[schuetzeIndex] = {
           ...newStartliste[schuetzeIndex],
           startzeit: startzeit,
-          stand: neuerStand.toString(),
+          stand: String(staendeListe[standIndex]),
           durchgang: neuerDurchgang
         };
         
         // Nächste Position berechnen
-        neuerStand++;
-        if (neuerStand > maxStaende) {
-          neuerStand = 1;
+        standIndex++;
+        if (standIndex >= staendeListe.length) {
+          standIndex = 0;
           neuerDurchgang++;
         }
       }
@@ -1130,32 +1132,14 @@ export default function StartlistenV2Uebersicht() {
                         />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium mb-1">Stände ({(editData.konfiguration?.staende || []).length})</label>
-                        <div className="flex flex-wrap gap-1">
-                          {[1,2,3,4,5,6,7,8,9,101,102].map(stand => (
-                            <label key={stand} className="flex items-center gap-1 text-xs">
-                              <input
-                                type="checkbox"
-                                checked={(editData.konfiguration?.staende || []).includes(stand)}
-                                onChange={(e) => {
-                                  const aktuelleStaende = editData.konfiguration?.staende || [];
-                                  let neueStaende;
-                                  if (e.target.checked) {
-                                    neueStaende = [...aktuelleStaende, stand].sort((a,b) => a-b);
-                                  } else {
-                                    neueStaende = aktuelleStaende.filter(s => s !== stand);
-                                  }
-                                  setEditData({
-                                    ...editData,
-                                    konfiguration: { ...editData.konfiguration, staende: neueStaende }
-                                  });
-                                }}
-                                className="w-3 h-3"
-                              />
-                              {stand}
-                            </label>
-                          ))}
-                        </div>
+                        <StaendeAuswahl
+                          value={editData.konfiguration?.staende || []}
+                          labelClassName="block text-sm font-medium mb-1"
+                          onChange={(neueStaende) => setEditData({
+                            ...editData,
+                            konfiguration: { ...editData.konfiguration, staende: neueStaende }
+                          })}
+                        />
                       </div>
                     </div>
                   </div>
@@ -1637,9 +1621,7 @@ export default function StartlistenV2Uebersicht() {
                           onChange={(e) => {
                             const neuerStand = parseInt(e.target.value);
                             const konfigurierteStaende = editData.konfiguration?.staende || [1,2,3,4,5,6,7,8,9];
-                            const maxStand = Math.max(...konfigurierteStaende);
-                            
-                            if (neuerStand > maxStand) return;
+                            if (!konfigurierteStaende.includes(neuerStand)) return;
                             
                             const updatedStartliste = [...(editData.startliste || [])];
                             const currentStarter = updatedStartliste[index];
@@ -1651,19 +1633,15 @@ export default function StartlistenV2Uebersicht() {
                               .map((s, i) => ({ ...s, originalIndex: i }))
                               .filter(s => s.startzeit === currentStartzeit);
                             
-                            // Wenn der neue Stand bereits belegt ist, verschiebe alle nachfolgenden um +1
+                            // Ist der neue Stand belegt, rücken die Betroffenen auf den jeweils nächsten Stand der gewählten Liste
                             if (neuerStand !== oldStand) {
-                              schuetzenGleicheZeit.forEach(schuetze => {
-                                const schuetzeStand = parseInt(String(schuetze.stand || '0'));
-                                
-                                if (schuetze.originalIndex === index) {
-                                  // Der aktuelle Schütze bekommt den neuen Stand
-                                  updatedStartliste[schuetze.originalIndex].stand = neuerStand.toString();
-                                } else if (neuerStand <= schuetzeStand && schuetzeStand < maxStand) {
-                                  // Alle Schützen ab dem neuen Stand werden um +1 verschoben
-                                  updatedStartliste[schuetze.originalIndex].stand = (schuetzeStand + 1).toString();
-                                }
+                              const andere = schuetzenGleicheZeit.filter(s => s.originalIndex !== index);
+                              const kette = schiebeKette(konfigurierteStaende, andere.map(s => parseInt(String(s.stand || '0'))), neuerStand);
+                              andere.forEach(s => {
+                                const neu = kette.get(parseInt(String(s.stand || '0')));
+                                if (neu !== undefined) updatedStartliste[s.originalIndex].stand = neu.toString();
                               });
+                              updatedStartliste[index].stand = neuerStand.toString();
                             }
                             
                             // Sortiere nach Zeit und Stand

@@ -4,6 +4,12 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.6.2 (27.12.2026)
+- **Startlisten: Stände 1 bis 15**: Im Startlisten-Tool und beim Bearbeiten gespeicherter Startlisten gibt es die Stände 1 bis 15 (und 101/102) zum Anhaken, bisher nur 1 bis 9. Für Vereine mit mehr Ständen, z. B. Blasrohr in Dörrigsen mit 11
+- **Startlisten: Schnellwahl und freier Start**: Mit „Von … bis …“ markierst du einen ganzen Bereich auf einmal (bis Stand 40), dazu „Alle 1-15“ und „Keine“. Die Stände müssen nicht bei 1 beginnen: Schießt ihr Luftpistole an Stand 4 bis 9, wähle nur 4 bis 9, die Starter werden ab Stand 4 verteilt. Eine Kurzform („Stände (6): 4-9“) und ein Hilfe-Symbol (?) erklären es
+- **Startlisten: Fehler bei Ständen ab 4 behoben**: Ändert man im Tool von Hand den Stand eines Starters, bleibt der Durchgang jetzt richtig (er hängt an der Startzeit, nicht an der Standnummer). In den gespeicherten Startlisten rechnen „Verein vorziehen“ und das Verschieben auf einen belegten Stand jetzt mit der gewählten Standliste statt immer ab Stand 1
+- **Startlisten: Kontrolle der KI**: Hält sich die KI nicht an die gewählten Stände oder belegt einen Stand zur selben Zeit doppelt, verteilt das Tool die Starter in gleicher Reihenfolge auf die gewählten Stände und sagt es dir
+---
 ## Version 3.6.1 (27.12.2026)
 - **Mitglieder: Anmerkung**: Unter dem Namen kann ein Hinweis stehen (gelb, mit ⚠), am PC und auf dem Handy. Beim Bearbeiten gibt es dafür das Feld „Anmerkung“. Nach dem Abgleich mit der Mitcom-Kreisliste steht dort z. B. „Nicht in der Mitcom-Kreisliste … Bitte prüfen“ bei Mitgliedern, die nicht mehr in der Liste stehen, aber im RWK eingetragen sind
 - **Mitglieder: mehr Erklärungen**: Hilfe-Symbole (?) an Anmerkung und Verbandsnummer
