@@ -32,11 +32,11 @@ describe('Stände', () => {
     expect(standBereichMitSonder(1, 102, true)).toHaveLength(42); // keine Doppelten
     expect(standeKurztext([4, 5, 6, 7, 8, 9, 101, 102])).toBe('4-9, 101, 102');
   });
-  it('Verteilung mit Sonderständen: erst 4 bis 9, dann 101 und 102, dann nächster Durchgang', () => {
-    const liste = Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) as any[];
+  it('Verteilung mit Sonderständen: Licht-Starter erst 101 und 102, dann 4 bis 9, dann nächster Durchgang', () => {
+    const liste = Array.from({ length: 10 }, (_, i) => ({ id: String(i), disziplin: 'Lichtpistole' })) as any[];
     const r = recalculateAllPositions(liste, { staende: [4, 5, 6, 7, 8, 9, 101, 102], durchgang: 50, wechsel: 10, startzeit: '14:00' } as any);
-    expect(r.slice(0, 8).map((s) => s.stand)).toEqual(['4', '5', '6', '7', '8', '9', '101', '102']);
-    expect(r[8].stand).toBe('4');
+    expect(r.slice(0, 8).map((s) => s.stand)).toEqual(['101', '102', '4', '5', '6', '7', '8', '9']);
+    expect(r[8].stand).toBe('101');
     expect(r[8].durchgang).toBe(2);
   });
   it('alte Startlisten mit Stand 16 bleiben auswählbar', () => {

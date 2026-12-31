@@ -22,6 +22,8 @@ export interface PositionsStarter {
   [key: string]: any;
 }
 
+import { verteileAufStaende } from '@/lib/km/staende';
+
 // Defaults entsprechen dem bisherigen Verhalten der v2-Übersicht.
 const DEFAULT_STAENDE = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const DEFAULT_DURCHGANG_MIN = 50;
@@ -47,8 +49,8 @@ function formatStartzeit(startzeit: string, minutesOffset: number): string {
  * Verteilt die Starter in Reihenfolge auf die konfigurierten Stände und berechnet
  * für jeden Starter Stand, Durchgangsnummer und Startzeit.
  *
- * Regel: Die ersten `maxStaende` Starter bilden Durchgang 1 (verteilt auf die
- * Stände in gegebener Reihenfolge), die nächsten `maxStaende` Durchgang 2 usw.
+ * Regel: Die ersten Starter bilden Durchgang 1 (verteilt auf die Stände in gegebener
+ * Reihenfolge), die nächsten Durchgang 2 usw. Stand 101/102 nur für Lichtgewehr/Lichtpistole.
  * Jeder weitere Durchgang startet um (durchgang + wechsel) Minuten später.
  *
  * Verändert das übergebene Array nicht (gibt neue Objekte zurück).
@@ -61,21 +63,25 @@ export function recalculateAllPositions<T extends PositionsStarter>(
     konfiguration?.staende && konfiguration.staende.length > 0
       ? konfiguration.staende
       : DEFAULT_STAENDE;
-  const maxStaende = konfigurierteStaende.length;
   const durchgangMin = konfiguration?.durchgang ?? DEFAULT_DURCHGANG_MIN;
   const wechselMin = konfiguration?.wechsel ?? DEFAULT_WECHSEL_MIN;
   const startzeit = konfiguration?.startzeit || DEFAULT_STARTZEIT;
 
+  // Reihenfolge bleibt erhalten; die Sonderstände 101/102 bekommen nur Lichtgewehr/Lichtpistole.
+  // Ohne Sonderstände ist das Ergebnis die einfache Verteilung Stand 1, 2, 3, ... je Durchgang.
+  const slots = verteileAufStaende(startliste as Array<{ disziplin?: string | null }>, konfigurierteStaende);
+
   return startliste.map((starter, index) => {
-    const durchgangNr = Math.floor(index / maxStaende) + 1;
-    const standNr = konfigurierteStaende[index % maxStaende];
-    const minutesOffset = (durchgangNr - 1) * (durchgangMin + wechselMin);
+    const slot = slots[index];
+    // Kein erlaubter Stand für diese Disziplin (z. B. nur 101/102 gewählt): Starter bleibt unverändert
+    if (!slot) return { ...starter };
+    const minutesOffset = (slot.durchgang - 1) * (durchgangMin + wechselMin);
 
     return {
       ...starter,
-      stand: standNr.toString(),
+      stand: slot.stand.toString(),
       startzeit: formatStartzeit(startzeit, minutesOffset),
-      durchgang: durchgangNr,
+      durchgang: slot.durchgang,
     };
   });
 }

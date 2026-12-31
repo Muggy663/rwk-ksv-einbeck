@@ -27,7 +27,7 @@ export function StaendeAuswahl({ value, onChange, titel = 'Stände', labelClassN
     <div>
       <label className={`${labelClassName} flex items-center gap-1`}>
         {titel} ({value.length}){value.length > 0 ? `: ${standeKurztext(value)}` : ''}
-        <HelpTooltip text="Angehakt sind die Stände, die für diese Startliste zur Verfügung stehen. Genau diese Stände bekommt die Startliste, die Starter werden der Reihe nach darauf verteilt. Es müssen nicht alle sein und es muss nicht bei Stand 1 losgehen: Schießt ihr z. B. Luftpistole an Stand 4 bis 9 und 101, 102, hake nur diese an. Die Schnellwahl darunter spart nur das einzelne Anhaken: Sie setzt die Häkchen für einen Bereich, du kannst danach einzelne Häkchen von Hand ändern." />
+        <HelpTooltip text="Angehakt sind die Stände, die für diese Startliste zur Verfügung stehen. Genau diese Stände bekommt die Startliste, die Starter werden der Reihe nach darauf verteilt. Es müssen nicht alle sein und es muss nicht bei Stand 1 losgehen: Schießt ihr z. B. Luftpistole an Stand 4 bis 9 und 101, 102, hake nur diese an. Stand 101 und 102 sind nur für Lichtgewehr und Lichtpistole. Die Schnellwahl darunter spart nur das einzelne Anhaken: Sie setzt die Häkchen für einen Bereich, du kannst danach einzelne Häkchen von Hand ändern." />
       </label>
       <div className="flex flex-wrap gap-1 mb-2">
         {liste.map((stand) => (
@@ -57,6 +57,7 @@ export function StaendeAuswahl({ value, onChange, titel = 'Stände', labelClassN
         <label className="flex items-center gap-1">
           <input type="checkbox" checked={mitSonder} onChange={(e) => setMitSonder(e.target.checked)} className="w-3 h-3" />
           101 und 102 dazu
+          <HelpTooltip iconClassName="h-3.5 w-3.5" text="Auf Stand 101 und 102 darf nur Lichtgewehr und Lichtpistole geschossen werden (Lichtgewehr, Lichtgewehr 3-stellung, Faszination Lichtgewehr, Lichtpistole, Faszination Lichtpistole). Alle anderen Disziplinen bekommen diese Stände nie, die Startliste hält sich daran. Lichtgewehr und Lichtpistole dürfen auch die normalen Stände nutzen." />
         </label>
         <button type="button" className={knopf} onClick={() => setze(standBereichMitSonder(Number(von), Number(bis), mitSonder))}>
           Häkchen setzen

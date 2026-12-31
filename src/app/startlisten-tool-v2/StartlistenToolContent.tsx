@@ -10,7 +10,7 @@ import { getShooterClubId } from '@/lib/utils/altersklassen';
 import { logInfo, logError, logWarn, getErrorMessage } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
 import { StaendeAuswahl } from '@/components/km/StaendeAuswahl';
-import { pruefeStandBelegung } from '@/lib/km/staende';
+import { pruefeStandBelegung, standErlaubtFuer } from '@/lib/km/staende';
 import { recalculateAllPositions } from '@/app/km-orga/startlisten/_lib/startlisten-positionen';
 import { useToast } from '@/hooks/use-toast';
 import { erfolg, fehler, info, grundAus, anzahlText } from '@/lib/ui/rueckmeldung';
@@ -682,6 +682,7 @@ export function StartlistenToolV2Content() {
                             // Finde nächsten freien Stand zur Startzeit
                             let freierStand = null;
                             for (const stand of staende) {
+                              if (!standErlaubtFuer(stand, schuetze.disziplin)) continue; // 101/102 nur Lichtgewehr/Lichtpistole
                               const key = `${startzeit}_${stand}`;
                               if (!belegteSlots.has(key)) {
                                 freierStand = stand;
@@ -886,6 +887,7 @@ export function StartlistenToolV2Content() {
                                     // Finde automatisch freien Stand
                                     let freierStand = null;
                                     for (const stand of staende) {
+                                      if (!standErlaubtFuer(stand, starter.disziplin)) continue; // 101/102 nur Lichtgewehr/Lichtpistole
                                       const istFrei = !geminiResult.startliste.some((s: any) => 
                                         s !== starter && s.startzeit === neueStartzeit && s.stand === stand.toString()
                                       );
@@ -923,7 +925,7 @@ export function StartlistenToolV2Content() {
                                 hatKonflikt ? 'border-red-500 bg-red-50' : 'border-gray-300'
                               }`}
                             >
-                              {staende.map(stand => {
+                              {staende.filter(stand => standErlaubtFuer(stand, starter.disziplin)).map(stand => {
                                 // Zeige ob Stand zur aktuellen Zeit belegt ist
                                 const istBelegt = geminiResult.startliste.some((s: any) => 
                                   s !== starter && s.startzeit === starter.startzeit && s.stand === stand.toString()
@@ -967,6 +969,7 @@ export function StartlistenToolV2Content() {
                                   // Finde nächsten freien Stand zur gleichen Zeit
                                   let freierStand = null;
                                   for (const stand of staende) {
+                                    if (!standErlaubtFuer(stand, starter.disziplin)) continue; // 101/102 nur Lichtgewehr/Lichtpistole
                                     const istBelegt = geminiResult.startliste.some((s: any) => 
                                       s !== starter && s.startzeit === neueStartzeit && s.stand === stand.toString()
                                     );
@@ -1213,6 +1216,7 @@ export function StartlistenToolV2Content() {
                         
                         // Probiere andere Stände zur gleichen Zeit
                         for (const stand of staende) {
+                          if (!standErlaubtFuer(stand, starter.disziplin)) continue; // 101/102 nur Lichtgewehr/Lichtpistole
                           const istFrei = !optimierteStartliste.some((s: any) => 
                             s !== starter && s.startzeit === neueZeit && s.stand === stand.toString()
                           );

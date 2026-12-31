@@ -4,6 +4,11 @@ Alle Versionen und Änderungen, neueste Version zuerst.
 
 ---
 
+## Version 3.6.4 (27.12.2026)
+- **Startlisten: Stand 101 und 102 nur für Lichtgewehr und Lichtpistole**: Auf diesen Ständen darf ausschließlich Lichtgewehr, Lichtgewehr 3-stellung, Faszination Lichtgewehr, Lichtpistole und Faszination Lichtpistole geschossen werden. Die KI bekommt das als feste Regel (Licht-Starter sind markiert und sollen 101 und 102 zuerst belegen, damit die normalen Stände für die anderen frei bleiben). Alle anderen Disziplinen stehen nie auf 101 oder 102, auch wenn dort Plätze frei sind. Lichtgewehr und Lichtpistole dürfen auch die normalen Stände nutzen
+- **Startlisten: Kontrolle der Stände**: Hält sich die KI nicht an die Regel, verteilt das Tool die Starter in gleicher Reihenfolge neu und sagt es dir. Die Neuberechnung beim Bearbeiten gespeicherter Startlisten hält die Regel ebenfalls ein
+- **Startlisten: manuelle Änderungen**: Die Stand-Auswahl bei einem Starter bietet 101 und 102 nur für Licht an. „Verein vorziehen“, das automatische Suchen eines freien Standes und das Verschieben auf einen belegten Stand überspringen 101 und 102 bei allen anderen Disziplinen. Ein Hinweis an der Auswahl erklärt die Regel
+---
 ## Version 3.6.3.1 (27.12.2026)
 - **Startlisten: Standauswahl übersichtlicher**: Die Häkchen sind die Auswahl, genau diese Stände bekommt die Startliste. Die Bereichswahl heißt jetzt „Schnellwahl (setzt die Häkchen oben)“, ist abgesetzt und die Knöpfe heißen „Häkchen setzen“, „Alle 1-15“ und „Alle abwählen“. So ist klar, dass es keine zweite Einstellung ist. Der Hilfetext erklärt es
 ---

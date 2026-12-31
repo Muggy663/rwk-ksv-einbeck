@@ -4,6 +4,7 @@ import { logError, getErrorMessage } from '@/lib/utils/secure-logger';
 import { GoogleGenAI } from '@google/genai';
 import { verifyApiAuth } from '@/lib/auth/api-auth';
 import { checkRateLimit, tooManyRequests } from '@/lib/utils/rate-limit';
+import { istLichtDisziplin } from '@/lib/km/staende';
 
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
@@ -30,13 +31,20 @@ export async function POST(request: NextRequest) {
     }
 
     let prompt = '';
+
+    // Stand 101/102: ausschließlich Lichtgewehr und Lichtpistole (harte Regel, hat Vorrang vor "alle Stände nutzen")
+    const sonderStaende = (config.verfuegbareStaende || []).map(String).filter((s: string) => s === '101' || s === '102');
+    const sonderRegel = sonderStaende.length > 0
+      ? `
+9. **SONDERSTÄNDE ${sonderStaende.join(' UND ')} (HARTE REGEL, hat Vorrang vor Regel 1)**: Auf diesen Ständen darf AUSSCHLIESSLICH in den Disziplinen Lichtgewehr, Lichtgewehr 3-stellung, Faszination Lichtgewehr, Lichtpistole und Faszination Lichtpistole geschossen werden. Diese Starter sind in der Liste mit [LICHT] markiert. Starter OHNE [LICHT] dürfen NIEMALS auf ${sonderStaende.join(' oder ')} stehen, auch dann nicht, wenn dort sonst Plätze frei bleiben. Starter mit [LICHT] dürfen auch die normalen Stände nutzen, bitte aber zuerst ${sonderStaende.join(' und ')} belegen, damit die normalen Stände für alle anderen frei bleiben.`
+      : '';
     
     if (aktion === 'generieren') {
       prompt = `
 Du bist ein Experte für Schießsport-Startlisten. Erstelle eine optimale Startliste basierend auf folgenden Daten:
 
 MELDUNGEN (${meldungen.length} Starter):
-${meldungen.map((m: any, i: number) => `${i+1}. ${m.schuetzeName} (${m.verein}) - ${m.disziplin} - ${m.wettkampfklasse}${m.gewehrSharing ? ' [GEWEHR GETEILT]' : ''}`).join('\n')}
+${meldungen.map((m: any, i: number) => `${i+1}. ${m.schuetzeName} (${m.verein}) - ${m.disziplin} - ${m.wettkampfklasse}${m.gewehrSharing ? ' [GEWEHR GETEILT]' : ''}${sonderStaende.length > 0 && istLichtDisziplin(m.disziplin) ? ' [LICHT]' : ''}`).join('\n')}
 
 KONFIGURATION:
 - Verfügbare Stände: ${config.verfuegbareStaende?.join(', ') || 'Nicht definiert'} (${config.verfuegbareStaende?.length || 0} Stände)
@@ -57,7 +65,7 @@ WICHTIGE REGELN:
 5. VEREINS-LIMIT: ${config.vereinsLimit ? `Maximal ${config.vereinsLimit} Starter pro Verein pro Durchgang` : `Kein Vereinslimit`} (Sportgeräte-Knappheit)
 6. Wettkampfklassen: Gleiche Klassen möglichst gruppieren  
 7. Berücksichtige Pausen zwischen Durchgängen
-8. Vereinsgruppen: Starter vom gleichen Verein zeitlich nah beieinander
+8. Vereinsgruppen: Starter vom gleichen Verein zeitlich nah beieinander${sonderRegel}
 
 Erstelle eine JSON-Antwort mit folgendem Format:
 {

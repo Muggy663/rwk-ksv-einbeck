@@ -17,7 +17,7 @@ import { de } from 'date-fns/locale';
 import { logError } from '@/lib/utils/secure-logger';
 import { authFetch } from '@/lib/auth/authFetch';
 import { StaendeAuswahl } from '@/components/km/StaendeAuswahl';
-import { schiebeKette } from '@/lib/km/staende';
+import { schiebeKette, standErlaubtFuer } from '@/lib/km/staende';
 import { useAuthContext } from '@/components/auth/AuthContext';
 
 interface Aenderungswunsch {
@@ -584,6 +584,14 @@ export default function StartlistenV2Uebersicht() {
       // Finde den Schützen in der Startliste
       const schuetzeIndex = newStartliste.findIndex(s => s.id === schuetze.id);
       if (schuetzeIndex !== -1) {
+        // 101/102 nur für Lichtgewehr/Lichtpistole: nicht erlaubte Stände überspringen
+        for (let versuche = 0; versuche < staendeListe.length && !standErlaubtFuer(staendeListe[standIndex], newStartliste[schuetzeIndex].disziplin); versuche++) {
+          standIndex++;
+          if (standIndex >= staendeListe.length) {
+            standIndex = 0;
+            neuerDurchgang++;
+          }
+        }
         // Berechne neue Position
         const minutesOffset = (neuerDurchgang - 1) * (durchgangMin + wechselMin);
         const baseTime = new Date(`1970-01-01T${neueStartzeit}:00`);
@@ -1622,6 +1630,10 @@ export default function StartlistenV2Uebersicht() {
                             const neuerStand = parseInt(e.target.value);
                             const konfigurierteStaende = editData.konfiguration?.staende || [1,2,3,4,5,6,7,8,9];
                             if (!konfigurierteStaende.includes(neuerStand)) return;
+                            if (!standErlaubtFuer(neuerStand, editData.startliste?.[index]?.disziplin)) {
+                              toast({ title: 'Stand nicht möglich', description: 'Auf Stand 101 und 102 darf nur Lichtgewehr und Lichtpistole geschossen werden.', variant: 'destructive' });
+                              return;
+                            }
                             
                             const updatedStartliste = [...(editData.startliste || [])];
                             const currentStarter = updatedStartliste[index];
@@ -1636,7 +1648,7 @@ export default function StartlistenV2Uebersicht() {
                             // Ist der neue Stand belegt, rücken die Betroffenen auf den jeweils nächsten Stand der gewählten Liste
                             if (neuerStand !== oldStand) {
                               const andere = schuetzenGleicheZeit.filter(s => s.originalIndex !== index);
-                              const kette = schiebeKette(konfigurierteStaende, andere.map(s => parseInt(String(s.stand || '0'))), neuerStand);
+                              const kette = schiebeKette(konfigurierteStaende, andere.map(s => ({ stand: parseInt(String(s.stand || '0')), disziplin: s.disziplin })), neuerStand);
                               andere.forEach(s => {
                                 const neu = kette.get(parseInt(String(s.stand || '0')));
                                 if (neu !== undefined) updatedStartliste[s.originalIndex].stand = neu.toString();
@@ -1663,7 +1675,7 @@ export default function StartlistenV2Uebersicht() {
                         >
                           {(() => {
                             const konfigurierteStaende = editData.konfiguration?.staende || [1,2,3,4,5,6,7,8,9];
-                            return konfigurierteStaende.map(stand => {
+                            return konfigurierteStaende.filter(stand => standErlaubtFuer(stand, starter.disziplin)).map(stand => {
                               const istBelegt = (editData.startliste || []).some(s => 
                                 s !== starter && s.startzeit === starter.startzeit && s.stand === stand.toString()
                               );
